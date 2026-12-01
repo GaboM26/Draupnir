@@ -6,7 +6,6 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "flask>=3.0",
-    "lxml>=5",
     "pandas>=2.2",
     "requests>=2.32",
     "yfinance>=0.2.40",

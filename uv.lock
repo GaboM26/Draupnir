@@ -359,7 +359,6 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "flask" },
-    { name = "lxml" },
     { name = "pandas" },
     { name = "requests" },
     { name = "yfinance" },
@@ -373,7 +372,6 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "flask", specifier = ">=3.0" },
-    { name = "lxml", specifier = ">=5" },
     { name = "pandas", specifier = ">=2.2" },
     { name = "requests", specifier = ">=2.32" },
     { name = "yfinance", specifier = ">=0.2.40" },

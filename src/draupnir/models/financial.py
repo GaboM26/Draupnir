@@ -32,5 +32,5 @@ FINANCIAL_COLUMNS = (
     "value",        # float
     "line_item",    # "yes" for subtotal/total lines in tag_map.csv
     "url",          # filing folder on sec.gov
-    "ein_id",
+    "cik_id",       # SEC Central Index Key of the filer
 )

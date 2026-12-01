@@ -4,38 +4,42 @@ AnalysisError (unknown ticker, period not loaded, missing line item, no price) i
 "no answer" case and is shown to the user; anything else is a bug and surfaces as a 500.
 """
 
-import sqlite3
-
-from flask import Blueprint, Response, abort, current_app, g, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, current_app, redirect, render_template, request, url_for
 
 from draupnir.api import serializers
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
+from draupnir.models.valuation import verdict
 from draupnir.services import graham, storage
 from draupnir.services.valuation import MODELS
 
 bp = Blueprint("main", __name__)
 
-def _db() -> sqlite3.Connection:
-    if "db" not in g:
-        g.db = storage.connect(current_app.config["DRAUPNIR_SETTINGS"].db_path)
-    return g.db
+
+def _company(ticker: str) -> storage.CompanyData:
+    """The company for `ticker`, from memory or fetched from SEC."""
+    data = current_app.config["DRAUPNIR_COMPANIES"].get(ticker)
+    if data.latest_period is None:
+        raise AnalysisError(f"SEC has no 10-K or 10-Q figures for {ticker.upper()}.")
+    return data
 
 
-@bp.teardown_app_request
-def _close_db(_exc: BaseException | None) -> None:
-    conn = g.pop("db", None)
-    if conn is not None:
-        conn.close()
+def _quote(ticker: str) -> dict:
+    """Today's price from Yahoo for the page header: {"price", "date"} or {"error"}."""
+    try:
+        price, day = current_app.config["DRAUPNIR_QUOTE"](ticker)
+    except AnalysisError as exc:
+        return {"error": str(exc)}
+    return {"price": price, "date": day}
 
 
 def _period_statements(ticker: str, fiscal_period: str) -> tuple[dict, object]:
     year, quarter = split_fiscal_period(fiscal_period)
-    company = storage.find_company(_db(), ticker, fiscal_period)
-    statements = storage.read_period_statements(_db(), company["ein_id"], year, quarter)
+    data = _company(ticker)
+    statements = storage.period_statements(data.financials, year, quarter)
     if statements.empty:
         raise AnalysisError(f"No statements loaded for {ticker} in {fiscal_period}.")
-    return company, statements
+    return data.company, statements
 
 
 @bp.get("/")
@@ -46,7 +50,7 @@ def index():
         return render_template("index.html", period=period, models=MODELS)
     if not period:
         try:
-            period = storage.find_latest_company(_db(), ticker)["period"]
+            period = _company(ticker).latest_period
         except AnalysisError as exc:
             return render_template("index.html", period=period, models=MODELS, ticker=ticker, message=str(exc)), 404
     return redirect(url_for("main.statements", ticker=ticker, fiscal_period=period))
@@ -65,6 +69,7 @@ def statements(ticker: str, fiscal_period: str):
         ticker=ticker,
         fiscal_period=fiscal_period,
         period_end=f"{period_end[:4]}-{period_end[4:6]}-{period_end[6:]}",
+        quote=_quote(ticker),
         tables={stmt: rows[rows["stmt"] == stmt] for stmt in ("BS", "IS", "CF")},
     )
 
@@ -93,7 +98,7 @@ def statements_json(ticker: str, fiscal_period: str):
 
 @bp.get("/ticker_search")
 def ticker_search():
-    return render_template("ticker_search.html", companies=storage.list_companies(_db()))
+    return render_template("ticker_search.html", companies=current_app.config["DRAUPNIR_TICKERS"]())
 
 
 @bp.get("/valuation/<name>")
@@ -110,16 +115,15 @@ def valuation(name: str):
         return render_template("valuation.html", **context)
     try:
         params = _parse_params(form, defaults)
-        if form["period"]:
-            company = storage.find_company(_db(), form["ticker"], form["period"])
-        else:
-            company = storage.find_latest_company(_db(), form["ticker"])
-            form["period"] = company["period"]
-        financials = storage.read_company_financials(_db(), company["ein_id"])
-        result = model.calculate(form["ticker"], form["period"], financials, current_app.config["DRAUPNIR_PRICE"], params)
+        data = _company(form["ticker"])
+        form["period"] = form["period"] or data.latest_period
+        result = model.calculate(form["ticker"], form["period"], data.financials, current_app.config["DRAUPNIR_PRICE"], params)
     except AnalysisError as exc:
         return render_template("valuation.html", message=str(exc), **context), 422
-    return render_template("valuation.html", company=company, result=result, **context)
+    quote = _quote(form["ticker"])
+    if "price" in quote:
+        quote["verdict"] = verdict(result.intrinsic_value, quote["price"])
+    return render_template("valuation.html", company=data.company, result=result, quote=quote, **context)
 
 
 def _parse_params(form: dict, defaults: dict[str, float]) -> dict[str, float]:
@@ -137,13 +141,18 @@ def graham_rating():
     ticker = request.args.get("ticker", "").strip().lower()
     if not ticker:
         return render_template("graham.html", ticker="")
+    listing, listing_note = None, None
     try:
-        company = storage.find_latest_company(_db(), ticker)
-        financials = storage.read_company_financials(_db(), company["ein_id"])
-        rating = graham.rate(ticker, company["name"], company["sic"], financials, current_app.config["DRAUPNIR_PRICE"])
+        data = _company(ticker)
+        try:
+            listing = current_app.config["DRAUPNIR_LISTING"](ticker)
+        except AnalysisError as exc:
+            listing_note = str(exc)
+        rating = graham.rate(ticker, data.company["name"], data.company["sic"], data.financials,
+                             current_app.config["DRAUPNIR_PRICE"], listing)
     except AnalysisError as exc:
         return render_template("graham.html", ticker=ticker, message=str(exc)), 404
-    return render_template("graham.html", ticker=ticker, rating=rating)
+    return render_template("graham.html", ticker=ticker, rating=rating, listing_note=listing_note, quote=_quote(ticker))
 
 
 @bp.get("/data_manual")

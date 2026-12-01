@@ -14,19 +14,27 @@
 {% if result %}
 <h2>{{ company.name }} ({{ result.ticker|upper }}), {{ result.fiscal_period }}</h2>
 <dl class="summary">
-  <dt>Price on {{ result.price_date }}</dt><dd>${{ '%.2f'|format(result.current_price) }}</dd>
+  <dt>Price at period end ({{ result.price_date }})</dt><dd>${{ '%.2f'|format(result.current_price) }}</dd>
   <dt>Intrinsic value per share</dt><dd>${{ '%.2f'|format(result.intrinsic_value) }}</dd>
-  <dt>Verdict</dt><dd>{{ result.verdict }}</dd>
+  <dt>Verdict at the period-end price</dt><dd>{{ result.verdict }}</dd>
+  <dt>Price today</dt>
+  <dd>{% if quote.price is defined %}${{ '%.2f'|format(quote.price) }} <small>(Yahoo Finance, {{ quote.date }})</small>{% else %}not available <small>({{ quote.error }})</small>{% endif %}</dd>
+  {% if quote.verdict %}<dt>Verdict at today's price</dt><dd>{{ quote.verdict }}</dd>{% endif %}
 </dl>
+<p class="hint">Company-wide amounts are in <strong>millions of USD</strong> ("USD m"; shares in millions,
+"shares m"), in the Value column and in the calculations. Per-share values, prices and ratios are in plain USD.</p>
 <div class="scroll"><table>
-  <thead><tr><th>Step</th><th class="num">Value</th><th>Calculation</th></tr></thead>
+  <thead><tr><th>Step</th><th class="num">Value</th><th>Unit</th><th>Calculation</th></tr></thead>
   <tbody>
   {% for step in result.steps %}
-    <tr><td>{{ step.label }}</td><td class="num">{{ '{:,.2f}'.format(step.value) }}</td><td class="formula">{{ step.formula }}</td></tr>
+    <tr><td>{{ step.label }}</td><td class="num">{{ ('{:,.1f}' if step.unit else '{:,.2f}').format(step.shown_value) }}</td>
+      <td>{{ step.unit or '' }}</td><td class="formula">{{ step.formula }}</td></tr>
   {% endfor %}
   </tbody>
 </table></div>
-<p class="hint">These models have known flaws, to be fixed
-(e.g. one quarter of cash flow instead of twelve months, P/E from quarterly EPS). Treat results as a sketch.</p>
+<p class="hint">Based on <strong>trailing</strong> figures: the last four quarters the company reported to
+SEC, not analysts' forward estimates. The growth rate you enter is the only forward-looking input.
+Known flaw still open: historical prices are split-adjusted while SEC per-share figures are not, so
+P/E history is off for quarters before a stock split.</p>
 {% endif %}
 {% endblock %}

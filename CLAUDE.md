@@ -11,35 +11,53 @@ unless asked. Each is marked at its site with `# KNOWN-BUG(<id>)`.
 
 | id | where | bug |
 |----|-------|-----|
-| DCF-TTM | services/valuation/dcf.py | uses one quarter's operating cash flow and capex instead of trailing twelve months |
-| DCF-TV | services/valuation/dcf.py | terminal value discounted by `(1+r)^(n-1)` instead of `(1+r)^n` |
-| PE-QEPS | services/valuation/pe.py | historical P/E = price / *quarterly* EPS, then applied to TTM EPS (~4x inflated) |
-| PE-MEAN | services/valuation/pe.py | mean P/E where the method calls for median |
 | TAG-OR | services/valuation/*.py | statement filter applies only to the first tag in OR'd tag lists |
 | CAPEX-TAGS | services/valuation/dcf.py | capex list includes non-cash / net concepts |
-| EIN-KEY | services/storage.py | companies keyed by EIN (can be 0/missing); should be CIK |
-| TICKER-GUESS | services/ingest.py | ticker derived from XBRL instance filename |
-| COREG | services/ingest.py | `num.coreg` ignored: segment/parent-company values mix with consolidated ones |
-| DEDUP-NAME | services/ingest.py | rows deduped on (ein, display name, value, date), so tag_map.csv choices drop/keep rows |
-| SHARES-DIGITS | clients/sec.py | shares scrape keeps every digit in the row, label digits included |
 | PRICE-SPLIT | clients/yahoo.py | Yahoo closes are split-adjusted, SEC per-share figures are not: historical prices vs EPS/shares are off by every later split (AAPL 2010: $9.58 vs ~$268) |
 
-**Not deferred:** security and safety. Always use parameterized SQL, no hardcoded secrets,
+**Not deferred:** security and safety. Always use parameterized SQL (if SQL returns), no hardcoded secrets,
 no bare `except:` that swallows errors silently. These are never deferred.
 
 ## Status
 
-Ingest, storage, the DCF and P/E models, the Graham rating, Yahoo prices and the localhost UI work
-end to end (checked on 2009Q4-2010Q4). Legend: **decide** = needs an owner decision; **risk** = known
+Data comes from SEC's companyfacts JSON API (since 2026-11-30; replaced the quarterly Financial
+Statement Data Sets, which also retired the EIN-KEY, TICKER-GUESS, COREG, DEDUP-NAME and SHARES-DIGITS
+bugs). Nothing is stored on disk: a company is fetched from SEC on first use and held in memory
+(`services/storage.py`, at most 32 companies, re-fetched after 12 hours), so pages show its latest
+10-K/10-Q; full history back to 2009. Yahoo supplies prices (period-end and today's), and for the
+Graham page the dividend record (20-year test) and first trading day. Storage, the DCF
+and P/E models, the Graham rating, Yahoo prices and the UI work end to end (checked on AAPL, MSFT, KO,
+GOOGL, NVDA, BRK.B). Legend: **decide** = needs an owner decision; **risk** = known
 weakness in what exists. Update this list as items land.
+
+Valuations start from trailing (reported) figures: DCF on the last four quarters' cash flow, P/E on
+each quarter's trailing-twelve-month EPS with the median historical P/E (fixed 2026-11-30: DCF-TTM,
+DCF-TV, PE-QEPS, PE-MEAN). No analyst forward estimates; the growth inputs are the only forward view.
+
+### Next steps (in order)
+
+1. **PRICE-SPLIT.** Divide Yahoo's split-adjusted historical closes back to as-reported prices (or
+   adjust SEC EPS/shares by later splits) so historical P/E and Graham price tests match the filings.
+   NVDA's P/E history reads 5-11 instead of ~60. About half a day.
+2. **CAPEX-TAGS and TAG-OR.** Drop the non-cash/net capex concepts and make every name in a lookup list
+   respect the statement. Small; changes some DCF results.
+3. **DCF refuses companies with no long-term debt line.** Graham already counts a filed balance sheet
+   without a debt line as zero debt; decide whether the DCF does the same.
+4. **Tests for display units.** Statement and valuation pages show millions (USD m / shares m); add an
+   assertion that a USD row renders in millions and an EPS row does not.
+5. **Tag map coverage.** Check a few sectors (banks, insurers, REITs, utilities) for model inputs missing
+   from tag_map.csv; banks and insurers often lack current assets/liabilities and capex lines.
+6. **Graham extras** (only if wanted): NCAV grade, utility/financial substitute tests, interest-rate
+   adjustment.
+7. **Deployment** (later): the math is pure; a Vercel serverless function could proxy SEC/Yahoo (see
+   Deployment note).
 
 ### Open decisions (decide)
 
-- SEC User-Agent contact for `.env` (owner's name/email). Test runs so far used a generic one.
-- Git: public GitHub repo `GaboM26/Draupnir` since 2026-11-25. License not chosen (until one is, all rights reserved).
-- Fix phase order for the KNOWN-BUG list, and whether to move from data sets to SEC's companyfacts
-  JSON API (fixes TICKER-GUESS, EIN-KEY, COREG, the shares scrape; needed anyway for a Vercel deploy).
-- How far back to load (each data set quarter from 2009Q2 onward; later quarters are large).
+- Git: public GitHub repo `GaboM26/Draupnir` since 2026-11-25. Until a license is chosen, all rights reserved.
+- License for the public repo.
+- Whether to delete the local `data/` folder (~1.1 GB of unused quarterly downloads and old databases;
+  gitignored, nothing reads it any more).
 
 ### Graham rating (services/graham.py)
 
@@ -47,20 +65,20 @@ Follows GrahamValue's quick reference (Intelligent Investor ch. 14-15) on annual
 defensive criteria 1-7 + Graham Number, enterprising 1-A..5 + P/E < 10 + Serenity Number, grade per
 GrahamValue's ladder. The module docstring is the spec; "Choice:" comments mark our own decisions.
 Not implemented: NCAV grade, utility/financial substitute tests (flagged by SIC), interest-rate
-adjustment. Multi-year criteria need many 10-K years loaded; the 20-year dividend record cannot be
-confirmed from SEC structured data (starts 2009).
+adjustment. SEC structured data starts in 2009, so criterion 4 (20-year dividend record) uses Yahoo's
+dividend history by calendar year, falling back to SEC fiscal years when Yahoo has none.
 
 ### Known weaknesses in what exists (risk)
 
-- **Ingest is not atomic.** `replace_companies` and `append_financials` commit separately; a crash
-  between them leaves the company table updated without its rows. Wrap one quarter's writes in a
-  single transaction.
-- **No re-run/repair path.** A quarter cannot be reloaded (the previous-quarter check blocks it); fixing
-  bad data means deleting the database and reloading from the start.
-- **`to_quarterly`** is covered by unit tests on synthetic rows only.
-- **Shares scrape** is untested against live R pages; it is unknown how many companies actually triggered a scrape.
-- **Speed:** per-company pandas loops; 2009Q4-2010Q4 took ~5 min. Fine for now, slow for 60+ quarters.
-- **SEC republishes old data sets**, so reloading a quarter later can give different rows.
+- **Only tag_map.csv tags are loaded.** companyfacts has no statement layout, so statements show the
+  mapped lines only, and a model input reported under an unmapped tag is "not reported". Add tags there.
+- **A filing's period = the latest date it reports.** A filing whose latest-dated mapped value is not
+  its period end would be misread. Not seen yet.
+- **Quarterly derivation is filing to filing.** A missing 10-Q (e.g. no Q3) leaves Q4 flows underived,
+  as before; `to_quarterly` is tested on synthetic rows plus one worked companyfacts example.
+- **Restarting the server forgets every company**; the first page per company then waits ~2-3 s for SEC.
+- **Yahoo first trading day is not always the IPO**: Yahoo's records start 1962-01-02, so older listings
+  show "before 1962". Dividends are by calendar year, the SEC figures by fiscal year.
 
 ## Layout
 
@@ -82,19 +100,19 @@ src/draupnir/
     serializers.py       #   models -> JSON / CSV
     templates/, static/
   services/              # business logic. Receives data and clients as arguments.
-    ingest.py            #   raw SEC tables -> FinancialRows Pure pandas.
-    storage.py           #   SQLite schema + read/write. Only module that writes SQL.
+    ingest.py            #   SEC companyfacts JSON -> company row + FinancialRows; to_quarterly. Pure.
+    tag_map.csv          #   which SEC tags are loaded, on which statement, under which display name
+    storage.py           #   in-memory company store (fetch on demand, 12 h freshness, LRU); no disk
     graham.py            #   Graham defensive/enterprising criteria and grade (pure; page /graham)
     valuation/           #   the valuation calculator. Pure: no DB, no network.
       base.py            #     ValuationModel ABC, PriceLookup
       dcf.py, pe.py      #     concrete models; register new ones in MODELS (valuation/__init__.py)
   clients/               # external services. The only package that does network I/O.
-    sec.py               #   SEC EDGAR: data set downloads, R-page scrape, rate limit, User-Agent
-    yahoo.py             #   Yahoo Finance prices (yfinance)
+    sec.py               #   SEC EDGAR: ticker list, submissions + companyfacts JSON, rate limit, User-Agent
+    yahoo.py             #   Yahoo Finance (yfinance): closes, today's price, dividend history, first trade date
   utils/
     helpers.py           # generic helpers with no domain knowledge; only when shared by 2+ modules
 tests/                   # mirrors src/draupnir/ (tests/api/, tests/services/, tests/models/)
-data/                    # gitignored, created at runtime: raw SEC files, draupnir.sqlite
 ```
 
 When a module in `services/` grows too large, turn it into a subpackage (as `valuation/` is).
@@ -113,8 +131,7 @@ it gets a page at `/valuation/<name>` automatically.
 
 ```sh
 uv sync                    # install (Python >=3.11 managed by uv)
-uv run draupnir ingest 2009Q4 2010Q1   # load quarters in order (first load seeds an empty db)
-uv run draupnir serve      # http://127.0.0.1:5000
+uv run --env-file .env draupnir serve   # http://127.0.0.1:5000; companies are fetched on demand
 uv run pytest
 ```
 
@@ -123,8 +140,9 @@ uv run pytest
 - Python 3.11+, packaged with `pyproject.toml`, `src/` layout.
 - SEC User-Agent comes from `DRAUPNIR_SEC_USER_AGENT` (e.g. `"Draupnir you@example.com"`); fail loudly if unset.
   Never hardcode anyone's email.
-- Monetary values stored as REAL, not TEXT.
-- Large data never committed: `data/` is gitignored.
+- Monetary values are floats, never text. Valuation step tables show company-wide amounts in millions
+  of USD (`Step.unit`); per-share figures in plain USD.
+- No local data store: everything is fetched (SEC, Yahoo) and kept in memory.
 - Tests: `pytest`. Valuation functions get worked-example tests.
 
 ## Deployment note

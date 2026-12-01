@@ -63,3 +63,8 @@ def cents(amount: float) -> float:
     """Round to cents. Models round every intermediate amount, so each displayed step can be
     recomputed by hand from the steps before it."""
     return round(amount, 2)
+
+
+def millions(amount: float) -> str:
+    """Company-level amount for a step formula, in millions: 26195000000 -> '26,195.0'."""
+    return f"{amount / 1_000_000:,.1f}"

@@ -4,7 +4,7 @@ import pandas as pd
 
 from draupnir.models.financial import FINANCIAL_COLUMNS
 
-EXPORT_COLUMNS = [c for c in FINANCIAL_COLUMNS if c != "ein_id"]
+EXPORT_COLUMNS = [c for c in FINANCIAL_COLUMNS if c != "cik_id"]
 
 
 def statements_csv(statements: pd.DataFrame) -> str:
@@ -23,7 +23,8 @@ def statements_json(company: dict, ticker: str, fiscal_period: str, statements: 
             "company": company["name"],
             "address": address,
             "ticker": ticker,
-            "ein": str(company["ein_id"]),
+            "cik": str(company["cik_id"]),
+            "ein": company.get("ein"),
             "fiscal_period": fiscal_period,
         },
         "financials": {column: frame[column].tolist() for column in EXPORT_COLUMNS},

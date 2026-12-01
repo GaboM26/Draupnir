@@ -5,6 +5,7 @@ description = "Fundamental stock analysis on SEC EDGAR data"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "discord-py>=2.4",
     "flask>=3.0",
     "pandas>=2.2",
     "requests>=2.32",

@@ -2,7 +2,8 @@
 
 Fundamental stock analysis on SEC EDGAR data: pull a company's financial statements,
 normalize them into quarterly figures, and estimate intrinsic value (DCF and P/E models).
-Served to the owner through a small localhost web UI: enter a ticker, see statements and valuations.
+Served to the owner through a small localhost web UI (enter a ticker, see statements and valuations)
+and a Discord bot (`!dcf`, `!pe`, `!graham`, `!summary`, `!help`).
 
 ## Known bugs
 
@@ -95,6 +96,7 @@ src/draupnir/
     valuation.py         #   ValuationResult, Step
     errors.py            #   AnalysisError: expected "no answer" failures shown to the user
     graham.py            #   Criterion, GrahamCategory, GrahamRating, Outcome (Pass / Fail / Not enough data)
+  bot.py                 # Discord bot: chat commands over the same services; answers DRAUPNIR_DISCORD_USERS only
   api/                   # localhost Flask UI + HTTP API: app factory (create_app) + blueprint
     routes.py            #   thin handlers: parse request, call services, render/serialize
     serializers.py       #   models -> JSON / CSV
@@ -118,7 +120,7 @@ tests/                   # mirrors src/draupnir/ (tests/api/, tests/services/, t
 When a module in `services/` grows too large, turn it into a subpackage (as `valuation/` is).
 Add `docs/` or `scripts/` at the root only when there is something to put in them.
 
-Dependency direction: `cli` -> `api` -> `services` -> `models`; `cli` wires `clients` into `services`.
+Dependency direction: `cli` -> `api` / `bot` -> `services` -> `models`; `cli` wires `clients` into `services`.
 `models` imports nothing from the project. `services/ingest.py` and `services/valuation/` never
 import `clients`, `storage`, or `api`: they receive data and callables (e.g. `PriceLookup`) as
 arguments, so they stay pure, testable, and portable (e.g. to a serverless function later).
@@ -132,6 +134,7 @@ it gets a page at `/valuation/<name>` automatically.
 ```sh
 uv sync                    # install (Python >=3.11 managed by uv)
 uv run --env-file .env draupnir serve   # http://127.0.0.1:5000; companies are fetched on demand
+uv run --env-file .env draupnir discord # Discord bot (needs DRAUPNIR_DISCORD_TOKEN and _USERS; Message Content intent on)
 uv run pytest
 ```
 

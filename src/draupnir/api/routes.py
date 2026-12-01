@@ -114,7 +114,7 @@ def valuation(name: str):
     if not form["ticker"]:
         return render_template("valuation.html", **context)
     try:
-        params = _parse_params(form, defaults)
+        params = model.parse_params({key: form[key] for key in defaults})
         data = _company(form["ticker"])
         form["period"] = form["period"] or data.latest_period
         result = model.calculate(form["ticker"], form["period"], data.financials, current_app.config["DRAUPNIR_PRICE"], params)
@@ -124,16 +124,6 @@ def valuation(name: str):
     if "price" in quote:
         quote["verdict"] = verdict(result.intrinsic_value, quote["price"])
     return render_template("valuation.html", company=data.company, result=result, quote=quote, **context)
-
-
-def _parse_params(form: dict, defaults: dict[str, float]) -> dict[str, float]:
-    params = {}
-    for key in defaults:
-        try:
-            params[key] = float(form[key])
-        except ValueError:
-            raise AnalysisError(f"{key} must be a number, got {form[key]!r}.") from None
-    return params
 
 
 @bp.get("/graham")

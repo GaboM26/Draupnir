@@ -46,6 +46,18 @@ class ValuationModel(ABC):
         Raises AnalysisError when the rows lack what the model needs.
         """
 
+    def parse_params(self, given: Mapping[str, str]) -> dict[str, float]:
+        """`default_params` with the user's text values (e.g. {"growth": "0.1"}) applied over them."""
+        params = self.default_params()
+        for key, text in given.items():
+            if key not in params:
+                raise AnalysisError(f"Unknown parameter {key!r}; {self.name} takes {', '.join(params)}.")
+            try:
+                params[key] = float(text)
+            except ValueError:
+                raise AnalysisError(f"{key} must be a number, got {text!r}.") from None
+        return params
+
 
 def period_end(rows: pd.DataFrame, year: str, quarter: str) -> str:
     """Latest `data_date` (YYYYMMDD) among `rows` filed for fiscal `year` + `quarter`."""

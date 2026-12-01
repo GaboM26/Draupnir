@@ -6,7 +6,7 @@ import logging
 import pandas as pd
 
 from draupnir.clients.sec import SecClient
-from draupnir.config import load_settings
+from draupnir.config import Settings, load_settings
 from draupnir.models.errors import AnalysisError
 from draupnir.services import ingest, storage
 
@@ -24,11 +24,17 @@ def load_company(ticker: str, sec: SecClient) -> tuple[dict, pd.DataFrame]:
     return company, financials
 
 
+def _company_store(settings: Settings) -> storage.CompanyStore:
+    sec = SecClient(settings.require_sec_user_agent())
+    return storage.CompanyStore(lambda ticker: load_company(ticker, sec))
+
+
 def _serve(args: argparse.Namespace) -> int:
     from draupnir.api import create_app
     from draupnir.clients import yahoo
 
-    sec = SecClient(load_settings().require_sec_user_agent())
+    settings = load_settings()
+    sec = SecClient(settings.require_sec_user_agent())
     app = create_app(
         storage.CompanyStore(lambda ticker: load_company(ticker, sec)),
         price=yahoo.closing_price,
@@ -40,6 +46,18 @@ def _serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _discord(args: argparse.Namespace) -> int:
+    from draupnir import bot
+    from draupnir.clients import yahoo
+
+    settings = load_settings()
+    token, users = settings.require_discord()
+    sources = bot.Sources(_company_store(settings), price=yahoo.closing_price, quote=yahoo.latest_price,
+                          listing=yahoo.listing_history)
+    bot.create_client(sources, users).run(token, log_handler=None)   # logging is set up in main()
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="draupnir", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -48,6 +66,9 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=5000)
     serve.add_argument("--debug", action="store_true")
     serve.set_defaults(handler=_serve)
+
+    discord = commands.add_parser("discord", help="run the Discord bot (!graham, !dcf, !pe, !summary, !help)")
+    discord.set_defaults(handler=_discord)
 
     return parser
 

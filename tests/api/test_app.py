@@ -65,3 +65,11 @@ def test_graham_page(client):
     page = client.get("/graham?ticker=abc")
     assert page.status_code == 404 and b"annual" in page.data   # fixture has quarterly rows only
     assert client.get("/graham?ticker=zzz").status_code == 404
+
+
+def test_blank_period_means_latest_loaded(client):
+    page = client.get("/?ticker=ABC&period=")
+    assert page.status_code == 302 and page.headers["Location"].endswith("/data_query/abc_2010Q2")
+    assert client.get("/?ticker=zzz").status_code == 404
+    page = client.get("/valuation/dcf?ticker=abc&years=2&growth=0.1&decline=0.5&discount=0.1&terminal_growth=0")
+    assert page.status_code == 200 and b"2010Q2" in page.data and b"101.64" in page.data

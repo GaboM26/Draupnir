@@ -16,9 +16,6 @@ from draupnir.services.valuation import MODELS
 
 bp = Blueprint("main", __name__)
 
-DEFAULT_PERIOD = "2010Q3"
-
-
 def _db() -> sqlite3.Connection:
     if "db" not in g:
         g.db = storage.connect(current_app.config["DRAUPNIR_SETTINGS"].db_path)
@@ -45,9 +42,14 @@ def _period_statements(ticker: str, fiscal_period: str) -> tuple[dict, object]:
 def index():
     ticker = request.args.get("ticker", "").strip().lower()
     period = request.args.get("period", "").strip().upper()
-    if ticker and period:
-        return redirect(url_for("main.statements", ticker=ticker, fiscal_period=period))
-    return render_template("index.html", period=period or DEFAULT_PERIOD, models=MODELS)
+    if not ticker:
+        return render_template("index.html", period=period, models=MODELS)
+    if not period:
+        try:
+            period = storage.find_latest_company(_db(), ticker)["period"]
+        except AnalysisError as exc:
+            return render_template("index.html", period=period, models=MODELS, ticker=ticker, message=str(exc)), 404
+    return redirect(url_for("main.statements", ticker=ticker, fiscal_period=period))
 
 
 @bp.get("/data_query/<ticker>_<fiscal_period>")
@@ -101,14 +103,18 @@ def valuation(name: str):
         abort(404)
     defaults = model.default_params()
     form = {"ticker": request.args.get("ticker", "").strip().lower(),
-            "period": request.args.get("period", DEFAULT_PERIOD).strip().upper()}
+            "period": request.args.get("period", "").strip().upper()}
     form.update({key: request.args.get(key, str(value)) for key, value in defaults.items()})
     context = {"model": model, "params": defaults, "form": form}
     if not form["ticker"]:
         return render_template("valuation.html", **context)
     try:
         params = _parse_params(form, defaults)
-        company = storage.find_company(_db(), form["ticker"], form["period"])
+        if form["period"]:
+            company = storage.find_company(_db(), form["ticker"], form["period"])
+        else:
+            company = storage.find_latest_company(_db(), form["ticker"])
+            form["period"] = company["period"]
         financials = storage.read_company_financials(_db(), company["ein_id"])
         result = model.calculate(form["ticker"], form["period"], financials, current_app.config["DRAUPNIR_PRICE"], params)
     except AnalysisError as exc:

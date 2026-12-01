@@ -89,7 +89,7 @@ def find_company(conn: sqlite3.Connection, ticker: str, period: str) -> dict:
 
 
 def find_latest_company(conn: sqlite3.Connection, ticker: str) -> dict:
-    """The company row for `ticker` with the latest fiscal period."""
+    """The company row for `ticker` with the latest fiscal period, plus that period as `period`."""
     cursor = conn.execute(
         f"SELECT *, {_COMPANY_PERIOD} AS period_key FROM company WHERE instance = ? "
         "ORDER BY period_key DESC, ein_id LIMIT 1",
@@ -99,7 +99,7 @@ def find_latest_company(conn: sqlite3.Connection, ticker: str) -> dict:
     if row is None:
         raise AnalysisError(f"Ticker {ticker!r} is not in the database.")
     company = dict(zip((c[0] for c in cursor.description), row))
-    del company["period_key"]
+    company["period"] = company.pop("period_key")
     return company
 
 

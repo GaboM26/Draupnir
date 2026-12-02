@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{{ (ticker|upper ~ ' ') if ticker }}Key ratios · Draupnir{% endblock %}
+{% macro shown(ratio) -%}
+  {%- if ratio.value is none -%}n/a
+  {%- elif ratio.kind == '%' -%}{{ '{:,.1f}%'.format(ratio.value * 100) }}
+  {%- elif ratio.kind == '$' -%}{{ '${:,.2f}'.format(ratio.value) }}
+  {%- else -%}{{ '{:,.1f}x'.format(ratio.value) }}{%- endif -%}
+{%- endmacro %}
+{% macro judged(ratio) -%}
+  {%- if ratio.meets is sameas true %}<span class="badge pass">Meets</span>
+  {%- elif ratio.meets is sameas false %}<span class="badge fail">Misses</span>
+  {%- elif ratio.benchmark and ratio.value is none %}<span class="badge unknown">No value</span>
+  {%- elif ratio.literature %}<span class="badge unknown">Reference</span>{% endif -%}
+{%- endmacro %}
+{% block content %}
+<h1>Key ratios</h1>
+<p>Valuation, profitability and financial-health ratios at today's price, each next to a benchmark and
+what the literature says about it. <strong>Show</strong> judges them against modern market references and
+practitioner conventions; <strong>Graham evaluation</strong> against Benjamin Graham's thresholds
+(<cite>The Intelligent Investor</cite>).</p>
+<form method="get" action="{{ url_for('main.key_ratios') }}">
+  <label>Ticker <input name="ticker" value="{{ ticker }}" required autocomplete="off"></label>
+  <button type="submit" name="standard" value="modern">Show</button>
+  <button type="submit" name="standard" value="graham">Graham evaluation</button>
+</form>
+
+{% if report %}
+<h2>{{ company.name }} ({{ report.ticker|upper }}), {{ report.fiscal_period }}</h2>
+{% include "_industry.html" %}
+{% if report.standard == 'graham' %}
+<p><strong>Graham evaluation</strong>: benchmarks are Graham's own tests. ·
+  <a href="{{ url_for('main.key_ratios', ticker=ticker) }}">Modern benchmarks</a> ·
+  <a href="{{ url_for('main.graham_rating', ticker=ticker) }}">Full Graham rating</a></p>
+{% else %}
+<p><strong>Modern benchmarks</strong>: current market references and practitioner conventions. ·
+  <a href="{{ url_for('main.key_ratios', ticker=ticker, standard='graham') }}">Graham evaluation</a></p>
+{% endif %}
+<dl class="summary">
+  <dt>Price today</dt><dd>${{ '%.2f'|format(report.price) }} <small>(Yahoo Finance, {{ report.price_date }})</small></dd>
+  <dt>Balance sheet as of</dt><dd>{{ report.period_end }}</dd>
+  <dt>Income and cash flow</dt><dd>the four quarters to {{ report.period_end }} (TTM)</dd>
+</dl>
+{% for group in report.groups %}
+<h3>{{ group.name }}</h3>
+<div class="scroll"><table>
+  <thead><tr><th>Ratio</th><th class="num">Value</th><th>Benchmark</th><th>Result</th><th>What the literature says</th><th>How it is computed</th></tr></thead>
+  <tbody>
+  {% for r in group.ratios %}
+    <tr><td>{{ r.name }}</td>
+      <td class="num">{{ shown(r) }}{% if r.value is none and r.missing %}<br><small>{{ r.missing }}</small>{% endif %}</td>
+      <td>{{ r.benchmark or '—' }}</td><td>{{ judged(r) }}</td>
+      <td><small>{{ r.literature }}</small></td><td class="formula">{{ r.formula }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endfor %}
+{% if report.notes %}<h3>Notes</h3><ul>{% for note in report.notes %}<li>{{ note }}</li>{% endfor %}</ul>{% endif %}
+<p class="hint">Benchmarks are market-wide, not industry peers: margins, P/B and the current ratio
+differ by industry (a grocer's margins, a bank's balance sheet), so a "Misses" there is a prompt to compare
+with peers, not a verdict. Per-share figures are on today's share basis (restated for stock splits).</p>
+{% endif %}
+{% endblock %}

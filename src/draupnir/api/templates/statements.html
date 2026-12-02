@@ -2,6 +2,7 @@
 {% block title %}{{ ticker|upper }} {{ fiscal_period }} · Draupnir{% endblock %}
 {% block content %}
 <h1>{{ company.name }} <small>({{ ticker|upper }})</small></h1>
+{% include "_industry.html" %}
 <p>Price today: {% if quote.price is defined %}<strong>${{ '%.2f'|format(quote.price) }}</strong> (Yahoo Finance, {{ quote.date }}){% else %}not available ({{ quote.error }}){% endif %}.</p>
 <p>Fiscal period {{ fiscal_period }}, period ending {{ period_end }}. CIK {{ company.cik_id }}, EIN {{ company.ein }}. <a href="https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&amp;CIK={{ company.cik_id }}">Filings on EDGAR</a>.</p>
 <p>

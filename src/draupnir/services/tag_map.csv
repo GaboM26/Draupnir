@@ -15,6 +15,8 @@ BS,Assets,Total Assets,yes
 BS,AccountsPayableCurrent,Accounts Payable (Current),no
 BS,AccruedLiabilitiesCurrent,Accrued Liabilities (Current),no
 BS,LongTermDebtCurrent,Long-Term Debt (Current),no
+BS,ShortTermBorrowings,Short-Term Borrowings,no
+BS,CommercialPaper,Commercial Paper,no
 BS,LiabilitiesCurrent,Total Current Liabilities,yes
 BS,LongTermDebtNoncurrent,Long-Term Debt (Non-current),no
 BS,OtherLiabilitiesNoncurrent,Other Liabilities (Non-current),no
@@ -44,6 +46,7 @@ IS,IncomeTaxExpenseBenefit,Income Tax Expense,no
 IS,NetIncomeLoss,Net Income,yes
 IS,EarningsPerShareBasic,EPS (Basic),no
 IS,EarningsPerShareDiluted,EPS (Diluted),no
+IS,EarningsPerShareBasicAndDiluted,EPS (Diluted),no
 IS,WeightedAverageNumberOfSharesOutstandingBasic,Weighted Average Shares (Basic),no
 IS,WeightedAverageNumberOfDilutedSharesOutstanding,Weighted Average Shares (Diluted),no
 IS,CommonStockDividendsPerShareDeclared,Dividends Per Share,no

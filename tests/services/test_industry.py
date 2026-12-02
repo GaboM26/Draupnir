@@ -1,0 +1,27 @@
+import pytest
+
+from draupnir.services import industry
+
+
+@pytest.mark.parametrize(("sic", "sector"), [
+    (3571, "Information Technology"),    # AAPL, electronic computers
+    (7372, "Information Technology"),    # MSFT, prepackaged software
+    (3674, "Information Technology"),    # NVDA, semiconductors
+    (2834, "Health Care"),               # JNJ, pharmaceutical preparations
+    (2080, "Consumer Staples"),          # KO, beverages
+    (6021, "Financials"),                # JPM, national commercial banks
+    (2911, "Energy"),                    # XOM, petroleum refining
+    (4911, "Utilities"),                 # NEE, electric services
+    (6798, "Real Estate"),               # O, REIT
+    (3711, "Consumer Discretionary"),    # TSLA, F, motor vehicles
+    (5961, "Consumer Discretionary"),    # AMZN, catalog and mail-order
+    (5331, "Consumer Staples"),          # WMT, variety stores
+    (4813, "Communication Services"),    # T, telephone communications
+])
+def test_sector(sic, sector):
+    assert industry.sector(sic) == sector
+
+
+def test_no_sector():
+    assert industry.sector(None) is None
+    assert industry.sector(9995) is None   # non-operating establishments

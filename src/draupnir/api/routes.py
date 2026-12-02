@@ -10,7 +10,7 @@ from draupnir.api import serializers
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
 from draupnir.models.valuation import verdict
-from draupnir.services import graham, storage
+from draupnir.services import graham, ratios, storage
 from draupnir.services.valuation import MODELS
 
 bp = Blueprint("main", __name__)
@@ -109,7 +109,7 @@ def valuation(name: str):
     defaults = model.default_params()
     form = {"ticker": request.args.get("ticker", "").strip().lower(),
             "period": request.args.get("period", "").strip().upper()}
-    form.update({key: request.args.get(key, str(value)) for key, value in defaults.items()})
+    form.update({key: request.args.get(key, "" if value is None else str(value)) for key, value in defaults.items()})
     context = {"model": model, "params": defaults, "form": form}
     if not form["ticker"]:
         return render_template("valuation.html", **context)
@@ -142,7 +142,23 @@ def graham_rating():
                              current_app.config["DRAUPNIR_PRICE"], listing)
     except AnalysisError as exc:
         return render_template("graham.html", ticker=ticker, message=str(exc)), 404
-    return render_template("graham.html", ticker=ticker, rating=rating, listing_note=listing_note, quote=_quote(ticker))
+    return render_template("graham.html", ticker=ticker, company=data.company, rating=rating, listing_note=listing_note,
+                           quote=_quote(ticker))
+
+
+@bp.get("/ratios")
+def key_ratios():
+    ticker = request.args.get("ticker", "").strip().lower()
+    standard = request.args.get("standard", ratios.MODERN)
+    if not ticker:
+        return render_template("ratios.html", ticker="", standard=standard)
+    try:
+        data = _company(ticker)
+        price, day = current_app.config["DRAUPNIR_QUOTE"](ticker)
+        report = ratios.compute(ticker, data.latest_period, data.financials, price, day, standard)
+    except AnalysisError as exc:
+        return render_template("ratios.html", ticker=ticker, standard=standard, message=str(exc)), 404
+    return render_template("ratios.html", ticker=ticker, standard=standard, company=data.company, report=report)
 
 
 @bp.get("/data_manual")

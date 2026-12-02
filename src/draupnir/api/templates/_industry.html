@@ -1,0 +1,4 @@
+{#- The company's sector and SEC industry, under its name. Needs `company` (a company row). -#}
+{% if company and (company.sector or company.sic_description) %}
+<p class="industry">{{ company.sector or 'Sector not classified' }}{% if company.sic_description %} · {{ company.sic_description|title }}{% endif %}{% if company.sic %} <small>(SIC {{ company.sic }})</small>{% endif %}</p>
+{% endif %}

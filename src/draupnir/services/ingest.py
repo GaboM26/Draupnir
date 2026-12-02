@@ -6,8 +6,15 @@
 companyfacts holds every value a company tagged in its 10-K/10-Q filings, consolidated figures only
 (segment and co-registrant values are not in it). Each value carries the filing it came from (`accn`)
 and that filing's fiscal year and period (`fy`, `fp`). For every filing we keep the values for the
-period the filing covers (comparative prior-period values are dropped), mirroring how a single
-filing's statements read, then derive single-quarter values across filings.
+period the filing covers, mirroring how a single filing's statements read, then derive
+single-quarter values across filings. Choice: a value a filing does not report for its own period
+(e.g. tagged only per co-registrant, which companyfacts leaves out) is taken from the earliest later
+filing that reports the same period as a comparative; other comparatives are dropped.
+
+Per-share figures and share counts are restated to today's share basis: each filing's values are
+adjusted for every stock split after the filing date (a filing already reflects splits before it,
+ASC 260). This happens before quarterly derivation, so Q4 = year - nine months stays consistent
+across a split, and the figures match split-adjusted market prices.
 
 Statements are built from services/tag_map.csv: only mapped tags are loaded, each on its mapped
 statement, in map order. Text columns such as `qtrs` use string semantics ("0" = single quarter /
@@ -15,11 +22,14 @@ instant).
 """
 
 import re
+from collections.abc import Sequence
+from datetime import date
 from importlib import resources
 
 import pandas as pd
 
 from draupnir.models.financial import FINANCIAL_COLUMNS
+from draupnir.services import industry
 
 FORMS = ("10-K", "10-Q")
 SHARES_TAG = "EntityCommonStockSharesOutstanding"   # dei cover-page fact
@@ -44,16 +54,18 @@ def load_tag_map() -> pd.DataFrame:
 # --- companyfacts --------------------------------------------------------------------------
 
 
-def parse_company(submissions: dict, facts: dict, tag_map: pd.DataFrame, ticker: str) -> tuple[dict, pd.DataFrame]:
+def parse_company(submissions: dict, facts: dict, tag_map: pd.DataFrame, ticker: str,
+                  splits: Sequence[tuple[date, float]] = ()) -> tuple[dict, pd.DataFrame]:
     """(company row, statement rows) for one company.
 
     `submissions` and `facts` are SEC's JSON for the company (data.sec.gov submissions and
-    companyfacts). The company row's form/period/fy/fp describe the latest 10-K or 10-Q that has
-    statement values.
+    companyfacts); `splits` its stock splits as (date, ratio), e.g. (2020-08-31, 4.0). The company
+    row's form/period/fy/fp describe the latest 10-K or 10-Q that has statement values.
     """
     cik = int(submissions["cik"])
     entries = _current_period_entries(facts, tag_map)
-    financials = _quarterly(_financial_rows(entries, _shares(facts, entries), cik))
+    rows = _restate_for_splits(_financial_rows(entries, _shares(facts, entries), cik), splits)
+    financials = _quarterly(rows.drop(columns="_filed", errors="ignore"))
     company = _company_row(submissions, ticker, entries)
     return company, financials
 
@@ -79,14 +91,21 @@ def _current_period_entries(facts: dict, tag_map: pd.DataFrame) -> pd.DataFrame:
     entries = pd.DataFrame(records)
     if entries.empty:
         return entries
+    entries["qtrs"] = [_quarters(start, end) for start, end in zip(entries["start"], entries["end"])]
+    entries["value_filed"] = entries["filed"]   # when the value itself was filed (differs for comparatives)
 
     # A filing covers the period ending on the latest date it reports; older dates are comparatives.
-    entries = entries[entries["end"] == entries.groupby("accn")["end"].transform("max")]
+    is_current = entries["end"] == entries.groupby("accn")["end"].transform("max")
+    current, comparatives = entries[is_current], entries[~is_current]
     # One filing per fiscal period: an amended or re-filed report replaces the earlier one.
-    latest_accn = entries.sort_values("filed", kind="stable").groupby(["fy", "fp"])["accn"].last()
-    entries = entries[entries["accn"].isin(set(latest_accn))].copy()
+    latest_accn = current.sort_values("filed", kind="stable").groupby(["fy", "fp"])["accn"].last()
+    current = current[current["accn"].isin(set(latest_accn))]
 
-    entries["qtrs"] = [_quarters(start, end) for start, end in zip(entries["start"], entries["end"])]
+    # Values a filing lacks, from later filings' comparatives for the same period (earliest first).
+    filings = current.drop_duplicates("accn")[["accn", "form", "filed", "fy", "fp", "end"]]
+    fills = comparatives.drop(columns=["accn", "form", "filed", "fy", "fp"]).merge(filings, on="end")
+    fills = fills[fills["value_filed"] > fills["filed"]].sort_values("value_filed", kind="stable")
+    entries = pd.concat([current, fills], ignore_index=True)
     entries = entries[[_kept(stmt, fp, qtrs) for stmt, fp, qtrs in zip(entries["stmt"], entries["fp"], entries["qtrs"])]]
     return entries.drop_duplicates(["accn", "stmt", "tag", "qtrs"])
 
@@ -160,6 +179,7 @@ def _financial_rows(entries: pd.DataFrame, shares: dict[str, float], cik: int) -
         "url": folder + entries["accn"].str.replace("-", "", regex=False),
         "cik_id": str(cik),
         "_accn": entries["accn"],
+        "_filed": entries["value_filed"],
     })
     share_rows = []
     for accn, filing in rows.groupby("_accn", sort=False):
@@ -171,6 +191,22 @@ def _financial_rows(entries: pd.DataFrame, shares: dict[str, float], cik: int) -
                 "value": shares[accn], "line_item": "no",
             })
     return pd.concat([rows, pd.DataFrame(share_rows)], ignore_index=True)
+
+
+def _restate_for_splits(rows: pd.DataFrame, splits: Sequence[tuple[date, float]]) -> pd.DataFrame:
+    """Per-share values divided, share counts multiplied, by the splits after the date each value was filed."""
+    if rows.empty or not splits:
+        return rows
+    filed = pd.to_datetime(rows["_filed"]).dt.date
+    factor = pd.Series(1.0, index=rows.index)
+    for day, ratio in splits:
+        factor[filed < day] *= ratio
+    per_share = rows["uom"].str.endswith("/shares")
+    shares = rows["uom"] == "shares"
+    rows = rows.copy()
+    rows.loc[per_share, "value"] = rows.loc[per_share, "value"] / factor[per_share]
+    rows.loc[shares, "value"] = rows.loc[shares, "value"] * factor[shares]
+    return rows
 
 
 def _quarterly(rows: pd.DataFrame) -> pd.DataFrame:
@@ -190,10 +226,11 @@ def _quarterly(rows: pd.DataFrame) -> pd.DataFrame:
 def _company_row(submissions: dict, ticker: str, entries: pd.DataFrame) -> dict:
     addresses = submissions.get("addresses", {})
     business, mailing = addresses.get("business") or {}, addresses.get("mailing") or {}
+    sic = int(submissions["sic"]) if submissions.get("sic") else None
     company = {
         "cik_id": int(submissions["cik"]), "ticker": ticker, "name": submissions.get("name"),
-        "ein": submissions.get("ein"), "sic": int(submissions["sic"]) if submissions.get("sic") else None,
-        "fye": submissions.get("fiscalYearEnd"),
+        "ein": submissions.get("ein"), "sic": sic, "fye": submissions.get("fiscalYearEnd"),
+        "sic_description": submissions.get("sicDescription") or None, "sector": industry.sector(sic),
         "bas1": business.get("street1"), "bas2": business.get("street2"), "cityba": business.get("city"),
         "stprba": business.get("stateOrCountry"), "zipba": business.get("zipCode"),
         "countryba": business.get("country") or ("US" if business.get("stateOrCountry") else None),
@@ -303,7 +340,8 @@ def _derive_single_quarters(rows: pd.DataFrame, history: pd.DataFrame | None) ->
                 continue
             same_line = [
                 r["qtrs"] for r in records
-                if r["fq"] == "Q4" and r["tag_sec"] == record["tag_sec"] and r["tag_renamed"] == record["tag_renamed"]
+                if r["fq"] == "Q4" and r["stmt"] == "IS" and r["tag_sec"] == record["tag_sec"]
+                and r["tag_renamed"] == record["tag_renamed"]
             ]
             if min(same_line) == "0":
                 continue  # a Q4-only value was already reported

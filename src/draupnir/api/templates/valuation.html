@@ -6,13 +6,19 @@
   <label>Ticker <input name="ticker" value="{{ form.ticker }}" required autocomplete="off"></label>
   <label>Fiscal period <input name="period" value="{{ form.period }}" pattern="\d{4}Q[1-4]" placeholder="latest"></label>
   {% for key in params %}
+    {% if params[key] is none %}
+    <label>{{ key|replace('_', ' ')|capitalize }} <input name="{{ key }}" value="{{ form[key] }}" inputmode="decimal" placeholder="from history"></label>
+    {% else %}
     <label>{{ key|replace('_', ' ')|capitalize }} <input name="{{ key }}" value="{{ form[key] }}" inputmode="decimal" required></label>
+    {% endif %}
   {% endfor %}
   <button type="submit">Value</button>
 </form>
-<p class="hint">Rates are fractions (0.09 = 9%). Years is the projection horizon.</p>
+<p class="hint">Rates are fractions (0.09 = 9%). Years is the projection horizon. A field left blank
+("from history") is worked out from the company's own past figures, shown in the steps.</p>
 {% if result %}
 <h2>{{ company.name }} ({{ result.ticker|upper }}), {{ result.fiscal_period }}</h2>
+{% include "_industry.html" %}
 <dl class="summary">
   <dt>Price at period end ({{ result.price_date }})</dt><dd>${{ '%.2f'|format(result.current_price) }}</dd>
   <dt>Intrinsic value per share</dt><dd>${{ '%.2f'|format(result.intrinsic_value) }}</dd>
@@ -32,9 +38,8 @@
   {% endfor %}
   </tbody>
 </table></div>
-<p class="hint">Based on <strong>trailing</strong> figures: the last four quarters the company reported to
-SEC, not analysts' forward estimates. The growth rate you enter is the only forward-looking input.
-Known flaw still open: historical prices are split-adjusted while SEC per-share figures are not, so
-P/E history is off for quarters before a stock split.</p>
+<p class="hint">Based on <strong>reported</strong> figures from SEC filings, not analysts' forward estimates.
+The growth rate is the only forward-looking input. Per-share figures are restated for stock splits, so
+they match the (split-adjusted) market prices.</p>
 {% endif %}
 {% endblock %}

@@ -166,8 +166,6 @@ def rate(ticker: str, company_name: str, sic: int | None, financials: pd.DataFra
         notes.append(f"SIC {sic} marks this as {kind}; Graham used different size and balance-sheet tests "
                      "for these, which are not applied here.")
     notes.append("Intrinsic values are not adjusted for current interest rates.")
-    notes.append("KNOWN-BUG(PRICE-SPLIT): prices are split-adjusted but per-share figures are as reported, "
-                 "so price tests are wrong for companies that split their stock after this fiscal year.")
 
     return GrahamRating(
         ticker=ticker,

@@ -14,11 +14,15 @@ log = logging.getLogger("draupnir")
 
 
 def load_company(ticker: str, sec: SecClient) -> tuple[dict, pd.DataFrame]:
-    """Fetch one company's filings from SEC and turn them into a company row and statement rows."""
+    """Fetch one company's filings from SEC and turn them into a company row and statement rows,
+    per-share figures restated for stock splits (Yahoo Finance's split history)."""
+    from draupnir.clients import yahoo
+
     cik = sec.cik_for(ticker)
     if cik is None:
         raise AnalysisError(f"{ticker.upper()} is not in SEC's ticker list.")
-    company, financials = ingest.parse_company(sec.submissions(cik), sec.company_facts(cik), ingest.load_tag_map(), ticker)
+    company, financials = ingest.parse_company(sec.submissions(cik), sec.company_facts(cik), ingest.load_tag_map(),
+                                               ticker, yahoo.splits(ticker))
     log.info("%s (CIK %d): %d statement rows, latest %s %s%s",
              ticker, cik, len(financials), company.get("form"), company.get("fy"), company.get("fp"))
     return company, financials

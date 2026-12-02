@@ -1,7 +1,7 @@
 """Yahoo Finance client (via yfinance).
 
-`closing_price` is the PriceLookup passed to valuation models and the Graham rating;
-`listing_history` gives the Graham rating its dividend record and first trading day. Services
+`closing_price` is the PriceLookup passed to valuation models and the Graham rating; `splits`
+lets ingest restate SEC per-share figures to today's share basis; `listing_history` gives the Graham rating its dividend record and first trading day. Services
 never import this module; the CLI wires these functions in.
 """
 
@@ -17,17 +17,41 @@ from draupnir.models.graham import ListingHistory
 LOOKAHEAD = timedelta(days=4)  # the date may fall on a weekend or holiday
 
 
+def _symbol(ticker: str) -> str:
+    """SEC ticker -> Yahoo symbol: share classes use a dash on Yahoo (BRK.B -> BRK-B)."""
+    return ticker.upper().replace(".", "-")
+
+
+def _with_close(history):
+    """Rows that have a close (today's row has none until trading starts; an empty frame may lack the column)."""
+    return history[history["Close"].notna()] if "Close" in history else history
+
+
 @functools.lru_cache(maxsize=4096)
 def closing_price(ticker: str, day: date) -> float:
     """Close on `day`, or on the first trading day within the next four days.
 
-    KNOWN-BUG(PRICE-SPLIT): Yahoo closes are split-adjusted, but SEC per-share figures (EPS,
-    shares outstanding) are as reported, so prices before a later split don't match them.
+    Closes are split-adjusted (on today's share basis); SEC per-share figures are restated to the
+    same basis at ingest, from `splits`.
     """
-    history = yf.Ticker(ticker.upper()).history(start=day, end=day + LOOKAHEAD, auto_adjust=False)
+    history = yf.Ticker(_symbol(ticker)).history(start=day, end=day + LOOKAHEAD, auto_adjust=False)
+    history = _with_close(history)
     if history.empty:
         raise AnalysisError(f"Yahoo Finance has no price for {ticker.upper()} from {day} to {day + LOOKAHEAD}.")
     return float(history["Close"].iloc[0])
+
+
+@functools.lru_cache(maxsize=64)
+def splits(ticker: str) -> tuple[tuple[date, float], ...]:
+    """Stock splits as (date, ratio), e.g. (2020-08-31, 4.0) for a 4-for-1 split; () when Yahoo has
+    no record of the ticker."""
+    try:
+        record = yf.Ticker(_symbol(ticker)).splits
+    except Exception as exc:  # yfinance raises many types for network and parsing failures
+        raise AnalysisError(f"Yahoo Finance split history for {ticker.upper()} is unavailable: {exc}") from exc
+    if record is None:
+        return ()
+    return tuple((day.date(), float(ratio)) for day, ratio in record.items() if ratio > 0)
 
 
 @functools.lru_cache(maxsize=64)
@@ -39,7 +63,7 @@ def listing_history(ticker: str) -> ListingHistory:
     "no dividend this year".
     """
     try:
-        history = yf.Ticker(ticker.upper()).history(period="max", auto_adjust=False, actions=True)
+        history = yf.Ticker(_symbol(ticker)).history(period="max", auto_adjust=False, actions=True)
     except Exception as exc:  # yfinance raises many types for network and parsing failures
         raise AnalysisError(f"Yahoo Finance history for {ticker.upper()} is unavailable: {exc}") from exc
     if history.empty:
@@ -65,9 +89,10 @@ def latest_price(ticker: str) -> tuple[float, date]:
 @functools.lru_cache(maxsize=256)
 def _latest_price(ticker: str, _time_bucket: int) -> tuple[float, date]:
     try:
-        history = yf.Ticker(ticker).history(period="5d", auto_adjust=False)
+        history = yf.Ticker(_symbol(ticker)).history(period="5d", auto_adjust=False)
     except Exception as exc:  # yfinance raises many types for network and parsing failures
         raise AnalysisError(f"Yahoo Finance price for {ticker} is unavailable: {exc}") from exc
+    history = _with_close(history)
     if history.empty:
         raise AnalysisError(f"Yahoo Finance has no recent price for {ticker}.")
     return float(history["Close"].iloc[-1]), history.index[-1].date()

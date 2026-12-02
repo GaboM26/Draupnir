@@ -1,0 +1,100 @@
+"""Sector of a company from its SEC SIC code, named after the 11 GICS sectors.
+
+SEC classifies every filer by a four-digit SIC code (AAPL: 3571, "Electronic Computers"). GICS, the
+sector scheme investors usually quote, is licensed and not in SEC data, so this is our own mapping of
+SIC ranges to GICS sector names. Choice: approximate by design; where SIC lumps together what GICS
+splits, the larger group wins (SIC 7370-7379 computer services is Information Technology, though GICS
+puts Alphabet and Meta in Communication Services).
+
+Ranges are checked in order; the first that contains the code wins, so specific ranges come before
+the broad ones they sit in.
+"""
+
+ENERGY = "Energy"
+MATERIALS = "Materials"
+INDUSTRIALS = "Industrials"
+DISCRETIONARY = "Consumer Discretionary"
+STAPLES = "Consumer Staples"
+HEALTH_CARE = "Health Care"
+FINANCIALS = "Financials"
+TECHNOLOGY = "Information Technology"
+COMMUNICATION = "Communication Services"
+UTILITIES = "Utilities"
+REAL_ESTATE = "Real Estate"
+
+_RANGES = (
+    # Specific codes inside broader groups
+    (1531, 1531, DISCRETIONARY),    # operative builders (homebuilders)
+    (2451, 2452, DISCRETIONARY),    # mobile and prefabricated homes
+    (2830, 2836, HEALTH_CARE),      # drugs, biologicals
+    (2840, 2844, STAPLES),          # soap, detergents, cosmetics
+    (3011, 3011, DISCRETIONARY),    # tires
+    (3570, 3579, TECHNOLOGY),       # computers and office equipment
+    (3600, 3629, INDUSTRIALS),      # electrical industrial apparatus
+    (3630, 3639, DISCRETIONARY),    # household appliances
+    (3651, 3652, DISCRETIONARY),    # household audio and video
+    (3710, 3716, DISCRETIONARY),    # motor vehicles and parts
+    (3751, 3751, DISCRETIONARY),    # motorcycles, bicycles
+    (3812, 3812, INDUSTRIALS),      # defense electronics, navigation
+    (3840, 3851, HEALTH_CARE),      # medical instruments and supplies
+    (3873, 3873, DISCRETIONARY),    # watches
+    (4950, 4959, INDUSTRIALS),      # sanitary services, waste management
+    (5045, 5045, TECHNOLOGY),       # computer wholesale
+    (5122, 5122, HEALTH_CARE),      # drug wholesale
+    (5140, 5149, STAPLES),          # grocery wholesale
+    (5171, 5172, ENERGY),           # petroleum wholesale
+    (5310, 5331, STAPLES),          # department and variety stores (Walmart, Costco, Target)
+    (5400, 5499, STAPLES),          # food stores
+    (5912, 5912, STAPLES),          # drug stores
+    (6500, 6599, REAL_ESTATE),      # real estate
+    (6798, 6798, REAL_ESTATE),      # real estate investment trusts
+    (7310, 7319, COMMUNICATION),    # advertising
+    (7370, 7379, TECHNOLOGY),       # computer programming, software, data processing
+    (8731, 8731, HEALTH_CARE),      # commercial physical and biological research
+    # Major groups
+    (100, 799, STAPLES),            # agriculture
+    (800, 899, MATERIALS),          # forestry
+    (900, 999, STAPLES),            # fishing
+    (1000, 1099, MATERIALS),        # metal mining
+    (1200, 1399, ENERGY),           # coal, oil and gas extraction
+    (1400, 1499, MATERIALS),        # nonmetallic minerals
+    (1500, 1799, INDUSTRIALS),      # construction
+    (2000, 2199, STAPLES),          # food, tobacco
+    (2200, 2399, DISCRETIONARY),    # textiles, apparel
+    (2400, 2499, MATERIALS),        # lumber and wood
+    (2500, 2599, DISCRETIONARY),    # furniture
+    (2600, 2699, MATERIALS),        # paper
+    (2700, 2799, COMMUNICATION),    # printing and publishing
+    (2800, 2899, MATERIALS),        # chemicals
+    (2900, 2999, ENERGY),           # petroleum refining
+    (3000, 3099, MATERIALS),        # rubber and plastics
+    (3100, 3199, DISCRETIONARY),    # leather
+    (3200, 3399, MATERIALS),        # stone, glass, primary metals
+    (3400, 3599, INDUSTRIALS),      # fabricated metal, industrial machinery
+    (3600, 3699, TECHNOLOGY),       # electronic equipment, semiconductors, communications equipment
+    (3700, 3799, INDUSTRIALS),      # aircraft, ships, railroad equipment
+    (3800, 3899, TECHNOLOGY),       # measuring and photographic instruments
+    (3900, 3999, DISCRETIONARY),    # toys, jewelry, sporting goods
+    (4000, 4799, INDUSTRIALS),      # transportation
+    (4800, 4899, COMMUNICATION),    # telecommunications, broadcasting
+    (4900, 4999, UTILITIES),        # electric, gas, water
+    (5000, 5199, INDUSTRIALS),      # wholesale
+    (5200, 5999, DISCRETIONARY),    # retail
+    (6000, 6799, FINANCIALS),       # banks, credit, brokers, insurance, holding companies
+    (7000, 7299, DISCRETIONARY),    # hotels, personal services
+    (7300, 7399, INDUSTRIALS),      # business services
+    (7500, 7599, DISCRETIONARY),    # automotive services
+    (7800, 7899, COMMUNICATION),    # motion pictures
+    (7900, 7999, DISCRETIONARY),    # amusement and recreation
+    (8000, 8099, HEALTH_CARE),      # health services
+    (8200, 8299, DISCRETIONARY),    # education
+    (8700, 8799, INDUSTRIALS),      # engineering, accounting, research, management
+)
+
+
+def sector(sic: int | None) -> str | None:
+    """GICS-style sector name for a SIC code; None when there is no code or it maps to none (e.g. 9995,
+    non-operating establishments)."""
+    if sic is None:
+        return None
+    return next((name for low, high, name in _RANGES if low <= sic <= high), None)

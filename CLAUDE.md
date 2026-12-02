@@ -2,8 +2,8 @@
 
 Fundamental stock analysis on SEC EDGAR data: pull a company's financial statements,
 normalize them into quarterly figures, and estimate intrinsic value (DCF and P/E models).
-Served to the owner through a small localhost web UI (enter a ticker, see statements and valuations)
-and a Discord bot (`!dcf`, `!pe`, `!graham`, `!summary`, `!help`).
+Served to the owner through a small localhost web UI (enter a ticker, see statements, valuations,
+the Graham rating and key ratios with benchmarks) and a Discord bot (`!summary`, `!dcf`, `!pe`, `!ratios`, `!explain`, `!graham`, `!help`).
 
 ## Known bugs
 
@@ -14,7 +14,6 @@ unless asked. Each is marked at its site with `# KNOWN-BUG(<id>)`.
 |----|-------|-----|
 | TAG-OR | services/valuation/*.py | statement filter applies only to the first tag in OR'd tag lists |
 | CAPEX-TAGS | services/valuation/dcf.py | capex list includes non-cash / net concepts |
-| PRICE-SPLIT | clients/yahoo.py | Yahoo closes are split-adjusted, SEC per-share figures are not: historical prices vs EPS/shares are off by every later split (AAPL 2010: $9.58 vs ~$268) |
 
 **Not deferred:** security and safety. Always use parameterized SQL (if SQL returns), no hardcoded secrets,
 no bare `except:` that swallows errors silently. These are never deferred.
@@ -31,15 +30,32 @@ and P/E models, the Graham rating, Yahoo prices and the UI work end to end (chec
 GOOGL, NVDA, BRK.B). Legend: **decide** = needs an owner decision; **risk** = known
 weakness in what exists. Update this list as items land.
 
-Valuations start from trailing (reported) figures: DCF on the last four quarters' cash flow, P/E on
-each quarter's trailing-twelve-month EPS with the median historical P/E (fixed 2026-11-30: DCF-TTM,
-DCF-TV, PE-QEPS, PE-MEAN). No analyst forward estimates; the growth inputs are the only forward view.
+Valuations start from reported figures: DCF on the last four quarters' cash flow; P/E (Graham style,
+since 2026-12-01) on average annual EPS over the last three years, the median historical P/E on that
+same average, and EPS growth measured from 10-K EPS (three-year averages ten years apart, held to
+0-20%, 9% when not measurable) unless the user gives one. No analyst forward estimates.
+
+Per-share figures and share counts are restated to today's share basis at ingest from Yahoo's split
+history (each value divided/multiplied by the splits after the date it was filed), so they match
+Yahoo's split-adjusted prices (PRICE-SPLIT fixed 2026-12-01). A value missing from its own filing is
+taken from a later filing's comparative for the same period (fills e.g. NEE's FY2016 EPS, tagged only
+per co-registrant).
+
+Ratios page (`/ratios`, bot `!ratios TICKER [graham]`): every ratio beside a benchmark and what the
+literature says. Modern benchmarks by default; the "Graham evaluation" button switches to Graham's own
+thresholds (owner, 2026-12-01: "let's not make everything Graham-centric"). Every page shows the
+company's sector (GICS names, our own SIC-range map in services/industry.py; approximate) and SEC's
+industry title.
+
+Roadmap (owner, 2026-12-01): phase 1 = Graham-style evaluation available on demand, modern measures by
+default; later phases = per-industry valuation with comparables (peer benchmarks in place of the
+market-wide ones on the ratios page). Proposed, not decided: an EV/EBITDA (or EV/EBIT) screen across
+many stocks via SEC's frames API, as the first filter.
 
 ### Next steps (in order)
 
-1. **PRICE-SPLIT.** Divide Yahoo's split-adjusted historical closes back to as-reported prices (or
-   adjust SEC EPS/shares by later splits) so historical P/E and Graham price tests match the filings.
-   NVDA's P/E history reads 5-11 instead of ~60. About half a day.
+1. **Successor registrants.** XOM's companyfacts under its current CIK holds only 2026; its history is
+   under an earlier registrant. Detect and merge a predecessor CIK, or say so on the page.
 2. **CAPEX-TAGS and TAG-OR.** Drop the non-cash/net capex concepts and make every name in a lookup list
    respect the statement. Small; changes some DCF results.
 3. **DCF refuses companies with no long-term debt line.** Graham already counts a filed balance sheet
@@ -96,6 +112,7 @@ src/draupnir/
     valuation.py         #   ValuationResult, Step
     errors.py            #   AnalysisError: expected "no answer" failures shown to the user
     graham.py            #   Criterion, GrahamCategory, GrahamRating, Outcome (Pass / Fail / Not enough data)
+    ratios.py            #   Ratio, RatioGroup, RatioReport
   bot.py                 # Discord bot: chat commands over the same services; answers DRAUPNIR_DISCORD_USERS only
   api/                   # localhost Flask UI + HTTP API: app factory (create_app) + blueprint
     routes.py            #   thin handlers: parse request, call services, render/serialize
@@ -106,6 +123,8 @@ src/draupnir/
     tag_map.csv          #   which SEC tags are loaded, on which statement, under which display name
     storage.py           #   in-memory company store (fetch on demand, 12 h freshness, LRU); no disk
     graham.py            #   Graham defensive/enterprising criteria and grade (pure; page /graham)
+    industry.py          #   SIC code -> GICS-style sector name (pure)
+    ratios.py            #   key ratios + market-wide benchmarks (Graham, practice) at today's price (pure; page /ratios, bot !ratios)
     valuation/           #   the valuation calculator. Pure: no DB, no network.
       base.py            #     ValuationModel ABC, PriceLookup
       dcf.py, pe.py      #     concrete models; register new ones in MODELS (valuation/__init__.py)

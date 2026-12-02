@@ -11,6 +11,7 @@ from draupnir.services import storage
 
 COMPANY = {
     "cik_id": 1, "ticker": "abc", "name": "ABC CORP", "sic": 3571, "fy": 2010, "fp": "Q2",
+    "sic_description": "ELECTRONIC COMPUTERS", "sector": "Information Technology",
     "bas1": "1 Main St", "cityba": "Town", "stprba": "NY", "countryba": "US", "zipba": "10001",
 }
 ROWS = [("BS", "Cash And Cash Equivalents", 50.0), ("BS", "Long-Term Debt (Non-current)", 30.0),
@@ -97,3 +98,19 @@ def test_blank_period_means_latest_loaded(client):
     assert client.get("/?ticker=zzz").status_code == 404
     page = client.get("/valuation/dcf?ticker=abc&years=2&growth=0.1&decline=0.5&discount=0.1&terminal_growth=0")
     assert page.status_code == 200 and b"2010Q2" in page.data and b"94.00" in page.data
+
+
+def test_ratios_page(client):
+    assert client.get("/ratios").status_code == 200
+    page = client.get("/ratios?ticker=abc")
+    assert page.status_code == 200
+    assert b"FCF yield" in page.data and b"at least 5%" in page.data and b"Meets" in page.data   # 80 / 600 = 13.3%
+    assert b"Information Technology \xc2\xb7 Electronic Computers" in page.data
+    assert client.get("/ratios?ticker=zzz").status_code == 404
+
+
+def test_ratios_graham_evaluation(client):
+    page = client.get("/ratios?ticker=abc&standard=graham")
+    assert page.status_code == 200 and b"Not a Graham measure" in page.data and b"Full Graham rating" in page.data
+    assert b"Graham evaluation</button>" in client.get("/ratios").data
+    assert client.get("/ratios?ticker=abc&standard=lynch").status_code == 404

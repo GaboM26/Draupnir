@@ -24,6 +24,7 @@ chapters 14 and 15), applied to the latest fiscal year loaded. Each criterion is
 
 {% if rating %}
 <h2>{{ rating.company_name }} ({{ rating.ticker|upper }}), FY{{ rating.fiscal_year }}</h2>
+{% include "_industry.html" %}
 <dl class="summary">
   <dt>Graham grade</dt><dd>{{ rating.grade }}</dd>
   <dt>Price{% if rating.price_date %} on {{ rating.price_date }}{% endif %}</dt>

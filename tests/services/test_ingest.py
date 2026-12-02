@@ -1,3 +1,5 @@
+from datetime import date
+
 import pandas as pd
 
 from draupnir.services import ingest
@@ -23,6 +25,16 @@ def test_to_quarterly_splits_fiscal_year_and_derives_q4_income():
     out = ingest.to_quarterly(final, history)
     got = sorted(zip(out["fq"], out["qtrs"], out["value"]))
     assert got == [("FY", "4", 100.0), ("Q4", "0", 30.0), ("Q4", "4", 100.0)]
+
+
+def test_to_quarterly_derives_q4_income_when_the_cash_flow_statement_repeats_the_tag():
+    # Net income is on both statements under one tag; the cash flow copy (derived first) must not
+    # make the income statement's full-year value look like an already single-quarter Q4.
+    final = pd.DataFrame([_row("CF", "Net Income", "FY", "4", 100.0), _row("IS", "Net Income", "FY", "4", 100.0)])
+    history = pd.DataFrame([_row("CF", "Net Income", "Q3", "3", 70.0), _row("IS", "Net Income", "Q3", "3", 70.0)])
+    out = ingest.to_quarterly(final, history)
+    q4 = out[(out["fq"] == "Q4") & (out["qtrs"] == "0")]
+    assert sorted(q4["stmt"]) == ["CF", "IS"] and set(q4["value"]) == {30.0}
 
 
 def _fact(start, end, val, accn, fy, fp, form="10-Q", filed="2026-01-01"):
@@ -54,13 +66,14 @@ def test_parse_company_keeps_current_period_values_and_derives_quarters():
             _fact(None, "2025-07-20", 3.0, q2, 2025, "Q2"),                              # second class: summed
         ]}}},
     }}
-    submissions = {"cik": "0000000001", "name": "ABC CORP", "sic": "3571", "ein": "12",
+    submissions = {"cik": "0000000001", "name": "ABC CORP", "sic": "3571", "sicDescription": "ELECTRONIC COMPUTERS", "ein": "12",
                    "addresses": {"business": {"street1": "1 Main St", "city": "Town", "stateOrCountry": "NY"}}}
     company, rows = ingest.parse_company(
         submissions, facts, ingest.load_tag_map(), "abc"
     )
 
     assert (company["cik_id"], company["ticker"], company["sic"], company["countryba"]) == (1, "abc", 3571, "US")
+    assert (company["sector"], company["sic_description"]) == ("Information Technology", "ELECTRONIC COMPUTERS")
     assert (company["form"], company["fy"], company["fp"], company["adsh"], company["period"]) == (
         "10-K", 2025, "FY", k, 20251231)
     ocf = rows[rows["tag_renamed"] == "Cash From Operating Activities"]
@@ -91,3 +104,49 @@ def test_parse_company_without_facts():
         {"cik": "5", "name": "NO XBRL"}, {"cik": 5, "facts": {}}, ingest.load_tag_map(), "nox"
     )
     assert rows.empty and company.get("fy") is None
+
+
+def test_per_share_figures_are_restated_for_splits_after_the_filing():
+    # A 4-for-1 split on 2025-08-31: the Q3 10-Q (filed before) reports 9-month EPS on the old basis,
+    # the 10-K (filed after) the full year on the new one. Q4 must come out on the new basis.
+    q3, k = "0003-25-000003", "0003-26-000001"
+    facts = {"cik": 3, "facts": {
+        "us-gaap": {
+            "EarningsPerShareDiluted": {"units": {"USD/shares": [
+                _fact("2025-01-01", "2025-09-30", 12.0, q3, 2025, "Q3", filed="2025-08-01"),
+                _fact("2025-01-01", "2025-12-31", 4.0, k, 2025, "FY", "10-K", filed="2026-02-01"),
+            ]}},
+        },
+        "dei": {"EntityCommonStockSharesOutstanding": {"units": {"shares": [
+            _fact(None, "2025-07-25", 100.0, q3, 2025, "Q3", filed="2025-08-01"),
+            _fact(None, "2026-01-25", 400.0, k, 2025, "FY", "10-K", filed="2026-02-01"),
+        ]}}},
+    }}
+    _, rows = ingest.parse_company({"cik": "3"}, facts, ingest.load_tag_map(), "three",
+                                   splits=[(date(2025, 8, 31), 4.0)])
+    eps = rows[rows["tag_renamed"] == "EPS (Diluted)"].set_index(["fq", "qtrs"])["value"]
+    assert eps[("Q3", "3")] == 3.0                     # 12 / 4
+    assert eps[("Q4", "0")] == 1.0                     # 4 - 3, not 4 - 12
+    shares = rows[rows["tag_renamed"] == "Shares Outstanding"].set_index("fq")["value"]
+    assert set(shares) == {400.0}                    # 100 x 4 before the split; 400 after
+
+
+def test_value_missing_from_its_filing_comes_from_a_later_comparative():
+    # FY2016's 10-K has no full-year EPS (tagged per co-registrant only); FY2017's 10-K repeats it.
+    k16, k17 = "0004-17-000001", "0004-18-000001"
+    facts = {"cik": 4, "facts": {"us-gaap": {
+        "NetIncomeLoss": {"units": {"USD": [
+            _fact("2016-01-01", "2016-12-31", 50.0, k16, 2016, "FY", "10-K", filed="2017-02-20"),
+            _fact("2016-01-01", "2016-12-31", 51.0, k17, 2017, "FY", "10-K", filed="2018-02-20"),  # own value wins
+            _fact("2017-01-01", "2017-12-31", 60.0, k17, 2017, "FY", "10-K", filed="2018-02-20"),
+        ]}},
+        "EarningsPerShareDiluted": {"units": {"USD/shares": [
+            _fact("2016-01-01", "2016-12-31", 6.25, k17, 2017, "FY", "10-K", filed="2018-02-20"),
+            _fact("2017-01-01", "2017-12-31", 11.38, k17, 2017, "FY", "10-K", filed="2018-02-20"),
+        ]}},
+    }}}
+    _, rows = ingest.parse_company({"cik": "4"}, facts, ingest.load_tag_map(), "four")
+    annual = rows[(rows["fq"] == "FY") & (rows["qtrs"] == "4") & (rows["stmt"] == "IS")].set_index(["fy", "tag_renamed"])["value"]
+    assert annual[("2016", "EPS (Diluted)")] == 6.25
+    assert annual[("2016", "Net Income")] == 50.0
+    assert annual[("2017", "EPS (Diluted)")] == 11.38

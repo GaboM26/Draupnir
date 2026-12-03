@@ -114,3 +114,99 @@ def test_ratios_graham_evaluation(client):
     assert page.status_code == 200 and b"Not a Graham measure" in page.data and b"Full Graham rating" in page.data
     assert b"Graham evaluation</button>" in client.get("/ratios").data
     assert client.get("/ratios?ticker=abc&standard=lynch").status_code == 404
+
+
+class FakeIndustry:
+    def __init__(self, comparison):
+        self.comparison = comparison
+
+    def lookup(self, ticker):
+        return self.comparison
+
+    def wait(self, ticker, timeout):
+        return self.comparison
+
+
+def _ratios_app(comparison):
+    app = create_app(storage.CompanyStore(lambda t: (COMPANY, FINANCIALS)), price=lambda ticker, day: 50.0,
+                     quote=lambda t: (60.0, date(2026, 11, 30)), listing=lambda t: None,
+                     tickers=lambda: [], industry=FakeIndustry(comparison))
+    return app.test_client()
+
+
+def test_ratios_page_shows_industry_medians():
+    from draupnir.models.ratios import IndustryComparison, READY
+    comparison = IndustryComparison(READY, "Widgets", ("DEF", "GHI", "JKL"), {"FCF yield": (0.05, 3)})
+    page = _ratios_app(comparison).get("/ratios?ticker=abc").data
+    assert b"Industry median" in page and b"Widgets" in page and b"DEF, GHI, JKL" in page
+    assert b"5.0%" in page and b"3 peers" in page
+
+
+def test_ratios_page_refreshes_while_industry_loads():
+    from draupnir.models.ratios import IndustryComparison, LOADING
+    page = _ratios_app(IndustryComparison(LOADING, "Widgets", message="Loading Widgets: 4 companies")).get("/ratios?ticker=abc").data
+    assert b'http-equiv="refresh"' in page and b"Loading Widgets" in page
+
+
+def test_graham_ratios_show_the_warrant_adjusted_price():
+    # 2 warrants at $5 = $10 over 10 shares: $1 a share on top of the $60 quote.
+    warrants = pd.DataFrame([{"stmt": "BS", "tag_renamed": "Warrants Outstanding", "value": 2.0, "fy": "2010",
+                              "fq": "Q2", "qtrs": "0", "data_date": "20100630"}])
+    rows = pd.concat([FINANCIALS, warrants]).reindex(columns=list(FINANCIAL_COLUMNS))
+    app = create_app(storage.CompanyStore(lambda t: (COMPANY, rows)), price=lambda ticker, day: 50.0,
+                     quote=lambda t: (60.0, date(2026, 11, 30)), listing=lambda t: None, tickers=lambda: [],
+                     warrant_price=lambda t: ("ABCW", 5.0, date(2026, 11, 30)))
+    page = app.test_client().get("/ratios?ticker=abc&standard=graham").data.decode()
+    assert "Warrant-adjusted price (Graham)" in page and "$61.00" in page and "ABCW at $5.00" in page
+    assert "Warrant-adjusted" not in app.test_client().get("/ratios?ticker=abc").data.decode()
+
+
+def test_financial_summary_page():
+    annual = pd.DataFrame([{"stmt": s, "tag_renamed": n, "value": v, "fy": "2010", "fq": "FY",
+                            "qtrs": "0" if s == "BS" else "4", "data_date": "20101231"}
+                           for s, n, v in (("IS", "EPS (Diluted)", 2.0), ("IS", "Total Revenue", 500.0),
+                                           ("BS", "Shares Outstanding", 10.0),
+                                           ("BS", "Total Stockholders' Equity", 100.0))])
+    rows = pd.concat([FINANCIALS, annual]).reindex(columns=list(FINANCIAL_COLUMNS))
+    app = create_app(storage.CompanyStore(lambda t: (COMPANY, rows) if t == "abc" else (_ for _ in ()).throw(
+                         AnalysisError(f"{t.upper()} is not in SEC's ticker list."))),
+                     price=lambda ticker, day: 50.0, quote=lambda t: (60.0, date(2026, 11, 30)),
+                     listing=lambda t: None, tickers=lambda: [])
+    client = app.test_client()
+    assert client.get("/financial_summary").status_code == 200
+    page = client.get("/financial_summary?tickers=abc zzz")
+    text = page.data.decode()
+    assert page.status_code == 200 and "Price/earnings" in text and "30.0x" in text   # 60 / 2.0
+    assert "Total capitalization at market" in text and "ZZZ is not in SEC" in text
+    assert client.get("/financial_summary?tickers=zzz").status_code == 404
+
+
+def test_financial_summary_sets_each_ticker_beside_its_related_company():
+    annual = pd.DataFrame([{"stmt": s, "tag_renamed": n, "value": v, "fy": "2010", "fq": "FY",
+                            "qtrs": "0" if s == "BS" else "4", "data_date": "20101231"}
+                           for s, n, v in (("IS", "EPS (Diluted)", 2.0), ("BS", "Shares Outstanding", 10.0))])
+    rows = pd.concat([FINANCIALS, annual]).reindex(columns=list(FINANCIAL_COLUMNS))
+    names = {"ko": "COCA COLA CO", "pep": "PEPSICO INC"}
+    app = create_app(storage.CompanyStore(lambda t: ({**COMPANY, "ticker": t, "name": names[t]}, rows)),
+                     price=lambda ticker, day: 50.0, quote=lambda t: (60.0, date(2026, 11, 30)),
+                     listing=lambda t: None, tickers=lambda: [],
+                     industry_companies=lambda t: ("Beverages", (("ko", 0.5), ("pep", 0.25), ("mnst", 0.1))))
+    text = app.test_client().get("/financial_summary?tickers=ko").data.decode()
+    assert "COCA COLA CO" in text and "PEPSICO INC" in text and "closest in size to KO in Beverages" in text
+    assert "Preferred stock" in text and "none reported" in text
+
+
+def test_financial_summary_compares_against_a_chosen_company():
+    annual = pd.DataFrame([{"stmt": s, "tag_renamed": n, "value": v, "fy": "2010", "fq": "FY",
+                            "qtrs": "0" if s == "BS" else "4", "data_date": "20101231"}
+                           for s, n, v in (("IS", "EPS (Diluted)", 2.0), ("BS", "Shares Outstanding", 10.0))])
+    rows = pd.concat([FINANCIALS, annual]).reindex(columns=list(FINANCIAL_COLUMNS))
+    names = {"ko": "COCA COLA CO", "pep": "PEPSICO INC", "kdp": "KEURIG DR PEPPER INC"}
+    app = create_app(storage.CompanyStore(lambda t: ({**COMPANY, "ticker": t, "name": names[t]}, rows)),
+                     price=lambda ticker, day: 50.0, quote=lambda t: (60.0, date(2026, 11, 30)),
+                     listing=lambda t: None, tickers=lambda: [],
+                     industry_companies=lambda t: ("Beverages", (("ko", 0.5), ("pep", 0.25), ("kdp", 0.1))))
+    text = app.test_client().get("/financial_summary?tickers=ko&compare=kdp").data.decode()
+    assert "KEURIG DR PEPPER INC" in text and "chosen for comparison" in text
+    assert "PEPSICO INC" not in text                              # the chosen company replaces the related one
+    assert 'name="compare" value="kdp"' in text

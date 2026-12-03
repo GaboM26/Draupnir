@@ -21,6 +21,9 @@ from draupnir.models.valuation import ValuationResult
 PriceLookup = Callable[[str, date], float]
 """(ticker, date) -> closing price on that date or the next trading day."""
 
+QuoteLookup = Callable[[str], tuple[float, date]]
+"""ticker -> (latest price, its date); AnalysisError when there is none."""
+
 
 class ValuationModel(ABC):
     name: ClassVar[str]

@@ -86,3 +86,15 @@ def test_explain_one_ratio():
 def test_summary_has_key_ratios():
     reply = text(respond(sources(), "!summary abc"))
     assert "Key ratios" in reply and "EV/EBITDA" in reply and "PEG" in reply
+
+
+def test_ratios_show_industry_medians():
+    from dataclasses import replace
+
+    from draupnir.models.ratios import IndustryComparison, READY
+    from tests.api.test_app import FakeIndustry
+    comparison = IndustryComparison(READY, "Widgets", ("DEF", "GHI", "JKL"), {"FCF yield": (0.05, 3)})
+    with_industry = replace(sources(), industry=FakeIndustry(comparison))
+    reply = text(respond(with_industry, "!ratios abc"))
+    assert "Widgets" in reply and "industry" in reply and "5.0%" in reply
+    assert "Widgets median: **5.0%** across 3 peers" in text(respond(with_industry, "!explain abc fcf yield"))

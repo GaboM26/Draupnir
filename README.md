@@ -46,7 +46,14 @@ disk: each company is fetched from SEC (and prices from Yahoo) on first use and 
 
    Commands: `!summary`, `!dcf`, `!pe`, `!ratios`, `!explain`, `!graham`, `!help`.
 
-The web UI and the bot are independent processes; run either or both.
+5. **Or run both with one command.**
+
+   ```sh
+   uv run --env-file .env draupnir all          # web UI on :5000 + Discord bot; --port to change
+   ```
+
+   Both share one in-memory cache, so a company loaded on the web is instant in Discord and vice
+   versa. Ctrl+C stops both. Needs the Discord settings from step 4.
 
 ## Tests
 

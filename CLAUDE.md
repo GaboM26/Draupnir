@@ -3,7 +3,7 @@
 Fundamental stock analysis on SEC EDGAR data: pull a company's financial statements,
 normalize them into quarterly figures, and estimate intrinsic value (DCF and P/E models).
 Served to the owner through a small localhost web UI (enter a ticker, see statements, valuations,
-the Graham rating and key ratios with benchmarks) and a Discord bot (`!summary`, `!dcf`, `!pe`, `!ratios`, `!explain`, `!graham`, `!help`).
+the Graham rating, key ratios with benchmarks, and Graham's chapter-18 financial summary table) and a Discord bot (`!summary`, `!dcf`, `!pe`, `!ratios`, `!explain`, `!graham`, `!help`).
 
 ## Known bugs
 
@@ -84,6 +84,10 @@ GrahamValue's ladder. The module docstring is the spec; "Choice:" comments mark 
 Not implemented: NCAV grade, utility/financial substitute tests (flagged by SIC), interest-rate
 adjustment. SEC structured data starts in 2009, so criterion 4 (20-year dividend record) uses Yahoo's
 dividend history by calendar year, falling back to SEC fiscal years when Yahoo has none.
+Warrants (since 2026-12-02): when the latest balance sheet reports warrants outstanding, the price tests
+and the ratios page's Graham view use Graham's adjusted price (quoted + warrants' market value / shares;
+Intelligent Investor ch. 16). Value = listed warrant's Yahoo price x count, else the filed fair value,
+else no adjustment (said on the page). The modern view and industry medians keep the quoted price.
 
 ### Known weaknesses in what exists (risk)
 
@@ -113,6 +117,7 @@ src/draupnir/
     errors.py            #   AnalysisError: expected "no answer" failures shown to the user
     graham.py            #   Criterion, GrahamCategory, GrahamRating, Outcome (Pass / Fail / Not enough data)
     ratios.py            #   Ratio, RatioGroup, RatioReport
+    financial_summary.py #   Figure, FinancialSummary (chapter 18 table rows)
   bot.py                 # Discord bot: chat commands over the same services; answers DRAUPNIR_DISCORD_USERS only
   api/                   # localhost Flask UI + HTTP API: app factory (create_app) + blueprint
     routes.py            #   thin handlers: parse request, call services, render/serialize
@@ -125,6 +130,7 @@ src/draupnir/
     graham.py            #   Graham defensive/enterprising criteria and grade (pure; page /graham)
     industry.py          #   SIC code -> GICS-style sector name (pure)
     ratios.py            #   key ratios + market-wide benchmarks (Graham, practice) at today's price (pure; page /ratios, bot !ratios)
+    financial_summary.py #   Intelligent Investor ch. 18 comparison table, one column per ticker (pure; page /financial_summary)
     valuation/           #   the valuation calculator. Pure: no DB, no network.
       base.py            #     ValuationModel ABC, PriceLookup
       dcf.py, pe.py      #     concrete models; register new ones in MODELS (valuation/__init__.py)
@@ -154,6 +160,7 @@ it gets a page at `/valuation/<name>` automatically.
 uv sync                    # install (Python >=3.11 managed by uv)
 uv run --env-file .env draupnir serve   # http://127.0.0.1:5000; companies are fetched on demand
 uv run --env-file .env draupnir discord # Discord bot (needs DRAUPNIR_DISCORD_TOKEN and _USERS; Message Content intent on)
+uv run --env-file .env draupnir all     # both in one process, sharing the company cache
 uv run pytest
 ```
 

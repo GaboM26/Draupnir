@@ -1,7 +1,10 @@
 """Output of the key-ratio report."""
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import date
+
+from draupnir.models.graham import WarrantAdjustment
 
 MULTIPLE = "x"      # shown as 12.3x
 PERCENT = "%"       # stored as a fraction, shown as 12.3%
@@ -18,6 +21,21 @@ class Ratio:
     benchmark: str = ""     # the reference it is judged against, e.g. "at most 15x"; "" when there is none
     meets: bool | None = None   # whether `value` meets `benchmark`; None without a value or a pass/fail test
     literature: str = ""    # what the literature says about this ratio, with its source
+    industry_median: float | None = None    # median of the industry peers that have a value
+    industry_count: int = 0                 # how many peers that median is taken over
+
+
+LOADING, READY, UNAVAILABLE = "loading", "ready", "unavailable"
+
+
+@dataclass(frozen=True)
+class IndustryComparison:
+    """The company's industry peers and their median for each ratio."""
+    state: str                          # LOADING, READY or UNAVAILABLE
+    industry: str | None = None         # Yahoo Finance's industry name
+    peers: tuple[str, ...] = ()         # tickers with figures, the company itself left out
+    medians: Mapping[str, tuple[float, int]] = field(default_factory=dict)   # ratio name -> (median, peers)
+    message: str = ""                   # what is loading, or why there is no comparison
 
 
 @dataclass(frozen=True)
@@ -36,3 +54,5 @@ class RatioReport:
     groups: tuple[RatioGroup, ...]
     notes: tuple[str, ...] = ()
     standard: str = "modern"    # which benchmarks the ratios are judged against: "modern" or "graham"
+    industry: IndustryComparison | None = None
+    warrants: WarrantAdjustment | None = None   # Graham standard only: price-based ratios use warrants.price

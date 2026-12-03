@@ -33,8 +33,8 @@ def _company(years=range(1991, 2011), loss_year=None, debt=100 * M):
     return pd.DataFrame(rows)
 
 
-def _rate(financials, price=lambda t, d: 30.0, sic=3571):
-    return graham.rate("abc", "ABC CORP", sic, financials, price)
+def _rate(financials, quote=lambda t: (30.0, date(2026, 12, 2)), sic=3571):
+    return graham.rate("abc", "ABC CORP", sic, financials, quote)
 
 
 def _outcomes(criteria):
@@ -42,9 +42,9 @@ def _outcomes(criteria):
 
 
 def test_full_history_company_is_defensive():
-    calls = []
-    rating = _rate(_company(), price=lambda t, d: calls.append(d) or 30.0)
-    assert rating.fiscal_year == 2010 and calls == [date(2010, 12, 31)]
+    rating = _rate(_company())
+    assert rating.fiscal_year == 2010
+    assert (rating.current_price, rating.price_date) == (30.0, date(2026, 12, 2))   # today's quote, not FY end
     assert set(_outcomes(rating.defensive.quality).values()) == {Outcome.PASS}
     assert rating.grade == "Defensive"
     # eps3 = 4.6, book/share = 10, tangible book/share = 8.5
@@ -53,6 +53,9 @@ def test_full_history_company_is_defensive():
     assert _outcomes(rating.defensive.price) == {"6": Outcome.PASS, "7": Outcome.FAIL, "6x7": Outcome.PASS}
     assert _outcomes(rating.enterprising.price) == {"-": Outcome.PASS, "5": Outcome.FAIL}
     assert rating.defensive.intrinsic_value_pct == pytest.approx(32.17 / 30, abs=1e-3)
+    two_a = rating.defensive.quality[1]
+    assert two_a.benchmark == "at least 2 x current liabilities ($150.00M) = $300.00M"
+    assert two_a.observed == "current assets $400.00M"
 
 
 def test_short_history_is_undetermined_not_failed():
@@ -81,9 +84,9 @@ def test_debt_rules_and_missing_debt_line():
 
 
 def test_missing_price_leaves_price_tests_unknown():
-    def no_price(t, d):
+    def no_price(t):
         raise AnalysisError("no price")
-    rating = _rate(_company(), price=no_price)
+    rating = _rate(_company(), quote=no_price)
     assert rating.current_price is None
     assert rating.defensive.price_outcome is Outcome.UNKNOWN
     assert rating.grade == "Defensive"   # the grade does not depend on price
@@ -116,17 +119,81 @@ def _listing(first=date(1980, 5, 1), unpaid=(), start=1981, end=2010):
 
 
 def _dividend_criterion(listing):
-    rating = graham.rate("abc", "ABC CORP", 3571, _company(years=range(2001, 2011)), lambda t, d: 30.0, listing)
+    rating = graham.rate("abc", "ABC CORP", 3571, _company(years=range(2001, 2011)), lambda t: (30.0, date(2026, 12, 2)), listing)
     return next(c for c in rating.defensive.quality if c.number == "4")
 
 
 def test_twenty_year_dividend_record_from_yahoo():
     assert _dividend_criterion(_listing()).outcome is Outcome.PASS          # SEC alone has only 10 years
     failed = _dividend_criterion(_listing(unpaid=(1993, 1994, 1995, 2002)))
-    assert failed.outcome is Outcome.FAIL and failed.found == "No dividend in 1993-1995, 2002 (Yahoo Finance)"
+    assert failed.outcome is Outcome.FAIL and failed.observed == "No dividend in 1993-1995, 2002 (Yahoo Finance)"
     young = _dividend_criterion(_listing(first=date(2000, 6, 1), start=2001))
-    assert young.outcome is Outcome.FAIL and "since 2000-06-01" in young.found
+    assert young.outcome is Outcome.FAIL and "since 2000-06-01" in young.observed
     pre_1962 = _dividend_criterion(_listing(first=date(1962, 1, 2), start=1995))
     assert pre_1962.outcome is Outcome.UNKNOWN                              # Yahoo's records start too late
     sec_only = _dividend_criterion(None)
-    assert sec_only.outcome is Outcome.UNKNOWN and "SEC data" in sec_only.found
+    assert sec_only.outcome is Outcome.UNKNOWN and "SEC data" in sec_only.observed
+
+
+def test_unclassified_balance_sheet_is_not_applicable():
+    financials = _company()
+    financials = financials[~financials["tag_renamed"].isin(["Total Current Assets", "Total Current Liabilities"])]
+    rating = _rate(financials)
+    d, e = _outcomes(rating.defensive.quality), _outcomes(rating.enterprising.quality)
+    assert d["2-A"] is d["2-B"] is e["1-A"] is e["1-B"] is Outcome.NOT_APPLICABLE
+    assert "debt $100" in {c.number: c.observed for c in rating.defensive.quality}["2-B"]
+    assert rating.defensive.quality_outcome is Outcome.UNKNOWN and rating.grade != "Defensive"
+
+
+def test_no_graham_number_fails_the_price_test():
+    # A loss year drags the 3-year average EPS below zero: no Graham Number, so no price can meet 6x7.
+    rows = _company()
+    rows.loc[(rows["tag_renamed"] == "EPS (Diluted)") & (rows["fy"] == "2010") & (rows["fq"] == "FY"), "value"] = -20.0
+    six_seven = next(c for c in _rate(rows).defensive.price if c.number == "6x7")
+    assert six_seven.outcome is Outcome.FAIL and six_seven.observed.startswith("No Graham Number")
+
+
+def _with_warrants(rows, count=4.7 * M, fair_value=None, year=2010):
+    """Graham's National General example (Intelligent Investor, ch. 16), scaled: 5M shares, warrants worth $94M."""
+    extra = {"Warrants Outstanding": count, "Shares Outstanding": 5 * M}
+    if fair_value is not None:
+        extra["Warrants (Fair Value)"] = fair_value
+    rows = rows[~((rows["tag_renamed"] == "Shares Outstanding") & (rows["fy"] == str(year)))]
+    return pd.concat([rows, pd.DataFrame([{"stmt": "BS", "tag_renamed": k, "value": v, "fy": str(year), "fq": "FY",
+                                           "qtrs": "0", "data_date": f"{year}1231"} for k, v in extra.items()])])
+
+
+def _listed(price=20.0):
+    return lambda t: ("ABCWW", price, date(2026, 12, 2))
+
+
+def _unlisted(t):
+    raise AnalysisError("No listed warrant for ABC on Yahoo Finance")
+
+
+def test_warrants_add_their_market_value_to_the_price():
+    adjustment = graham.warrant_adjustment("abc", _with_warrants(_company()), 24.50, _listed())
+    assert adjustment.value == pytest.approx(94 * M) and adjustment.per_share == pytest.approx(18.80)
+    assert adjustment.adjusted_price == pytest.approx(43.30) and "ABCWW" in adjustment.source
+
+
+def test_unlisted_warrants_use_the_filed_fair_value_else_no_adjustment():
+    filed = graham.warrant_adjustment("abc", _with_warrants(_company(), fair_value=94 * M), 24.50, _unlisted)
+    assert filed.adjusted_price == pytest.approx(43.30) and filed.source.startswith("fair value filed for 2010-12-31")
+    unknown = graham.warrant_adjustment("abc", _with_warrants(_company()), 24.50, _unlisted)
+    assert unknown.adjusted_price is None and unknown.price == 24.50 and "not adjusted" in unknown.source
+
+
+def test_only_the_latest_balance_sheet_counts_for_warrants():
+    assert graham.warrant_adjustment("abc", _company(), 24.50, _listed()) is None
+    expired = _with_warrants(_company(), year=2005)             # reported in 2005, gone by 2010
+    assert graham.warrant_adjustment("abc", expired, 24.50, _listed()) is None
+
+
+def test_rating_judges_price_at_the_warrant_adjusted_price():
+    rows = _with_warrants(_company())
+    rating = graham.rate("abc", "ABC CORP", 3571, rows, lambda t: (24.50, date(2026, 12, 2)), None, _listed())
+    assert rating.current_price == 24.50 and rating.defensive.current_price == pytest.approx(43.30)
+    assert rating.defensive.price[0].observed == "price 43.30"
+    unadjusted = graham.rate("abc", "ABC CORP", 3571, rows, lambda t: (24.50, date(2026, 12, 2)))
+    assert unadjusted.warrants is None and unadjusted.defensive.current_price == 24.50

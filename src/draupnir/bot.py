@@ -9,32 +9,34 @@
     !help
 
 Answers only the Discord user IDs it is given. Commands run the same services as the web UI, in
-this process, on a worker thread (the first command for a company waits ~2-3 s for SEC).
+this process, on a worker thread (the first command for a company waits ~2-3 s for SEC). !ratios and
+!explain show industry medians; when the industry is still loading, the reply is edited once they are in.
 """
 
 import asyncio
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 import discord
 
-from draupnir.api import ListingLookup, QuoteLookup
+from draupnir.api import ListingLookup
 from draupnir.models.errors import AnalysisError
-from draupnir.models.ratios import PERCENT, USD
-from draupnir.models.graham import Criterion, GrahamCategory, GrahamRating, Outcome
+from draupnir.models.ratios import LOADING, PERCENT, READY, USD, IndustryComparison
+from draupnir.models.graham import Criterion, GrahamCategory, GrahamRating, Outcome, WarrantAdjustment
 from draupnir.models.valuation import Step, ValuationResult, verdict
-from draupnir.services import graham, ratios, storage
-from draupnir.services.valuation import MODELS, PriceLookup, ValuationModel
+from draupnir.services import graham, peers, ratios, storage
+from draupnir.services.valuation import MODELS, PriceLookup, QuoteLookup, ValuationModel
 
 log = logging.getLogger(__name__)
 
 FIELD_LIMIT = 1024      # Discord: characters per embed field value
 EMBED_LIMIT = 6000      # Discord: characters per embed, all text counted
-OUTCOME_MARK = {Outcome.PASS: "✅", Outcome.FAIL: "❌", Outcome.UNKNOWN: "❔"}
+OUTCOME_MARK = {Outcome.PASS: "✅", Outcome.FAIL: "❌", Outcome.UNKNOWN: "❔", Outcome.NOT_APPLICABLE: "➖"}
 OUTCOME_COLOUR = {Outcome.PASS: discord.Colour.green(), Outcome.FAIL: discord.Colour.red(),
-                  Outcome.UNKNOWN: discord.Colour.light_grey()}
+                  Outcome.UNKNOWN: discord.Colour.light_grey(),
+                  Outcome.NOT_APPLICABLE: discord.Colour.light_grey()}
 GRADE_STYLE = {  # grade -> (mark, colour)
     "Defensive": ("🛡️", discord.Colour.green()),
     "Enterprising": ("📈", discord.Colour.gold()),
@@ -42,6 +44,8 @@ GRADE_STYLE = {  # grade -> (mark, colour)
     "Undetermined": ("❔", discord.Colour.light_grey()),
 }
 FOOTER = "Draupnir · SEC EDGAR + Yahoo Finance"
+INDUSTRY_WAIT_SECONDS = 180      # how long a reply waits for its industry's medians before giving up
+INDUSTRY_COMMANDS = ("!ratios", "!explain")
 
 
 @dataclass(frozen=True)
@@ -50,6 +54,8 @@ class Sources:
     price: PriceLookup
     quote: QuoteLookup
     listing: ListingLookup
+    industry: peers.IndustryMedians | None = None
+    warrant_price: graham.WarrantLookup | None = None
 
 
 @dataclass(frozen=True)
@@ -153,15 +159,17 @@ def graham_embed(sources: Sources, args: list[str]) -> list[discord.Embed]:
     if years:
         description += f"\n-# Annual figures FY{years[0]}–FY{years[-1]} ({len(years)} years)"
     overview = _embed(company, ticker, f"Graham rating · FY{rating.fiscal_year}", description, colour)
-    if rating.current_price is not None:
-        overview.add_field(name="Price at fiscal year end", value=f"**${rating.current_price:,.2f}** · {rating.price_date}")
-    overview.add_field(name="Price today", value=_quote(sources, ticker).text)
+    price = (f"**${rating.current_price:,.2f}** · {rating.price_date}" if rating.current_price is not None
+             else "not available")
+    overview.add_field(name="Price today", value=price)
+    if rating.warrants:
+        overview.add_field(name="Warrants (Graham's adjustment)", value=_warrant_text(rating.warrants), inline=False)
     if listing_note:
         overview.add_field(name="Trading record", value=listing_note, inline=False)
     cards = [overview,
              _category_card(rating.defensive, "🛡️", "Conservative: large, sound, long record of earnings and dividends."),
              _category_card(rating.enterprising, "📈", "Active: looser quality tests, but a much lower price.")]
-    cards[-1].set_footer(text=f"{FOOTER} · ✅ pass  ❌ fail  ❔ not enough data")
+    cards[-1].set_footer(text=f"{FOOTER} · ✅ pass  ❌ fail  ❔ not enough data  ➖ not applicable")
     return _fit(cards)
 
 
@@ -185,12 +193,21 @@ def _graham(sources: Sources, ticker: str) -> tuple[GrahamRating, dict, str | No
         listing = sources.listing(ticker)
     except AnalysisError as exc:
         listing_note = str(exc)
-    rating = graham.rate(ticker, data.company["name"], data.company["sic"], data.financials, sources.price, listing)
+    rating = graham.rate(ticker, data.company["name"], data.company["sic"], data.financials, sources.quote, listing,
+                          sources.warrant_price)
     return rating, data.company, listing_note
 
 
+def _warrant_text(warrants: WarrantAdjustment) -> str:
+    count = f"{warrants.warrants:,.0f} warrants outstanding ({warrants.as_of})"
+    if warrants.adjusted_price is None:
+        return f"{count}; price not adjusted\n-# {warrants.source}"
+    return (f"Price tests use **${warrants.adjusted_price:,.2f}** = ${warrants.quoted_price:,.2f} quoted + "
+            f"${warrants.per_share:,.2f} of warrants per share\n-# {count}; value: {warrants.source}")
+
+
 def _criteria(criteria: tuple[Criterion, ...]) -> list[str]:
-    return [f"{OUTCOME_MARK[c.outcome]} **{c.rule}**\n-# {c.found}" for c in criteria]
+    return [f"{OUTCOME_MARK[c.outcome]} **{c.rule}**\n-# {c.observed} · need {c.benchmark}" for c in criteria]
 
 
 def _intrinsic_value(category: GrahamCategory) -> str:
@@ -212,16 +229,24 @@ def ratios_embed(sources: Sources, args: list[str]) -> discord.Embed:
     standard = args[1].lower() if len(args) > 1 else ratios.MODERN
     data = _company(sources, ticker)
     price, day = sources.quote(ticker)
-    report = ratios.compute(ticker, data.latest_period, data.financials, price, day, standard)
+    report = _with_industry(sources, ticker, ratios.compute(ticker, data.latest_period, data.financials, price, day, standard,
+                                                            sources.warrant_price))
     title = "Graham evaluation" if report.standard == ratios.GRAHAM else "Key ratios"
     embed = _embed(data.company, ticker, f"{title} · {report.fiscal_period}",
                    f"Price today **${price:,.2f}** · {day}\n-# Balance sheet at {report.period_end}; "
-                   "income and cash flow over the last 12 months (TTM).", discord.Colour.blurple())
+                   "income and cash flow over the last 12 months (TTM).\n" + _industry_line(report.industry),
+                   discord.Colour.blurple())
+    if report.warrants:
+        embed.add_field(name="Warrants (Graham's adjustment)", value=_warrant_text(report.warrants), inline=False)
+    medians = report.industry is not None and report.industry.state == READY
     for group in report.groups:
-        rows = [(r.name, _ratio_text(r), _meets_mark(r), r.benchmark) for r in group.ratios]
+        rows = [(r.name, _ratio_text(r), _median_text(r) if medians else "", _meets_mark(r), r.benchmark)
+                for r in group.ratios]
         width = max(len(name) for name, *_ in rows)
-        table = "\n".join(f"{name:<{width}} {text:>8} {mark} {benchmark}".rstrip() for name, text, mark, benchmark in rows)
-        embed.add_field(name=f"{GROUP_MARK.get(group.name, '')} {group.name}", value=f"```\n{table}\n```", inline=False)
+        table = "\n".join(f"{name:<{width}} {text:>8} {median:>8} {mark} {benchmark}".rstrip()
+                          for name, text, median, mark, benchmark in rows)
+        header = f"{'':<{width}} {'value':>8} {'industry':>8}\n" if medians else ""
+        embed.add_field(name=f"{GROUP_MARK.get(group.name, '')} {group.name}", value=f"```\n{header}{table}\n```", inline=False)
     missing = [f"{r.name}: {r.missing}" for g in report.groups for r in g.ratios if r.value is None]
     if missing or report.notes:
         _add_lines(embed, "Notes", [f"-# {line}" for line in [*report.notes, *missing]])
@@ -233,6 +258,27 @@ def ratios_embed(sources: Sources, args: list[str]) -> discord.Embed:
 
 def _meets_mark(ratio) -> str:
     return {True: "✓", False: "✗"}.get(ratio.meets, " ")
+
+
+def _with_industry(sources: Sources, ticker: str, report: ratios.RatioReport) -> ratios.RatioReport:
+    if sources.industry is None:
+        return report
+    return ratios.with_industry(report, sources.industry.lookup(ticker))
+
+
+def _industry_line(comparison: IndustryComparison | None) -> str:
+    if comparison is None:
+        return ""
+    if comparison.state == LOADING:
+        return f"⏳ {comparison.message}… this message updates when the industry medians are in."
+    if comparison.state == READY and comparison.peers:
+        peers_list = _clip(", ".join(comparison.peers), 300)
+        return f"🏭 Industry: **{comparison.industry}** · median of {peers_list}" + (f"\n-# {comparison.message}" if comparison.message else "")
+    return f"-# No industry comparison: {comparison.message}"
+
+
+def _median_text(ratio) -> str:
+    return "—" if ratio.industry_median is None else _ratio_text(replace(ratio, value=ratio.industry_median))
 
 
 # ---- !explain -----------------------------------------------------------------------------------
@@ -257,7 +303,8 @@ def explain_embed(sources: Sources, args: list[str]) -> discord.Embed:
     wanted = _key(" ".join(args[1:-1] if standard == ratios.GRAHAM else args[1:]))
     data = _company(sources, ticker)
     price, day = sources.quote(ticker)
-    report = ratios.compute(ticker, data.latest_period, data.financials, price, day, standard)
+    report = _with_industry(sources, ticker, ratios.compute(ticker, data.latest_period, data.financials, price, day, standard,
+                                                            sources.warrant_price))
     found = {_key(r.name): r for g in report.groups for r in g.ratios}
     ratio = found.get(wanted) or found.get(_key(RATIO_ALIASES.get(wanted, "")))
     if ratio is None:
@@ -267,11 +314,23 @@ def explain_embed(sources: Sources, args: list[str]) -> discord.Embed:
     view = "Graham evaluation" if standard == ratios.GRAHAM else "Modern benchmarks"
     embed = _embed(data.company, ticker, f"{ratio.name} · {view} · {report.fiscal_period}",
                    f"Price today **${price:,.2f}** · {day}", discord.Colour.blurple())
+    if report.warrants:
+        embed.add_field(name="Warrants (Graham's adjustment)", value=_warrant_text(report.warrants), inline=False)
     value = _ratio_text(ratio) + (f"\n-# {ratio.missing}" if ratio.value is None and ratio.missing else "")
     embed.add_field(name="Value", value=value)
     if ratio.benchmark:
         verdict_text = {True: "✓ meets", False: "✗ misses"}.get(ratio.meets, "no value to judge")
         embed.add_field(name="Benchmark", value=f"{ratio.benchmark}\n{verdict_text}")
+    if report.industry is not None:
+        industry = report.industry
+        if ratio.industry_median is not None:
+            text = (f"{industry.industry} median: **{_median_text(ratio)}** across {ratio.industry_count} peers\n"
+                    f"-# {_clip(', '.join(industry.peers), 300)}")
+        elif industry.state == READY:
+            text = f"{industry.industry}: too few peers with this ratio for a median"
+        else:
+            text = _industry_line(industry)
+        embed.add_field(name="Industry", value=text, inline=False)
     if ratio.literature:
         embed.add_field(name="What the literature says", value=_clip(ratio.literature, FIELD_LIMIT), inline=False)
     embed.add_field(name="How it is computed", value=_clip(ratio.formula, FIELD_LIMIT), inline=False)
@@ -311,12 +370,15 @@ def summary_embed(sources: Sources, args: list[str]) -> discord.Embed:
                                                 f"{_verdict_line(result.intrinsic_value, price)}")
     if quote.price is not None:
         try:
-            report = ratios.compute(ticker, data.latest_period, data.financials, quote.price, quote.day)
+            report = _with_industry(sources, ticker, ratios.compute(ticker, data.latest_period, data.financials,
+                                                                     quote.price, quote.day))
         except AnalysisError as exc:
             embed.add_field(name="Key ratios", value=f"❔ {exc}")
         else:
             by_name = {r.name: r for g in report.groups for r in g.ratios}
-            lines = [f"{_meets_mark(r)} {name} **{_ratio_text(r)}**" + (f" · {r.benchmark}" if r.benchmark else "")
+            lines = [f"{_meets_mark(r)} {name} **{_ratio_text(r)}**"
+                     + (f" · industry {_median_text(r)}" if r.industry_median is not None else "")
+                     + (f" · {r.benchmark}" if r.benchmark else "")
                      for name in SUMMARY_RATIOS if (r := by_name.get(name))]
             embed.add_field(name="Key ratios", value="\n".join(lines), inline=False)
     try:
@@ -354,8 +416,8 @@ COMMANDS: dict[str, tuple[Callable[[Sources, list[str]], discord.Embed | list[di
     "!pe": (_valuation_embed(MODELS["pe"]),
             f"`!pe TICKER [PERIOD] [key=value ...]`\nPrice / earnings. Defaults: {_params_help(MODELS['pe'])}"),
     "!ratios": (ratios_embed, "`!ratios TICKER [graham]`\nP/E, EV/EBITDA, P/B, book value (NAV) per share, yields, margins, "
-                              "returns and debt ratios, at today's price; ✓/✗ against modern benchmarks, or "
-                              "Graham's with `graham`."),
+                              "returns and debt ratios, at today's price, beside the industry median; ✓/✗ against "
+                              "modern benchmarks, or Graham's with `graham`."),
     "!explain": (explain_embed, "`!explain TICKER RATIO [graham]`\nOne ratio in full: benchmark, what the literature "
                                 "says, how it is computed. e.g. `!explain ko peg`, `!explain aapl ev/ebitda graham`"),
     "!graham": (graham_embed, "`!graham TICKER`\nBenjamin Graham's defensive and enterprising criteria, and the grade."),
@@ -377,6 +439,22 @@ def respond(sources: Sources, text: str) -> list[discord.Embed] | None:
     return reply if isinstance(reply, list) else [reply]
 
 
+async def _update_when_industry_loads(sources: Sources, text: str, reply: discord.Message,
+                                      sent: list[discord.Embed]) -> None:
+    """For !ratios and !explain: once the industry's medians are in, edit the reply to show them."""
+    words = text.split()
+    if sources.industry is None or len(words) < 2 or words[0].lower() not in INDUSTRY_COMMANDS:
+        return
+    try:
+        await asyncio.to_thread(sources.industry.wait, words[1], INDUSTRY_WAIT_SECONDS)
+        embeds = await asyncio.to_thread(respond, sources, text)
+    except Exception:
+        log.exception("industry update for %r failed", text)
+        return
+    if embeds and [e.to_dict() for e in embeds] != [e.to_dict() for e in sent]:
+        await reply.edit(embeds=embeds)
+
+
 def create_client(sources: Sources, users: frozenset[int]) -> discord.Client:
     intents = discord.Intents.default()
     intents.message_content = True
@@ -392,8 +470,10 @@ def create_client(sources: Sources, users: frozenset[int]) -> discord.Client:
             except Exception:
                 log.exception("command %r failed", message.content)
                 embeds = [discord.Embed(description="Internal error; see the bot's log.", colour=discord.Colour.red())]
-        if embeds is not None:
-            await message.reply(embeds=embeds, mention_author=False)
+        if embeds is None:
+            return
+        reply = await message.reply(embeds=embeds, mention_author=False)
+        await _update_when_industry_loads(sources, message.content, reply, embeds)
 
     return client
 

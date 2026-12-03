@@ -25,13 +25,18 @@ class Outcome(Enum):
     PASS = "Pass"
     FAIL = "Fail"
     UNKNOWN = "Not enough data"
+    NOT_APPLICABLE = "Not applicable"   # the test's inputs do not exist for this company
 
 
 def combine(outcomes: list[Outcome]) -> Outcome:
-    """All must pass: any failure fails; otherwise any unknown leaves the result unknown."""
+    """All must pass: any failure fails; otherwise any unknown leaves the result unknown.
+
+    Choice: a criterion that does not apply also leaves the result unknown, so a company is never
+    graded Defensive or Enterprising on fewer tests than Graham set.
+    """
     if Outcome.FAIL in outcomes:
         return Outcome.FAIL
-    if Outcome.UNKNOWN in outcomes:
+    if Outcome.UNKNOWN in outcomes or Outcome.NOT_APPLICABLE in outcomes:
         return Outcome.UNKNOWN
     return Outcome.PASS
 
@@ -40,7 +45,8 @@ def combine(outcomes: list[Outcome]) -> Outcome:
 class Criterion:
     number: str     # Graham's numbering, e.g. "2-A"
     rule: str       # the rule, in words
-    found: str      # what the data shows
+    benchmark: str  # the threshold, with this company's figures filled in where it depends on them
+    observed: str   # what the company's data shows
     outcome: Outcome
 
 
@@ -73,17 +79,50 @@ class GrahamCategory:
 
 
 @dataclass(frozen=True)
+class WarrantAdjustment:
+    """Graham's price adjustment for outstanding warrants (The Intelligent Investor, ch. 16): warrants
+    are part of what the market pays for the common equity, so their market value is added to it.
+
+        adjusted price = quoted price + market value of all warrants / common shares outstanding
+    """
+
+    warrants: float             # outstanding at `as_of`
+    as_of: date                 # balance-sheet date the count comes from
+    shares: float | None        # common shares outstanding at `as_of`
+    value: float | None         # all warrants together, USD; None when no value was found
+    source: str                 # where `value` comes from, or why there is none
+    quoted_price: float
+
+    @property
+    def per_share(self) -> float | None:
+        if self.value is None or not self.shares:
+            return None
+        return self.value / self.shares
+
+    @property
+    def adjusted_price(self) -> float | None:
+        """None when the warrants could not be valued: the quoted price stands."""
+        return None if self.per_share is None else self.quoted_price + self.per_share
+
+    @property
+    def price(self) -> float:
+        """The price to judge the stock at."""
+        return self.quoted_price if self.adjusted_price is None else self.adjusted_price
+
+
+@dataclass(frozen=True)
 class GrahamRating:
     ticker: str
     company_name: str
     fiscal_year: int                # latest fiscal year loaded; criteria are measured from it
     years_loaded: tuple[int, ...]   # fiscal years with annual figures, oldest first
     price_date: date | None
-    current_price: float | None
+    current_price: float | None     # quoted; the price criteria use warrants.price when there are warrants
     defensive: GrahamCategory
     enterprising: GrahamCategory
     notes: tuple[str, ...]
     listing: ListingHistory | None = None   # None when Yahoo had no record
+    warrants: WarrantAdjustment | None = None   # None when the latest balance sheet shows no warrants
 
     @property
     def grade(self) -> str:

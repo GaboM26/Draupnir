@@ -10,7 +10,7 @@ from draupnir.api import serializers
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
 from draupnir.models.valuation import verdict
-from draupnir.services import graham, ratios, storage
+from draupnir.services import financial_summary, graham, ratios, storage
 from draupnir.services.valuation import MODELS
 
 bp = Blueprint("main", __name__)
@@ -139,11 +139,10 @@ def graham_rating():
         except AnalysisError as exc:
             listing_note = str(exc)
         rating = graham.rate(ticker, data.company["name"], data.company["sic"], data.financials,
-                             current_app.config["DRAUPNIR_PRICE"], listing)
+                             current_app.config["DRAUPNIR_QUOTE"], listing, current_app.config["DRAUPNIR_WARRANT_PRICE"])
     except AnalysisError as exc:
         return render_template("graham.html", ticker=ticker, message=str(exc)), 404
-    return render_template("graham.html", ticker=ticker, company=data.company, rating=rating, listing_note=listing_note,
-                           quote=_quote(ticker))
+    return render_template("graham.html", ticker=ticker, company=data.company, rating=rating, listing_note=listing_note)
 
 
 @bp.get("/ratios")
@@ -155,9 +154,13 @@ def key_ratios():
     try:
         data = _company(ticker)
         price, day = current_app.config["DRAUPNIR_QUOTE"](ticker)
-        report = ratios.compute(ticker, data.latest_period, data.financials, price, day, standard)
+        report = ratios.compute(ticker, data.latest_period, data.financials, price, day, standard,
+                                current_app.config["DRAUPNIR_WARRANT_PRICE"])
     except AnalysisError as exc:
         return render_template("ratios.html", ticker=ticker, standard=standard, message=str(exc)), 404
+    industry = current_app.config["DRAUPNIR_INDUSTRY"]
+    if industry is not None:
+        report = ratios.with_industry(report, industry.lookup(ticker))
     return render_template("ratios.html", ticker=ticker, standard=standard, company=data.company, report=report)
 
 
@@ -169,3 +172,83 @@ def data_manual():
 @bp.get("/compounding_interest")
 def compounding_interest():
     return render_template("compounding_interest.html")
+
+
+MAX_SUMMARY_TICKERS = 4
+
+
+@bp.get("/financial_summary")
+def financial_summary_table():
+    """The Intelligent Investor's chapter 18 table, one column per ticker, each followed by its related
+    company (closest in size in its Yahoo industry), as Graham compared pairs. Companies given in
+    `compare` replace the related companies."""
+    text = request.args.get("tickers", "").strip().lower()
+    compare_text = request.args.get("compare", "").strip().lower()
+    tickers = _ticker_list(text)
+    compare = [c for c in _ticker_list(compare_text) if c not in tickers]
+    summaries = []
+    related_to: dict[str, str] = {}       # compared company -> "closest in size to KO in Beverages" / "your choice"
+    errors = []
+    for ticker in tickers + compare:
+        try:
+            summaries.append(_summary(ticker))
+        except AnalysisError as exc:
+            errors.append(f"{ticker.upper()}: {exc}")
+            continue
+        if ticker in compare:
+            related_to[ticker] = "chosen for comparison"
+            continue
+        if compare_text:
+            continue                      # the chosen companies replace the related ones
+        try:
+            related = _related_summary(ticker, tickers + [s.ticker for s in summaries])
+        except AnalysisError as exc:
+            errors.append(f"No related company for {ticker.upper()}: {exc}")
+            continue
+        if related is not None:
+            summary, industry = related
+            summaries.append(summary)
+            related_to[summary.ticker] = f"closest in size to {ticker.upper()} in {industry}"
+    status = 404 if tickers and not summaries else 200
+    return render_template("financial_summary.html", tickers=text, compare=compare_text, summaries=summaries,
+                           related_to=related_to,
+                           rows=financial_summary.rows(summaries) if summaries else [],
+                           message="; ".join(errors) or None), status
+
+
+def _ticker_list(text: str) -> list[str]:
+    """'ko, pep' -> ['ko', 'pep']: distinct, at most MAX_SUMMARY_TICKERS."""
+    return list(dict.fromkeys(text.replace(",", " ").split()))[:MAX_SUMMARY_TICKERS]
+
+
+RELATED_TRIES = 3   # companies tried, closest in size first, until one has SEC figures
+
+
+def _related_summary(ticker: str, shown: list[str]) -> tuple[object, str] | None:
+    """(summary of the related company, industry name); None when the app has no industry lookup."""
+    lookup = current_app.config["DRAUPNIR_INDUSTRY_COMPANIES"]
+    if lookup is None:
+        return None
+    industry, companies = lookup(ticker)
+    candidates = [c.replace("-", ".") for c in financial_summary.related_companies(ticker, companies)]  # BRK-B -> BRK.B
+    candidates = [c for c in candidates if c not in shown][:RELATED_TRIES]
+    if not candidates:
+        raise AnalysisError(f"{ticker.upper()} is not among the largest companies Yahoo Finance lists in {industry}.")
+    skipped = []
+    for candidate in candidates:
+        try:
+            return _summary(candidate), industry
+        except AnalysisError as exc:
+            skipped.append(f"{candidate.upper()} ({exc})")
+    raise AnalysisError(f"none of the closest in {industry} has SEC figures: {'; '.join(skipped)}")
+
+
+def _summary(ticker: str):
+    data = _company(ticker)
+    price, day = current_app.config["DRAUPNIR_QUOTE"](ticker)
+    try:
+        listing = current_app.config["DRAUPNIR_LISTING"](ticker)
+    except AnalysisError:
+        listing = None          # "dividends since" falls back to SEC's fiscal years
+    return financial_summary.summarize(ticker, data.company["name"], data.financials, price, day, listing,
+                                       current_app.config["DRAUPNIR_WARRANT_PRICE"])

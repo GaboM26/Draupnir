@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}{{ (tickers|upper ~ ' ') if tickers }}Financial summary · Draupnir{% endblock %}
+{% macro shown(f) -%}
+  {%- if f.value is none -%}—
+  {%- else -%}
+    {%- if f.value < 0 and f.kind in ('price', 'usd') -%}-{% endif -%}
+    {%- if f.kind == 'price' -%}${{ '{:,.2f}'.format(f.value|abs) }}
+    {%- elif f.kind == 'usd' -%}${{ '{:,.0f}'.format(f.value|abs) }}
+    {%- elif f.kind == 'count' -%}{{ '{:,.0f}'.format(f.value) }}
+    {%- elif f.kind == 'year' -%}{{ f.value }}
+    {%- elif f.kind == 'multiple' -%}{{ ('{:,.2f}' if f.value|abs < 10 else '{:,.1f}').format(f.value) }}x
+    {%- elif f.kind == 'percent' -%}{{ '{:,.1f}%'.format(f.value * 100) }}
+    {%- elif f.kind == 'growth' -%}{% if f.value < 0 %}decrease <small>({{ '{:.0f}%'.format(f.value * 100) }})</small>{% else %}{{ '{:+.0f}%'.format(f.value * 100) }}{% endif %}
+    {%- endif -%}
+  {%- endif -%}
+  {%- if f.note %} <small>({{ f.note }})</small>{% endif -%}
+{%- endmacro %}
+{% block content %}
+<h1>Financial summary</h1>
+<p>The table Benjamin Graham uses to compare companies in <cite>The Intelligent Investor</cite>, chapter 18
+("A Comparison of Eight Pairs of Companies"): figures from the latest 10-K at today's price. Enter one
+ticker, or several separated by spaces; each is set beside a related company, the one closest to it in
+size among the largest in its industry (Yahoo Finance), as Graham compared pairs. To compare against
+companies of your own choosing instead, enter them under <strong>Compare with</strong>.</p>
+<form method="get" action="{{ url_for('main.financial_summary_table') }}">
+  <label>Tickers <input name="tickers" value="{{ tickers }}" required autocomplete="off" placeholder="ko"></label>
+  <label>Compare with <input name="compare" value="{{ compare }}" autocomplete="off" placeholder="related company"></label>
+  <button type="submit">Show</button>
+  {% if compare %}<a href="{{ url_for('main.financial_summary_table', tickers=tickers) }}">Back to the related companies</a>{% endif %}
+</form>
+
+{% if summaries %}
+<div class="scroll">
+<table class="graham-table">
+  <thead><tr><th></th>
+    {% for s in summaries %}<th class="num">{{ s.company_name }}<br><small>{{ s.ticker|upper }} · FY{{ s.fiscal_year }}{% if s.ticker in related_to %}<br>{{ related_to[s.ticker] }}{% endif %}</small></th>{% endfor %}
+  </tr></thead>
+  <tbody>
+  {% set section = namespace(name='') %}
+  {% for first, cells in rows %}
+    {% if first.section != section.name %}{% set section.name = first.section %}
+    <tr class="section"><th colspan="{{ summaries|length + 1 }}">{{ first.section }}:</th></tr>{% endif %}
+    <tr><td{% if first.section %} class="indent"{% endif %}>{{ first.label }}</td>
+      {% for f in cells %}<td class="num">{{ shown(f) }}</td>{% endfor %}</tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% for s in summaries %}{% for note in s.notes %}<p class="hint">{{ s.ticker|upper }}: {{ note }}</p>{% endfor %}{% endfor %}
+<p class="hint">Balance-sheet figures and per-share figures are at the end of the fiscal year shown; price,
+market value and capitalization at today's price. Debt = short- plus long-term borrowings. With warrants
+outstanding, P/E and price/book use the price adjusted for warrants (Graham, Table 18-7). Preferred stock
+counts in capitalization and is taken out of the common's book value and earnings; when the 10-K reports
+the shares a conversion would add, the preferred is counted as common instead (Table 18-2).
+Earnings/book value = net income / stockholders' equity; working capital/debt = (current assets - current
+liabilities) / debt; interest earned = (pretax income + interest) / interest.</p>
+{% endif %}
+{% endblock %}

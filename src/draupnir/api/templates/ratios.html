@@ -1,11 +1,14 @@
 {% extends "base.html" %}
 {% block title %}{{ (ticker|upper ~ ' ') if ticker }}Key ratios · Draupnir{% endblock %}
-{% macro shown(ratio) -%}
-  {%- if ratio.value is none -%}n/a
-  {%- elif ratio.kind == '%' -%}{{ '{:,.1f}%'.format(ratio.value * 100) }}
-  {%- elif ratio.kind == '$' -%}{{ '${:,.2f}'.format(ratio.value) }}
-  {%- else -%}{{ '{:,.1f}x'.format(ratio.value) }}{%- endif -%}
+{% block head %}{% if report and report.industry and report.industry.state == 'loading' %}
+  <meta http-equiv="refresh" content="15">{% endif %}{% endblock %}
+{% macro amount(value, kind) -%}
+  {%- if value is none -%}n/a
+  {%- elif kind == '%' -%}{{ '{:,.1f}%'.format(value * 100) }}
+  {%- elif kind == '$' -%}{{ '${:,.2f}'.format(value) }}
+  {%- else -%}{{ '{:,.1f}x'.format(value) }}{%- endif -%}
 {%- endmacro %}
+{% macro shown(ratio) %}{{ amount(ratio.value, ratio.kind) }}{% endmacro %}
 {% macro judged(ratio) -%}
   {%- if ratio.meets is sameas true %}<span class="badge pass">Meets</span>
   {%- elif ratio.meets is sameas false %}<span class="badge fail">Misses</span>
@@ -37,17 +40,25 @@ practitioner conventions; <strong>Graham evaluation</strong> against Benjamin Gr
 {% endif %}
 <dl class="summary">
   <dt>Price today</dt><dd>${{ '%.2f'|format(report.price) }} <small>(Yahoo Finance, {{ report.price_date }})</small></dd>
+  {% with warrants = report.warrants %}{% include "_warrants.html" %}{% endwith %}
   <dt>Balance sheet as of</dt><dd>{{ report.period_end }}</dd>
   <dt>Income and cash flow</dt><dd>the four quarters to {{ report.period_end }} (TTM)</dd>
+  {% set ind = report.industry %}
+  {% if ind %}<dt>Industry peers</dt><dd>
+    {%- if ind.state == 'ready' and ind.peers %}{{ ind.industry }} (Yahoo Finance): median of {{ ind.peers|join(', ') }}
+      {%- if ind.message %}<br><small>{{ ind.message }}</small>{% endif %}
+    {%- elif ind.state == 'loading' %}{{ ind.message }}… this page refreshes itself until the medians are in.
+    {%- else %}No industry comparison: {{ ind.message }}{% endif %}</dd>{% endif %}
 </dl>
 {% for group in report.groups %}
 <h3>{{ group.name }}</h3>
 <div class="scroll"><table>
-  <thead><tr><th>Ratio</th><th class="num">Value</th><th>Benchmark</th><th>Result</th><th>What the literature says</th><th>How it is computed</th></tr></thead>
+  <thead><tr><th>Ratio</th><th class="num">Value</th>{% if report.industry %}<th class="num">Industry median</th>{% endif %}<th>Benchmark</th><th>Result</th><th>What the literature says</th><th>How it is computed</th></tr></thead>
   <tbody>
   {% for r in group.ratios %}
     <tr><td>{{ r.name }}</td>
       <td class="num">{{ shown(r) }}{% if r.value is none and r.missing %}<br><small>{{ r.missing }}</small>{% endif %}</td>
+      {% if report.industry %}<td class="num">{% if r.industry_median is not none %}{{ amount(r.industry_median, r.kind) }}<br><small>{{ r.industry_count }} peers</small>{% else %}—{% endif %}</td>{% endif %}
       <td>{{ r.benchmark or '—' }}</td><td>{{ judged(r) }}</td>
       <td><small>{{ r.literature }}</small></td><td class="formula">{{ r.formula }}</td></tr>
   {% endfor %}
@@ -55,8 +66,9 @@ practitioner conventions; <strong>Graham evaluation</strong> against Benjamin Gr
 </table></div>
 {% endfor %}
 {% if report.notes %}<h3>Notes</h3><ul>{% for note in report.notes %}<li>{{ note }}</li>{% endfor %}</ul>{% endif %}
-<p class="hint">Benchmarks are market-wide, not industry peers: margins, P/B and the current ratio
-differ by industry (a grocer's margins, a bank's balance sheet), so a "Misses" there is a prompt to compare
-with peers, not a verdict. Per-share figures are on today's share basis (restated for stock splits).</p>
+<p class="hint">Benchmarks are market-wide: margins, P/B and the current ratio differ by industry (a
+grocer's margins, a bank's balance sheet), so a "Misses" there is a prompt to look at the industry median,
+not a verdict. Industry medians are over the largest companies Yahoo Finance lists in the industry, each
+computed from its own SEC filings at today's price, as here; a median needs at least 3 of them. Per-share figures are on today's share basis (restated for stock splits).</p>
 {% endif %}
 {% endblock %}

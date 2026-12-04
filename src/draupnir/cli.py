@@ -2,63 +2,107 @@
 
 import argparse
 import logging
+import threading
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import pandas as pd
 
 from draupnir.clients.sec import SecClient
 from draupnir.config import Settings, load_settings
 from draupnir.models.errors import AnalysisError
-from draupnir.services import ingest, storage
+from draupnir.services import ingest, peers, ratios, storage
 
 log = logging.getLogger("draupnir")
 
 
 def load_company(ticker: str, sec: SecClient) -> tuple[dict, pd.DataFrame]:
     """Fetch one company's filings from SEC and turn them into a company row and statement rows,
-    per-share figures restated for stock splits (Yahoo Finance's split history)."""
+    per-share figures restated for stock splits (Yahoo Finance's split history). Companies with several
+    share classes also have each filing's cover page fetched (one request per filing)."""
     from draupnir.clients import yahoo
 
     cik = sec.cik_for(ticker)
     if cik is None:
         raise AnalysisError(f"{ticker.upper()} is not in SEC's ticker list.")
     company, financials = ingest.parse_company(sec.submissions(cik), sec.company_facts(cik), ingest.load_tag_map(),
-                                               ticker, yahoo.splits(ticker))
+                                               ticker, yahoo.splits(ticker),
+                                               filing_file=lambda accession, name: sec.filing_file(cik, accession, name),
+                                               class_price=lambda symbol: yahoo.latest_price(symbol)[0])
     log.info("%s (CIK %d): %d statement rows, latest %s %s%s",
              ticker, cik, len(financials), company.get("form"), company.get("fy"), company.get("fp"))
     return company, financials
 
 
-def _company_store(settings: Settings) -> storage.CompanyStore:
+def peer_ratios(ticker: str, sec: SecClient) -> ratios.RatioReport:
+    """A peer's key ratios from its latest filing at today's price (every ratio, Graham's included)."""
+    from draupnir.clients import yahoo
+
+    company, financials = load_company(ticker, sec)
+    period = storage.CompanyData(company, financials, datetime.now(UTC)).latest_period
+    if period is None:
+        raise AnalysisError(f"SEC has no 10-K or 10-Q figures for {ticker.upper()}.")
+    price, day = yahoo.latest_price(ticker)
+    return ratios.compute(ticker, period, financials, price, day, ratios.GRAHAM)
+
+
+@dataclass(frozen=True)
+class _Services:
+    """What the web UI and the bot share: SEC, the company store and the industry medians."""
+    sec: SecClient
+    store: storage.CompanyStore
+    industry: peers.IndustryMedians
+
+
+def _services(settings: Settings) -> _Services:
+    from draupnir.clients import yahoo
+
     sec = SecClient(settings.require_sec_user_agent())
-    return storage.CompanyStore(lambda ticker: load_company(ticker, sec))
+    return _Services(sec, storage.CompanyStore(lambda ticker: load_company(ticker, sec)),
+                     peers.IndustryMedians(yahoo.industry_peers, lambda ticker: peer_ratios(ticker, sec)))
 
 
-def _serve(args: argparse.Namespace) -> int:
+def _web_app(services: _Services):
     from draupnir.api import create_app
     from draupnir.clients import yahoo
 
-    settings = load_settings()
-    sec = SecClient(settings.require_sec_user_agent())
-    app = create_app(
-        storage.CompanyStore(lambda ticker: load_company(ticker, sec)),
-        price=yahoo.closing_price,
-        quote=yahoo.latest_price,
-        listing=yahoo.listing_history,
-        tickers=sec.tickers,
-    )
-    app.run(host="127.0.0.1", port=args.port, debug=args.debug)
+    return create_app(services.store, price=yahoo.closing_price, quote=yahoo.latest_price,
+                      listing=yahoo.listing_history, tickers=services.sec.tickers, industry=services.industry,
+                      warrant_price=yahoo.warrant_price, industry_companies=yahoo.industry_companies)
+
+
+def _bot_client(services: _Services, users: frozenset[int]):
+    from draupnir import bot
+    from draupnir.clients import yahoo
+
+    sources = bot.Sources(services.store, price=yahoo.closing_price, quote=yahoo.latest_price,
+                          listing=yahoo.listing_history, industry=services.industry,
+                          warrant_price=yahoo.warrant_price, industry_companies=yahoo.industry_companies)
+    return bot.create_client(sources, users)
+
+
+def _serve(args: argparse.Namespace) -> int:
+    _web_app(_services(load_settings())).run(host="127.0.0.1", port=args.port, debug=args.debug)
     return 0
 
 
 def _discord(args: argparse.Namespace) -> int:
-    from draupnir import bot
-    from draupnir.clients import yahoo
-
     settings = load_settings()
     token, users = settings.require_discord()
-    sources = bot.Sources(_company_store(settings), price=yahoo.closing_price, quote=yahoo.latest_price,
-                          listing=yahoo.listing_history)
-    bot.create_client(sources, users).run(token, log_handler=None)   # logging is set up in main()
+    _bot_client(_services(settings), users).run(token, log_handler=None)   # logging is set up in main()
+    return 0
+
+
+def _all(args: argparse.Namespace) -> int:
+    """Web UI on a background thread, Discord bot on the main thread, sharing one company store and
+    one set of industry medians."""
+    settings = load_settings()
+    token, users = settings.require_discord()   # fail before starting anything
+    services = _services(settings)
+    app = _web_app(services)
+    threading.Thread(target=app.run, kwargs={"host": "127.0.0.1", "port": args.port, "use_reloader": False},
+                     name="web", daemon=True).start()
+    _bot_client(services, users).run(token, log_handler=None)
     return 0
 
 
@@ -71,8 +115,12 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--debug", action="store_true")
     serve.set_defaults(handler=_serve)
 
-    discord = commands.add_parser("discord", help="run the Discord bot (!graham, !dcf, !pe, !summary, !help)")
+    discord = commands.add_parser("discord", help="run the Discord bot (!summary, !compare, !dcf, !pe, !ratios, !graham, !help)")
     discord.set_defaults(handler=_discord)
+
+    both = commands.add_parser("all", help="run the web UI and the Discord bot together, sharing one cache")
+    both.add_argument("--port", type=int, default=5000)
+    both.set_defaults(handler=_all)
 
     return parser
 

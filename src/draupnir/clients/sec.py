@@ -1,4 +1,4 @@
-"""SEC EDGAR client: ticker list, company submissions, and companyfacts (XBRL) JSON.
+"""SEC EDGAR client: ticker list, company submissions, companyfacts (XBRL) JSON, and filings' cover pages.
 
 Requests are throttled to SEC's fair-access limit and always carry the configured User-Agent.
 """
@@ -14,6 +14,7 @@ log = logging.getLogger(__name__)
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 COMPANY_FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
+FILING_FILE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{accn}/{name}"   # a filing's folder: R pages, FilingSummary.xml
 MIN_INTERVAL_S = 0.11  # SEC allows at most 10 requests/second
 ATTEMPTS = 4
 
@@ -80,3 +81,13 @@ class SecClient:
             return {"cik": cik, "facts": {}}
         response.raise_for_status()
         return response.json()
+
+    def filing_file(self, cik: int, accession: str, name: str) -> str | None:
+        """A text file of a filing's folder, e.g. SEC's rendering of its XBRL (R1.htm = cover page,
+        FilingSummary.xml); None when there is no such file (filings before about 2011 were rendered
+        in another format)."""
+        response = self._get(FILING_FILE_URL.format(cik=cik, accn=accession.replace("-", ""), name=name))
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        return response.text

@@ -40,9 +40,10 @@ Benchmarks (BENCHMARKS) come in two standards: MODERN (the default: current mark
 practitioner or rating-agency conventions) and GRAHAM (his thresholds from The Intelligent Investor,
 where he set one; his P/E on 3-year average EPS and P/E x P/B appear only under it). Both are
 market-wide, not industry peers: a grocer's margins or a bank's current ratio should not be read
-against them.
+against them. `with_industry` adds each ratio's industry median (services/peers.py) beside them.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date
 
@@ -50,7 +51,7 @@ import pandas as pd
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
-from draupnir.models.ratios import MULTIPLE, PERCENT, USD, Ratio, RatioGroup, RatioReport
+from draupnir.models.ratios import MULTIPLE, PERCENT, USD, IndustryComparison, Ratio, RatioGroup, RatioReport
 from draupnir.services import graham
 from draupnir.services.valuation.base import parse_data_date, period_end
 from draupnir.services.valuation.pe import annual_eps, average, measured_growth, read_eps_history
@@ -62,8 +63,9 @@ OPERATING_INCOME = ("Operating Income",)                                        
 NET_INCOME = graham.NET_INCOME                                                          # IS
 EPS = graham.EPS                                                                        # IS
 DIVIDENDS_PER_SHARE = graham.DIVIDENDS_PER_SHARE                                        # IS
-INTEREST_EXPENSE = ("Interest Expense",)                                                # IS
-DEPRECIATION = ("Depreciation And Amortization",)                                       # CF
+INTEREST_EXPENSE = ("Interest Expense", "Interest Expense (Nonoperating)", "Interest Expense (Operating)")  # IS
+DEPRECIATION = ("Depreciation And Amortization", "Depreciation And Amortization (Without Depletion)",
+                "Depreciation Amortization And Accretion")  # CF; some file the second as a part of the first
 OPERATING_CASH_FLOW = ("Cash From Operating Activities",
                        "Net Cash Provided By Used In Operating Activities Continuing Operations")  # CF
 CAPITAL_EXPENDITURES = ("Capital Expenditures", "Payments To Acquire Productive Assets",
@@ -79,9 +81,11 @@ INTANGIBLES = graham.INTANGIBLES                                                
 SHARES = graham.SHARES                                                                  # BS
 DEBT_NONCURRENT = ("Long-Term Debt (Non-current)", "Long Term Debt And Capital Lease Obligations",
                    "Unsecured Long Term Debt")                                          # BS
-DEBT_CURRENT = ("Long-Term Debt (Current)",)                                            # BS
+DEBT_CURRENT = ("Long-Term Debt (Current)", "Long Term Debt And Capital Lease Obligations (Current)")  # BS
+DEBT_CURRENT_TOTAL = ("Debt (Current)",)          # BS: all debt due within a year, borrowings included
 DEBT_INCLUDING_CURRENT = ("Long Term Debt And Capital Lease Obligations Including Current Maturities",
-                          "Long Term Debt")                                             # BS, used when no split is filed
+                          "Long Term Debt", "Senior Notes",
+                          "Debt And Capital Lease Obligations")                         # BS, used when no split is filed
 SHORT_TERM_BORROWINGS = ("Short-Term Borrowings", "Commercial Paper")                   # BS
 
 TTM_QUARTERS = 4
@@ -190,9 +194,11 @@ BENCHMARKS = {
 }
 
 def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: float, price_date: date,
-            standard: str = MODERN) -> RatioReport:
+            standard: str = MODERN, warrant_price: graham.WarrantLookup | None = None) -> RatioReport:
     """Ratios for `ticker` from the filing for `fiscal_period` (e.g. '2026Q3') and `price` on `price_date`,
-    judged against `standard`'s benchmarks (MODERN or GRAHAM)."""
+    judged against `standard`'s benchmarks (MODERN or GRAHAM). Under GRAHAM and given `warrant_price`, a
+    company with warrants outstanding is priced at Graham's warrant-adjusted price (services/graham.py,
+    `warrant_adjustment`)."""
     if standard not in BENCHMARKS:
         raise AnalysisError(f"Unknown standard {standard!r}; use {' or '.join(BENCHMARKS)}.")
     year, quarter = split_fiscal_period(fiscal_period)
@@ -201,6 +207,11 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
     balance = _BalanceSheet(financials, end)
     flows = _Trailing(single_quarter, end)
     notes = []
+    warrants = (graham.warrant_adjustment(ticker, financials, price, warrant_price)
+                if standard == GRAHAM and warrant_price is not None else None)
+    quoted_price = price
+    if warrants is not None:
+        price = warrants.price
 
     shares = balance.value(SHARES)
     equity = balance.value(EQUITY)
@@ -282,8 +293,19 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
         RatioGroup(g.name, tuple(_judged(r, benchmarks.get(r.name)) for r in g.ratios
                                  if standard == GRAHAM or r.name not in GRAHAM_ONLY))
         for g in (valuation, profitability, health))
-    return RatioReport(ticker, f"{found['fy']}{found['fq']}", parse_data_date(end), price, price_date,
-                       groups, tuple(notes), standard)
+    return RatioReport(ticker, f"{found['fy']}{found['fq']}", parse_data_date(end), quoted_price, price_date,
+                       groups, tuple(notes), standard, warrants=warrants)
+
+
+def with_industry(report: RatioReport, comparison: IndustryComparison) -> RatioReport:
+    """`report` with each ratio's industry median, where the comparison has one."""
+    groups = tuple(
+        RatioGroup(g.name, tuple(
+            replace(r, industry_median=median[0], industry_count=median[1])
+            if (median := comparison.medians.get(r.name)) else r
+            for r in g.ratios))
+        for g in report.groups)
+    return replace(report, groups=groups, industry=comparison)
 
 
 def _peg(price: float, eps: float | None, growth: float | None, growth_found: str) -> Ratio:
@@ -346,19 +368,25 @@ class _BalanceSheet:
         return None
 
     def total_debt(self, notes: list[str]) -> float | None:
-        if self._rows.empty:
-            return None
-        short_term = self.value(SHORT_TERM_BORROWINGS) or 0.0
-        noncurrent = self.value(DEBT_NONCURRENT)
-        if noncurrent is not None:
-            return noncurrent + (self.value(DEBT_CURRENT) or 0.0) + short_term
-        including_current = self.value(DEBT_INCLUDING_CURRENT)
-        if including_current is not None:
-            return including_current + short_term
-        if short_term:
-            return short_term
-        notes.append("No debt line on the balance sheet; counted as zero debt.")
-        return 0.0
+        return None if self._rows.empty else total_debt(self.value, notes)
+
+
+def total_debt(value: Callable[[tuple[str, ...]], float | None], notes: list[str]) -> float:
+    """Short- plus long-term debt on a filed balance sheet, `value` reading its lines; a balance sheet
+    with no debt line counts as zero debt (noted). Debt due within a year is the filed total (DebtCurrent)
+    or the sum of its parts, whichever is larger: filers differ on whether the total takes in the
+    borrowings they also show apart, and the larger never counts one debt twice."""
+    short_term = value(SHORT_TERM_BORROWINGS) or 0.0
+    noncurrent = value(DEBT_NONCURRENT)
+    if noncurrent is not None:
+        return noncurrent + max(value(DEBT_CURRENT_TOTAL) or 0.0, (value(DEBT_CURRENT) or 0.0) + short_term)
+    including_current = value(DEBT_INCLUDING_CURRENT)
+    if including_current is not None:
+        return including_current + short_term
+    if short_term:
+        return short_term
+    notes.append("No debt line on the balance sheet; counted as zero debt.")
+    return 0.0
 
 
 class _Trailing:

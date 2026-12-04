@@ -1,0 +1,14 @@
+{#- Graham's warrant adjustment, as <dt>/<dd> rows of a summary list. Needs `warrants` (a WarrantAdjustment or none). -#}
+{% if warrants %}
+<dt>Warrants outstanding</dt>
+<dd>{{ '{:,.0f}'.format(warrants.warrants) }} <small>(balance sheet of {{ warrants.as_of }})</small></dd>
+<dt>Warrant-adjusted price (Graham)</dt>
+<dd>{% if warrants.adjusted_price is not none -%}
+  <strong>${{ '%.2f'|format(warrants.adjusted_price) }}</strong>, used by the price tests:
+  ${{ '%.2f'|format(warrants.quoted_price) }} quoted + ${{ '%.2f'|format(warrants.per_share) }} of warrants per share
+  <br><small>Warrants worth ${{ '{:,.1f}'.format(warrants.value / 1e6) }}M / {{ '{:,.1f}'.format(warrants.shares / 1e6) }}M common shares; value: {{ warrants.source }}.
+  Graham (The Intelligent Investor, ch. 16) counts the warrants as part of the price paid for the common stock.</small>
+{%- else -%}
+  not adjusted <small>({{ warrants.source }}{% if warrants.value is not none and not warrants.shares %}; no share count{% endif %})</small>
+{%- endif %}</dd>
+{% endif %}

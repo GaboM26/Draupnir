@@ -5,10 +5,10 @@
 {%- endmacro %}
 {% macro criteria_table(criteria) %}
 <div class="scroll"><table>
-  <thead><tr><th>#</th><th>Criterion</th><th>Found</th><th>Result</th></tr></thead>
+  <thead><tr><th>#</th><th>Criterion</th><th>Benchmark</th><th>Observed</th><th>Result</th></tr></thead>
   <tbody>
   {% for c in criteria %}
-    <tr><td>{{ c.number }}</td><td>{{ c.rule }}</td><td>{{ c.found }}</td><td>{{ badge(c.outcome) }}</td></tr>
+    <tr><td>{{ c.number }}</td><td>{{ c.rule }}</td><td>{{ c.benchmark }}</td><td>{{ c.observed }}</td><td>{{ badge(c.outcome) }}</td></tr>
   {% endfor %}
   </tbody>
 </table></div>
@@ -16,7 +16,7 @@
 {% block content %}
 <h1>Graham rating</h1>
 <p>Benjamin Graham's criteria for the defensive and the enterprising investor (<cite>The Intelligent Investor</cite>,
-chapters 14 and 15), applied to the latest fiscal year loaded. Each criterion is Pass, Fail, or Not enough data.</p>
+chapters 14 and 15), applied to the latest fiscal year loaded. Each criterion is Pass, Fail, Not enough data, or Not applicable.</p>
 <form method="get" action="{{ url_for('main.graham_rating') }}">
   <label>Ticker <input name="ticker" value="{{ ticker }}" required autocomplete="off"></label>
   <button type="submit">Rate</button>
@@ -27,10 +27,9 @@ chapters 14 and 15), applied to the latest fiscal year loaded. Each criterion is
 {% include "_industry.html" %}
 <dl class="summary">
   <dt>Graham grade</dt><dd>{{ rating.grade }}</dd>
-  <dt>Price{% if rating.price_date %} on {{ rating.price_date }}{% endif %}</dt>
-  <dd>{{ '$%.2f'|format(rating.current_price) if rating.current_price is not none else 'not available' }}</dd>
   <dt>Price today</dt>
-  <dd>{% if quote.price is defined %}${{ '%.2f'|format(quote.price) }} <small>(Yahoo Finance, {{ quote.date }})</small>{% else %}not available <small>({{ quote.error }})</small>{% endif %}</dd>
+  <dd>{% if rating.current_price is not none %}${{ '%.2f'|format(rating.current_price) }} <small>(Yahoo Finance, {{ rating.price_date }})</small>{% else %}not available{% endif %}</dd>
+  {% with warrants = rating.warrants %}{% include "_warrants.html" %}{% endwith %}
   <dt>Fiscal years loaded</dt>
   <dd>{% if rating.years_loaded %}FY{{ rating.years_loaded|first }}–FY{{ rating.years_loaded|last }} ({{ rating.years_loaded|length }}){% endif %}</dd>
   <dt>Listed (first trading day)</dt>
@@ -50,9 +49,8 @@ chapters 14 and 15), applied to the latest fiscal year loaded. Each criterion is
     <strong>{{ category.intrinsic_value_name }}:</strong>
     {% if category.intrinsic_value is not none %}${{ '%.2f'|format(category.intrinsic_value) }}{% else %}not computable{% endif %}
     <span class="formula">= {{ category.intrinsic_value_formula }}</span>
-    {% if category.intrinsic_value_pct is not none %}
-      <br>Intrinsic value is <strong>{{ '%.0f'|format(category.intrinsic_value_pct * 100) }}%</strong> of the price
-      ({{ 'at or below intrinsic value' if category.intrinsic_value_pct >= 1 else 'above intrinsic value' }}).
+    {% if category.verdict %}
+      <br>Price ${{ '%.2f'|format(category.current_price) }}: <strong>{{ category.verdict }}</strong>
     {% endif %}
   </p>
 </section>

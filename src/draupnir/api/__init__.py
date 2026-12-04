@@ -1,35 +1,43 @@
 """Localhost web UI and HTTP API (Flask application factory)."""
 
 from collections.abc import Callable
-from datetime import date
 
 from flask import Flask
 
 from draupnir.models.graham import ListingHistory
+from draupnir.services.graham import WarrantLookup
+from draupnir.services.peers import IndustryMedians
 from draupnir.services.storage import CompanyStore
-from draupnir.services.valuation import PriceLookup
+from draupnir.services.valuation import PriceLookup, QuoteLookup
 
 ListingLookup = Callable[[str], ListingHistory]
 """ticker -> Yahoo trading record; AnalysisError when Yahoo has none."""
 
-QuoteLookup = Callable[[str], tuple[float, date]]
-"""ticker -> (latest price, its date); AnalysisError when Yahoo has none."""
+IndustryCompanies = Callable[[str], tuple[str, tuple[tuple[str, float], ...]]]
+"""ticker -> (its industry, that industry's largest companies as (ticker, market weight)); AnalysisError when none."""
 
 TickerList = Callable[[], list[dict]]
 """() -> every ticker SEC lists, as {"ticker", "name"} dicts."""
 
 
 def create_app(companies: CompanyStore, price: PriceLookup, quote: QuoteLookup, listing: ListingLookup,
-               tickers: TickerList) -> Flask:
+               tickers: TickerList, industry: IndustryMedians | None = None,
+               warrant_price: WarrantLookup | None = None,
+               industry_companies: IndustryCompanies | None = None) -> Flask:
     """`companies` holds company data in memory and fetches it from SEC on demand; `price` (close on
     a date), `quote` (latest price) and `listing` (trading record) come from Yahoo; `tickers` lists
-    SEC's tickers."""
+    SEC's tickers; `industry` gives the ratios page its industry medians (none when not given);
+    `warrant_price` prices listed warrants for Graham's warrant adjustment (no adjustment when not given);
+    `industry_companies` gives the financial summary each ticker's related company (none when not given)."""
     app = Flask(__name__)
     app.config["DRAUPNIR_COMPANIES"] = companies
     app.config["DRAUPNIR_PRICE"] = price
     app.config["DRAUPNIR_QUOTE"] = quote
     app.config["DRAUPNIR_LISTING"] = listing
     app.config["DRAUPNIR_TICKERS"] = tickers
+    app.config["DRAUPNIR_INDUSTRY"] = industry
+    app.config["DRAUPNIR_WARRANT_PRICE"] = warrant_price
+    app.config["DRAUPNIR_INDUSTRY_COMPANIES"] = industry_companies
 
     from draupnir.api.routes import bp
 

@@ -22,16 +22,20 @@ instant).
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from typing import TypeVar
 from importlib import resources
 
 import pandas as pd
 
 from draupnir.models.financial import FINANCIAL_COLUMNS
-from draupnir.services import industry
+from draupnir.services import industry, rendered_reports, share_classes
 
 FORMS = ("10-K", "10-Q")
+FILE_WORKERS = 8        # filing files fetched at once (cover pages, balance sheets)
+T = TypeVar("T")
 SHARES_TAG = "EntityCommonStockSharesOutstanding"   # dei cover-page fact
 BALANCE_SHEET_SHARES_TAG = "CommonStockSharesOutstanding"   # us-gaap fallback, all classes together
 SHARES_TAG_SEC = "Entity Common Stock Shares Outstanding"
@@ -40,6 +44,9 @@ NON_ADDITIVE_IS_TAGS = (  # Q4 values of these are never derived by subtracting 
     "Weighted Average Number Of Shares Outstanding Basic",
     "Weighted Average Number Of Diluted Shares Outstanding",
 )
+# A unit in another currency ("EUR", "JPY/shares"): an amount from the notes (Berkshire's euro notes
+# payable), never a statement total in dollars.
+_FOREIGN_CURRENCY = re.compile(r"(?!USD)[A-Z]{3}(/|$)")
 _CAMEL = re.compile(r"([a-z])([A-Z])")
 _DAYS_PER_QUARTER = 91.3
 _FP_ORDER = {"Q1": 1, "Q2": 2, "Q3": 3, "FY": 4}
@@ -55,16 +62,33 @@ def load_tag_map() -> pd.DataFrame:
 
 
 def parse_company(submissions: dict, facts: dict, tag_map: pd.DataFrame, ticker: str,
-                  splits: Sequence[tuple[date, float]] = ()) -> tuple[dict, pd.DataFrame]:
+                  splits: Sequence[tuple[date, float]] = (),
+                  filing_file: Callable[[str, str], str | None] | None = None,
+                  class_price: Callable[[str], float] | None = None) -> tuple[dict, pd.DataFrame]:
     """(company row, statement rows) for one company.
 
     `submissions` and `facts` are SEC's JSON for the company (data.sec.gov submissions and
     companyfacts); `splits` its stock splits as (date, ratio), e.g. (2020-08-31, 4.0). The company
     row's form/period/fy/fp describe the latest 10-K or 10-Q that has statement values.
+    `filing_file` gives a file of a filing's folder (accession number, file name; None when SEC has
+    none), `class_price` today's price of a ticker. With them, a company with several classes of
+    common stock gets its share counts from each filing's cover page, in units of `ticker`'s class
+    (services/share_classes.py), and debt stated only per segment comes from the rendered balance sheet.
     """
     cik = int(submissions["cik"])
     entries = _current_period_entries(facts, tag_map)
-    rows = _restate_for_splits(_financial_rows(entries, _shares(facts, entries), cik), splits)
+    if filing_file:
+        entries = pd.concat([entries, _segment_debt(entries, tag_map, filing_file)], ignore_index=True)
+    shares = _shares(facts, entries)
+    classes = _share_classes(entries, filing_file) if filing_file else None
+    weights: dict[str, float] = {}
+    if classes:
+        weights = share_classes.class_weights(classes[_latest_accn(entries)], ticker, class_price) if class_price else {}
+        shares = _class_shares(classes, weights)
+    rows = _financial_rows(entries, shares, cik)
+    if classes:
+        rows = _derive_eps(rows, shares, tag_map, replace_filed=bool(weights))
+    rows = _restate_for_splits(rows, splits)
     financials = _quarterly(rows.drop(columns="_filed", errors="ignore"))
     company = _company_row(submissions, ticker, entries)
     return company, financials
@@ -79,6 +103,8 @@ def _current_period_entries(facts: dict, tag_map: pd.DataFrame) -> pd.DataFrame:
         if fact is None:
             continue
         for uom, values in fact.get("units", {}).items():
+            if _FOREIGN_CURRENCY.match(uom):
+                continue
             for value in values:
                 if value.get("form") in FORMS and value.get("fy") and value.get("fp") in _FP_ORDER:
                     records.append({
@@ -156,6 +182,135 @@ def _shares(facts: dict, entries: pd.DataFrame) -> dict[str, float]:
         if accn in period_end.index and accn not in shares and value.get("end") == period_end[accn]:
             shares[accn] = float(value["val"])
     return shares
+
+
+def _latest_accn(entries: pd.DataFrame) -> str:
+    return entries.sort_values("filed", kind="stable")["accn"].iloc[-1]
+
+
+def _share_classes(entries: pd.DataFrame,
+                   filing_file: Callable[[str, str], str | None]) -> dict[str, tuple[share_classes.ShareClass, ...]] | None:
+    """accn -> the classes on that filing's cover page, for a company whose latest cover page lists
+    several classes; None for a company with one class (its counts stay companyfacts')."""
+    if entries.empty:
+        return None
+    latest = _latest_accn(entries)
+    page = filing_file(latest, rendered_reports.COVER_PAGE)
+    latest_classes = share_classes.parse_cover_page(page) if page else ()
+    if len(latest_classes) < 2:
+        return None
+    others = [accn for accn in entries["accn"].drop_duplicates() if accn != latest]
+    def read(accn: str) -> tuple[share_classes.ShareClass, ...]:
+        page = filing_file(accn, rendered_reports.COVER_PAGE)
+        return share_classes.parse_cover_page(page) if page else ()
+    return {latest: latest_classes, **dict(zip(others, _each_filing(read, others)))}
+
+
+# Balance-sheet debt tags; a filing with none of them in companyfacts may state its debt per segment.
+DEBT_TAGS = (
+    "LongTermDebtCurrent", "ShortTermBorrowings", "CommercialPaper", "DebtCurrent",
+    "LongTermDebtAndCapitalLeaseObligationsCurrent", "LongTermDebtNoncurrent", "LongTermDebt",
+    "UnsecuredLongTermDebt", "LongTermDebtAndCapitalLeaseObligations", "SeniorNotes",
+    "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities", "DebtAndCapitalLeaseObligations",
+)
+
+
+def _segment_debt(entries: pd.DataFrame, tag_map: pd.DataFrame,
+                  filing_file: Callable[[str, str], str | None]) -> pd.DataFrame:
+    """Debt that filings state only per segment (Berkshire: notes payable for Insurance and Other and
+    for Railroad, Utilities and Energy, no total), which companyfacts leaves out: the members' sum from
+    each filing's rendered balance sheet, as entries for the filing's period end.
+    Like share classes, the latest filing decides: only when its balance sheet yields such debt are the
+    other filings without a debt line read too (one request each; two when the balance sheet is not R2)."""
+    if entries.empty:
+        return entries.iloc[0:0]
+    debt_tags = [t for t in DEBT_TAGS if t in set(tag_map["tag"])]
+    with_debt = set(entries.loc[(entries["stmt"] == "BS") & entries["tag"].isin(debt_tags), "accn"])
+    filings = entries.sort_values("filed", ascending=False, kind="stable").drop_duplicates("accn")
+    filings = filings[~filings["accn"].isin(with_debt)]
+    period_end = entries.groupby("accn")["end"].max()
+    concepts = {f"us-gaap_{t}": t for t in debt_tags}
+    mapped = tag_map.reset_index().set_index("tag")
+    latest = _latest_accn(entries)
+    if filings.empty or filings["accn"].iloc[0] != latest:
+        return entries.iloc[0:0]                # the latest filing reports its debt: nothing to fill
+    def read(accn: str) -> dict[str, float]:
+        return _rendered_balance_sheet(filing_file, accn, concepts, period_end[accn])
+    latest_totals = read(latest)
+    if not latest_totals:
+        return entries.iloc[0:0]
+    others = filings.iloc[1:]
+    totals_by_filing = [latest_totals, *_each_filing(read, list(others["accn"]))]
+    records = []
+    for filing, totals in zip(filings.itertuples(index=False), totals_by_filing):
+        for concept, value in totals.items():
+            line = mapped.loc[concepts[concept]]
+            records.append({
+                "accn": filing.accn, "form": filing.form, "filed": filing.filed, "fy": filing.fy, "fp": filing.fp,
+                "start": None, "end": period_end[filing.accn], "val": value, "uom": "USD",
+                "tag": concepts[concept], "label": f"{line['name']} (sum of segments, rendered balance sheet)",
+                "stmt": "BS", "name": line["name"], "line_item": line["line_item"], "line": f"{line['index']:03d}",
+                "qtrs": "0", "value_filed": filing.filed,
+            })
+    return pd.DataFrame(records, columns=entries.columns)
+
+
+def _each_filing(read: Callable[[str], T], accessions: list[str]) -> list[T]:
+    """`read` applied to each filing, FILE_WORKERS at a time: SEC answers each request in about half
+    a second but allows ten a second (the client keeps to that), so a company with sixty filings loads
+    in seconds rather than a minute."""
+    with ThreadPoolExecutor(max_workers=FILE_WORKERS) as pool:
+        return list(pool.map(read, accessions))
+
+
+def _rendered_balance_sheet(filing_file: Callable[[str, str], str | None], accn: str,
+                            concepts: dict[str, str], end: str) -> dict[str, float]:
+    page = filing_file(accn, rendered_reports.USUAL_BALANCE_SHEET)
+    if not page or not rendered_reports.is_balance_sheet(page):
+        summary = filing_file(accn, rendered_reports.FILING_SUMMARY)
+        name = rendered_reports.balance_sheet_file(summary) if summary else None
+        page = filing_file(accn, name) if name and name != rendered_reports.USUAL_BALANCE_SHEET else None
+    return rendered_reports.segment_totals(page, concepts, end) if page else {}
+
+
+def _class_shares(classes: dict[str, tuple[share_classes.ShareClass, ...]],
+                  weights: dict[str, float]) -> dict[str, float]:
+    """accn -> shares in units of the ticker's class. Choice: when some class is worth more than one
+    share (BRK.A = 1,500 BRK.B), a filing whose cover page does not name its classes gets no count:
+    its classes cannot be told apart. Filings with no readable cover page get none either; a stale or
+    partial companyfacts count is not used for such a company."""
+    shares = {}
+    for accn, filing_classes in classes.items():
+        if weights and any(not c.label for c in filing_classes):
+            continue
+        count = share_classes.equivalent_shares(filing_classes, weights)
+        if count:
+            shares[accn] = count
+    return shares
+
+
+EPS_NAMES = ("EPS (Diluted)", "EPS (Basic)")
+
+
+def _derive_eps(rows: pd.DataFrame, shares: dict[str, float], tag_map: pd.DataFrame,
+                replace_filed: bool) -> pd.DataFrame:
+    """For a company with several share classes: EPS = net income / shares outstanding (cover page, in
+    units of the ticker's class) for each filing that files no EPS, or for every filing when the filed
+    EPS is per share of another class (`replace_filed`; e.g. Berkshire's per Class A share).
+    Choice: period-end shares stand in for the weighted average, which such filings report per class."""
+    if replace_filed:
+        rows = rows[~rows["tag_renamed"].isin(EPS_NAMES)]
+    with_eps = set(rows.loc[rows["tag_renamed"].isin(EPS_NAMES), "_accn"])
+    income = rows[(rows["stmt"] == "IS") & (rows["tag_renamed"] == "Net Income")
+                  & rows["_accn"].isin(set(shares) - with_eps)]
+    if income.empty:
+        return rows
+    line = f"{tag_map.index[tag_map['name'] == EPS_NAMES[0]][0]:03d}"
+    eps = income.assign(
+        tag_sec="Derived Earnings Per Share", label_sec="Net income / shares outstanding (derived)", line=line,
+        uom="USD/shares", tag_renamed=EPS_NAMES[0], line_item="no",
+        value=income["value"] / income["_accn"].map(shares))
+    return pd.concat([rows, eps], ignore_index=True)
 
 
 def _financial_rows(entries: pd.DataFrame, shares: dict[str, float], cik: int) -> pd.DataFrame:

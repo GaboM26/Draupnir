@@ -36,9 +36,18 @@ Price criteria:
 Per share: book value = stockholders' equity / shares outstanding; tangible book value = (equity -
 goodwill - other intangibles) / shares outstanding; all from the year-t balance sheet.
 
-Each criterion is Pass, Fail, or Not enough data. A multi-year test fails as soon as one reported year
+Each criterion is Pass, Fail, Not enough data, or Not applicable. Choice: a year-t balance sheet with
+neither total current assets nor total current liabilities is unclassified (homebuilders, REITs, banks),
+so 2-A, 2-B, 1-A and 1-B are Not applicable; that leaves the grade undetermined, as missing data does. A multi-year test fails as soon as one reported year
 fails it; it passes only when every year in its window is reported. Choice: a fiscal year with an
 income or cash flow statement but no dividend line counts as paying no dividend.
+
+Warrants (Intelligent Investor, ch. 16): when the latest balance sheet reports warrants outstanding,
+the price criteria and intrinsic-value percentages use Graham's adjusted price, quoted price + market
+value of all warrants / common shares outstanding (`warrant_adjustment`). The value is the listed
+warrant's Yahoo price x the count; when none trades, the fair value the company filed for that balance
+sheet; with neither, the quoted price stands and the page says so. Choice: only the latest balance
+sheet counts, so warrants reported years ago and since expired are ignored.
 
 Not applied (stated on the page): Graham's substitute tests for utilities and financial companies,
 the interest-rate adjustment of intrinsic value, and GrahamValue's NCAV (net-net) grade.
@@ -51,8 +60,12 @@ from datetime import date
 import pandas as pd
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.graham import Criterion, GrahamCategory, GrahamRating, ListingHistory, Outcome
-from draupnir.services.valuation.base import PriceLookup, parse_data_date
+from draupnir.models.graham import (Criterion, GrahamCategory, GrahamRating, ListingHistory, Outcome,
+                                    WarrantAdjustment)
+from draupnir.services.valuation.base import QuoteLookup, parse_data_date
+
+WarrantLookup = Callable[[str], tuple[str, float, date]]
+"""ticker -> (listed warrant's symbol, its latest price, that price's date); AnalysisError when none trades."""
 
 MIN_SALES = 500_000_000
 
@@ -61,7 +74,8 @@ MIN_SALES = 500_000_000
 # name in a list that has a value is used.
 
 SALES = ("Total Revenue", "Net Sales", "Revenue From Contract With Customer Excluding Assessed Tax",
-         "Sales Revenue Goods Net", "Sales Revenue Services Net")                                   # IS
+         "Sales Revenue Goods Net", "Sales Revenue Services Net",
+         "Real Estate Revenue", "Homebuilding Revenue")                                            # IS
 # "Profit Loss" includes minority interests; used only when no net income line is reported.
 NET_INCOME = ("Net Income", "Net Income Loss Available To Common Stockholders Basic", "Profit Loss")  # IS
 EPS = ("EPS (Diluted)", "EPS (Basic)")                                                             # IS
@@ -69,38 +83,49 @@ DIVIDENDS_PER_SHARE = ("Dividends Per Share", "Common Stock Dividends Per Share 
 DIVIDENDS_PAID = ("Dividends Paid", "Payments Of Dividends Common Stock")                          # CF
 CURRENT_ASSETS = ("Total Current Assets",)                                                         # BS
 CURRENT_LIABILITIES = ("Total Current Liabilities",)                                               # BS
-# Non-current debt first; the last two include the current portion and are used only as a fallback.
+# Non-current debt first; the last three include the current portion and are used only as a fallback.
 LONG_TERM_DEBT = ("Long-Term Debt (Non-current)", "Long Term Debt And Capital Lease Obligations",
                   "Unsecured Long Term Debt", "Long Term Debt",
-                  "Long Term Debt And Capital Lease Obligations Including Current Maturities")     # BS
+                  "Long Term Debt And Capital Lease Obligations Including Current Maturities",
+                  "Senior Notes", "Debt And Capital Lease Obligations")                            # BS
 EQUITY = ("Total Stockholders' Equity",
           "Stockholders Equity Including Portion Attributable To Noncontrolling Interest")        # BS
 GOODWILL = ("Goodwill",)                                                                           # BS
 INTANGIBLES = ("Intangible Assets, Net",)                                                          # BS
 SHARES = ("Shares Outstanding",)                                                                   # BS
+WARRANTS = ("Warrants Outstanding",)                                                               # BS, count
+WARRANT_FAIR_VALUE = ("Warrants (Fair Value)",)                                                    # BS, USD
 
 UTILITY_SIC = range(4900, 5000)
 FINANCIAL_SIC = range(6000, 6800)
 
 
-def rate(ticker: str, company_name: str, sic: int | None, financials: pd.DataFrame, price: PriceLookup,
-         listing: ListingHistory | None = None) -> GrahamRating:
-    """`listing` is the ticker's Yahoo trading record (dividends, first trading day), when available."""
+def rate(ticker: str, company_name: str, sic: int | None, financials: pd.DataFrame, quote: QuoteLookup,
+         listing: ListingHistory | None = None, warrant_price: WarrantLookup | None = None) -> GrahamRating:
+    """`quote` gives today's price, which the price criteria use (adjusted for warrants, see
+    `warrant_adjustment`); `listing` is the ticker's Yahoo trading record (dividends, first trading
+    day), when available; `warrant_price` prices a listed warrant (without it the price is not adjusted)."""
     annual = AnnualFigures(financials)
     t = annual.latest_year
     notes = []
 
-    current_price, price_date = None, annual.balance_sheet_date(t)
-    if price_date is not None:
-        try:
-            current_price = round(price(ticker, price_date), 2)
-        except AnalysisError as exc:
-            notes.append(f"No price, so the price criteria are not evaluated: {exc}")
+    current_price, price_date = None, None
+    try:
+        price, price_date = quote(ticker)
+        current_price = round(price, 2)
+    except AnalysisError as exc:
+        notes.append(f"No price, so the price criteria are not evaluated: {exc}")
+    warrants = (None if current_price is None or warrant_price is None
+                else warrant_adjustment(ticker, financials, current_price, warrant_price))
+    judged_price = current_price if warrants is None else round(warrants.price, 2)
 
     # Balance sheet, year t.
     current_assets = annual.value(CURRENT_ASSETS, "BS", t)
     current_liabilities = annual.value(CURRENT_LIABILITIES, "BS", t)
     net_current_assets = _minus(current_assets, current_liabilities)
+    # A filed balance sheet with neither total is unclassified (homebuilders, REITs, banks):
+    # the current-ratio and net-current-asset tests do not apply.
+    unclassified = current_assets is None and current_liabilities is None and annual.has_balance_sheet(t)
     long_term_debt = annual.value(LONG_TERM_DEBT, "BS", t)
     if long_term_debt is None and annual.has_balance_sheet(t):
         # Choice: no debt line on a filed balance sheet is read as no long-term debt.
@@ -124,41 +149,41 @@ def rate(ticker: str, company_name: str, sic: int | None, financials: pd.DataFra
         name="Defensive",
         quality=(
             _at_least("1", "Annual sales of at least $500 million", annual.value(SALES, "IS", t), MIN_SALES, f"FY{t} sales", _usd),
-            _ratio_at_least("2-A", "Current assets at least 2 x current liabilities", current_assets, current_liabilities, 2),
-            _debt_within("2-B", "Long-term debt no more than net current assets", long_term_debt, net_current_assets, 1),
+            _ratio_at_least("2-A", "Current assets at least 2 x current liabilities", current_assets, current_liabilities, 2, unclassified),
+            _debt_within("2-B", "Long-term debt no more than net current assets", long_term_debt, net_current_assets, 1, unclassified),
             _every_year("3", "Positive earnings in each of the past 10 years", net_income, t, 10, lambda v: v > 0),
             _dividend_record(listing, dividends, t),
             _eps_growth(eps, t),
             _positive("+", "Graham Number is positive", graham_number, eps3, book_per_share),
         ),
         price=(
-            _price_at_most("6", "Price at most 15 x average EPS of the past 3 years", current_price, eps3, 15, "3-year average EPS"),
-            _price_at_most("7", "Price at most 1.5 x book value per share", current_price, book_per_share, 1.5, "book value per share"),
-            _price_at_most("6x7", "P/E x P/B at most 22.5 (price at most the Graham Number)", current_price, graham_number, 1, "Graham Number"),
+            _price_at_most("6", "Price at most 15 x average EPS of the past 3 years", judged_price, eps3, 15, "3-year average EPS"),
+            _price_at_most("7", "Price at most 1.5 x book value per share", judged_price, book_per_share, 1.5, "book value per share"),
+            _price_at_most_graham_number(judged_price, graham_number, eps3, book_per_share),
         ),
         intrinsic_value_name="Graham Number",
         intrinsic_value=graham_number,
         intrinsic_value_formula=f"sqrt(22.5 x {_num(eps3)} (3-year avg EPS) x {_num(book_per_share)} (book value per share))",
-        current_price=current_price,
+        current_price=judged_price,
     )
     enterprising = GrahamCategory(
         name="Enterprising",
         quality=(
-            _ratio_at_least("1-A", "Current assets at least 1.5 x current liabilities", current_assets, current_liabilities, 1.5),
-            _debt_within("1-B", "Long-term debt no more than 110% of net current assets", long_term_debt, net_current_assets, 1.1),
+            _ratio_at_least("1-A", "Current assets at least 1.5 x current liabilities", current_assets, current_liabilities, 1.5, unclassified),
+            _debt_within("1-B", "Long-term debt no more than 110% of net current assets", long_term_debt, net_current_assets, 1.1, unclassified),
             _every_year("2", "No deficit in the past 5 years", net_income, t, 5, lambda v: v > 0),
             _current_dividend(annual, t),
             _eps_above_four_years_ago(eps, t),
             _positive("+", "Serenity Number is positive", serenity_number, eps3, tangible_book_per_share),
         ),
         price=(
-            _price_below("-", "P/E under 10 (on 3-year average EPS)", current_price, eps3, 10, "3-year average EPS"),
-            _price_below("5", "Price under 120% of net tangible assets per share", current_price, tangible_book_per_share, 1.2, "tangible book per share"),
+            _price_below("-", "P/E under 10 (on 3-year average EPS)", judged_price, eps3, 10, "3-year average EPS"),
+            _price_below("5", "Price under 120% of net tangible assets per share", judged_price, tangible_book_per_share, 1.2, "tangible book per share"),
         ),
         intrinsic_value_name="Serenity Number",
         intrinsic_value=serenity_number,
         intrinsic_value_formula=f"sqrt(12 x {_num(eps3)} (3-year avg EPS) x {_num(tangible_book_per_share)} (tangible book per share))",
-        current_price=current_price,
+        current_price=judged_price,
     )
 
     if sic in UTILITY_SIC or sic in FINANCIAL_SIC:
@@ -178,7 +203,47 @@ def rate(ticker: str, company_name: str, sic: int | None, financials: pd.DataFra
         enterprising=enterprising,
         notes=tuple(notes),
         listing=listing,
+        warrants=warrants,
     )
+
+
+def warrant_adjustment(ticker: str, financials: pd.DataFrame, price: float,
+                       warrant_price: WarrantLookup) -> WarrantAdjustment | None:
+    """Graham's warrant adjustment of `price` (module docstring); None when the latest balance sheet
+    reports no warrants outstanding."""
+    sheets = financials[(financials["stmt"] == "BS") & financials["value"].notna()]
+    if sheets.empty:
+        return None
+    end = sheets["data_date"].max()
+    latest = sheets[sheets["data_date"] == end]
+    count = _first(latest, WARRANTS)
+    if not count or count <= 0:
+        return None
+    as_of = parse_data_date(end)
+    value = None
+    try:
+        symbol, unit_price, day = warrant_price(ticker)
+        value = unit_price * count
+        source = f"{symbol} at ${unit_price:,.2f} on {day} (Yahoo Finance) x {count:,.0f} warrants"
+    except AnalysisError as exc:
+        source = str(exc)
+    if value is None:
+        fair_value = _first(latest, WARRANT_FAIR_VALUE)
+        if fair_value is not None:
+            value = fair_value
+            source = f"fair value filed for {as_of} ({source})"
+        else:
+            source = f"{source}; no fair value filed either, so the price is not adjusted"
+    return WarrantAdjustment(count, as_of, _first(latest, SHARES), value, source, price)
+
+
+def _first(rows: pd.DataFrame, names: tuple[str, ...]) -> float | None:
+    """The first of `names` with a value in `rows`."""
+    for name in names:
+        values = rows.loc[rows["tag_renamed"] == name, "value"]
+        if len(values):
+            return float(values.iloc[-1])
+    return None
 
 
 class AnnualFigures:
@@ -220,10 +285,6 @@ class AnnualFigures:
     def has_balance_sheet(self, year: int) -> bool:
         return bool(((self._rows["stmt"] == "BS") & (self._rows["fy"] == year)).any())
 
-    def balance_sheet_date(self, year: int) -> date | None:
-        dates = self._rows.loc[(self._rows["stmt"] == "BS") & (self._rows["fy"] == year), "data_date"].dropna()
-        return parse_data_date(dates.max()) if len(dates) else None
-
     def dividends_by_year(self) -> dict[int, float]:
         """{fiscal year: dividend measure}, 0 for years with an income or cash flow statement
         but no dividend line.
@@ -249,37 +310,53 @@ class AnnualFigures:
 
 
 def _at_least(number, rule, value, minimum, label, fmt) -> Criterion:
+    benchmark = f"at least {fmt(minimum)}"
     if value is None:
-        return Criterion(number, rule, f"{label}: not reported", Outcome.UNKNOWN)
-    return Criterion(number, rule, f"{label}: {fmt(value)}", _outcome(value >= minimum))
+        return Criterion(number, rule, benchmark, f"{label}: not reported", Outcome.UNKNOWN)
+    return Criterion(number, rule, benchmark, f"{label}: {fmt(value)}", _outcome(value >= minimum))
 
 
-def _ratio_at_least(number, rule, current_assets, current_liabilities, multiple) -> Criterion:
+UNCLASSIFIED = "Unclassified balance sheet (no current assets or liabilities; usual for homebuilders, REITs, banks)"
+
+
+def _ratio_at_least(number, rule, current_assets, current_liabilities, multiple, unclassified=False) -> Criterion:
+    benchmark = f"at least {multiple} x current liabilities"
+    if current_liabilities is not None:
+        benchmark += f" ({_usd(current_liabilities)}) = {_usd(multiple * current_liabilities)}"
+    if unclassified:
+        return Criterion(number, rule, benchmark, UNCLASSIFIED, Outcome.NOT_APPLICABLE)
     if current_assets is None or current_liabilities is None:
-        return Criterion(number, rule, "Current assets or liabilities not reported", Outcome.UNKNOWN)
-    found = f"{_usd(current_assets)} vs {multiple} x {_usd(current_liabilities)} = {_usd(multiple * current_liabilities)}"
-    return Criterion(number, rule, found, _outcome(current_assets >= multiple * current_liabilities))
+        return Criterion(number, rule, benchmark, "Current assets or liabilities not reported", Outcome.UNKNOWN)
+    return Criterion(number, rule, benchmark, f"current assets {_usd(current_assets)}",
+                     _outcome(current_assets >= multiple * current_liabilities))
 
 
-def _debt_within(number, rule, debt, net_current_assets, multiple) -> Criterion:
+def _debt_within(number, rule, debt, net_current_assets, multiple, unclassified=False) -> Criterion:
+    benchmark = f"at most {multiple} x net current assets"
+    if net_current_assets is not None:
+        benchmark += f" ({_usd(net_current_assets)}) = {_usd(multiple * net_current_assets)}"
+    if unclassified:
+        observed = UNCLASSIFIED if debt is None else f"long-term debt {_usd(debt)}; {UNCLASSIFIED}"
+        return Criterion(number, rule, benchmark, observed, Outcome.NOT_APPLICABLE)
     if debt is None or net_current_assets is None:
-        return Criterion(number, rule, "Debt or net current assets not reported", Outcome.UNKNOWN)
-    found = f"debt {_usd(debt)} vs {multiple} x net current assets {_usd(net_current_assets)}"
-    return Criterion(number, rule, found, _outcome(debt <= multiple * net_current_assets))
+        return Criterion(number, rule, benchmark, "Debt or net current assets not reported", Outcome.UNKNOWN)
+    return Criterion(number, rule, benchmark, f"long-term debt {_usd(debt)}",
+                     _outcome(debt <= multiple * net_current_assets))
 
 
 def _every_year(number, rule, values: dict[int, float], t: int, span: int,
                 passes: Callable[[float], bool]) -> Criterion:
     """`passes` must hold in each of the `span` years ending at t. Years with no value are unknown."""
     window = range(t - span + 1, t + 1)
+    benchmark = f"all {span} fiscal years {window[0]}-{t}"
     failing = [y for y in window if y in values and not passes(values[y])]
     missing = [y for y in window if y not in values]
     if failing:
-        return Criterion(number, rule, f"Not met in FY{', FY'.join(map(str, failing))}", Outcome.FAIL)
+        return Criterion(number, rule, benchmark, f"Not met in FY{', FY'.join(map(str, failing))}", Outcome.FAIL)
     if missing:
         reported = span - len(missing)
-        return Criterion(number, rule, f"Met in all {reported} reported years; {len(missing)} of {span} years not loaded or not reported", Outcome.UNKNOWN)
-    return Criterion(number, rule, f"Met in every year FY{window[0]}-FY{t}", Outcome.PASS)
+        return Criterion(number, rule, benchmark, f"Met in all {reported} reported years; {len(missing)} of {span} years not loaded or not reported", Outcome.UNKNOWN)
+    return Criterion(number, rule, benchmark, f"Met in every year FY{window[0]}-FY{t}", Outcome.PASS)
 
 
 def _dividend_record(listing: ListingHistory | None, sec_dividends: dict[int, float], t: int) -> Criterion:
@@ -291,18 +368,19 @@ def _dividend_record(listing: ListingHistory | None, sec_dividends: dict[int, fl
     rule = "Dividends paid in each of the past 20 years"
     if listing is None:
         criterion = _every_year("4", rule, sec_dividends, t, 20, lambda v: v > 0)
-        return Criterion("4", rule, criterion.found + " (SEC data, which starts in 2009)", criterion.outcome)
+        return Criterion("4", rule, criterion.benchmark, criterion.observed + " (SEC data, which starts in 2009)", criterion.outcome)
     window = range(t - 19, t + 1)
+    benchmark = f"all 20 calendar years {window[0]}-{t}"
     unpaid = [y for y in window if listing.dividends_by_year.get(y) == 0.0]
     if unpaid:
-        return Criterion("4", rule, f"No dividend in {_years(unpaid)} (Yahoo Finance)", Outcome.FAIL)
+        return Criterion("4", rule, benchmark, f"No dividend in {_years(unpaid)} (Yahoo Finance)", Outcome.FAIL)
     missing = [y for y in window if y not in listing.dividends_by_year]
     if missing and not listing.records_start_before_listing and listing.first_trade_date.year > window[0]:
-        return Criterion("4", rule, f"Trading only since {listing.first_trade_date} (Yahoo Finance); "
-                                    "no 20-year record is possible", Outcome.FAIL)
+        return Criterion("4", rule, benchmark, f"Trading only since {listing.first_trade_date} (Yahoo Finance); "
+                                               "no 20-year record is possible", Outcome.FAIL)
     if missing:
-        return Criterion("4", rule, f"Paid every year on record; no Yahoo record for {_years(missing)}", Outcome.UNKNOWN)
-    return Criterion("4", rule, f"Paid in every calendar year {window[0]}-{t} (Yahoo Finance)", Outcome.PASS)
+        return Criterion("4", rule, benchmark, f"Paid every year on record; no Yahoo record for {_years(missing)}", Outcome.UNKNOWN)
+    return Criterion("4", rule, benchmark, f"Paid in every calendar year {window[0]}-{t} (Yahoo Finance)", Outcome.PASS)
 
 
 def _years(years: list[int]) -> str:
@@ -319,52 +397,71 @@ def _eps_growth(eps: dict[int, float], t: int) -> Criterion:
     rule = "EPS up at least one-third over 10 years (3-year averages at start and end)"
     start = _average([eps.get(y) for y in (t - 9, t - 8, t - 7)])
     end = _average([eps.get(y) for y in (t - 2, t - 1, t)])
+    benchmark = f"FY{t - 2}-{t} average at least 4/3 x FY{t - 9}-{t - 7} average"
     if start is None or end is None:
-        return Criterion("5", rule, f"Needs EPS for FY{t - 9}-FY{t - 7} and FY{t - 2}-FY{t}", Outcome.UNKNOWN)
-    found = f"average EPS {_num(start)} (FY{t - 9}-{t - 7}) -> {_num(end)} (FY{t - 2}-{t})"
+        return Criterion("5", rule, benchmark, f"Needs EPS for FY{t - 9}-FY{t - 7} and FY{t - 2}-FY{t}", Outcome.UNKNOWN)
+    if start > 0:
+        benchmark += f" ({_num(start)}) = {_num(start * 4 / 3)}"
+    observed = f"average EPS {_num(start)} (FY{t - 9}-{t - 7}) -> {_num(end)} (FY{t - 2}-{t})"
     if start <= 0:
-        return Criterion("5", rule, found + "; growth from a non-positive base is not measurable", Outcome.FAIL)
-    return Criterion("5", rule, found, _outcome(end >= start * 4 / 3))
+        return Criterion("5", rule, benchmark, observed + "; growth from a non-positive base is not measurable", Outcome.FAIL)
+    return Criterion("5", rule, benchmark, observed, _outcome(end >= start * 4 / 3))
 
 
 def _current_dividend(annual: AnnualFigures, t: int) -> Criterion:
     rule = "Some current dividend"
+    benchmark = f"any dividend in FY{t}"
     dividends = annual.dividends_by_year()
     if t not in dividends:
-        return Criterion("3", rule, f"No FY{t} income or cash flow statement loaded", Outcome.UNKNOWN)
-    return Criterion("3", rule, annual.describe_dividend(t), _outcome(dividends[t] > 0))
+        return Criterion("3", rule, benchmark, f"No FY{t} income or cash flow statement loaded", Outcome.UNKNOWN)
+    return Criterion("3", rule, benchmark, annual.describe_dividend(t), _outcome(dividends[t] > 0))
 
 
 def _eps_above_four_years_ago(eps: dict[int, float], t: int) -> Criterion:
     rule = "Last year's EPS above EPS four years earlier"
     now, then = eps.get(t), eps.get(t - 4)
+    benchmark = f"above FY{t - 4} EPS" + ("" if then is None else f" ({_num(then)})")
     if now is None or then is None:
-        return Criterion("4", rule, f"Needs EPS for FY{t - 4} and FY{t}", Outcome.UNKNOWN)
-    return Criterion("4", rule, f"EPS {_num(then)} (FY{t - 4}) -> {_num(now)} (FY{t})", _outcome(now > then))
+        return Criterion("4", rule, benchmark, f"Needs EPS for FY{t - 4} and FY{t}", Outcome.UNKNOWN)
+    return Criterion("4", rule, benchmark, f"FY{t} EPS {_num(now)}", _outcome(now > then))
 
 
 def _positive(number, rule, intrinsic_value, eps3, per_share_book) -> Criterion:
+    benchmark = "above 0"
     if eps3 is None or per_share_book is None:
-        return Criterion(number, rule, "Needs 3 years of EPS and a book value per share", Outcome.UNKNOWN)
+        return Criterion(number, rule, benchmark, "Needs 3 years of EPS and a book value per share", Outcome.UNKNOWN)
     if intrinsic_value is None:
-        return Criterion(number, rule, f"3-year avg EPS {_num(eps3)}, book per share {_num(per_share_book)}: not both positive", Outcome.FAIL)
-    return Criterion(number, rule, _num(intrinsic_value), Outcome.PASS)
+        return Criterion(number, rule, benchmark, f"3-year avg EPS {_num(eps3)}, book per share {_num(per_share_book)}: not both positive", Outcome.FAIL)
+    return Criterion(number, rule, benchmark, _num(intrinsic_value), Outcome.PASS)
 
 
 def _price_at_most(number, rule, price, base, multiple, base_label) -> Criterion:
-    return _price_test(number, rule, price, base, multiple, base_label, lambda p, limit: p <= limit)
+    return _price_test(number, rule, price, base, multiple, base_label, "at most", lambda p, limit: p <= limit)
 
 
 def _price_below(number, rule, price, base, multiple, base_label) -> Criterion:
-    return _price_test(number, rule, price, base, multiple, base_label, lambda p, limit: p < limit)
+    return _price_test(number, rule, price, base, multiple, base_label, "under", lambda p, limit: p < limit)
 
 
-def _price_test(number, rule, price, base, multiple, base_label, within) -> Criterion:
+def _price_at_most_graham_number(price, graham_number, eps3, book_per_share) -> Criterion:
+    """6x7. With 3-year EPS or book value not positive there is no Graham Number, and no price meets it."""
+    rule = "P/E x P/B at most 22.5 (price at most the Graham Number)"
+    if graham_number is None and eps3 is not None and book_per_share is not None:
+        return Criterion("6x7", rule, "at most the Graham Number",
+                         f"No Graham Number: 3-year avg EPS {_num(eps3)}, book per share {_num(book_per_share)} "
+                         "not both positive", Outcome.FAIL)
+    return _price_at_most("6x7", rule, price, graham_number, 1, "Graham Number")
+
+
+def _price_test(number, rule, price, base, multiple, base_label, comparison, within) -> Criterion:
+    if base is None:
+        benchmark = f"{comparison} {'' if multiple == 1 else f'{multiple} x '}{base_label}"
+    else:
+        limit = multiple * base
+        benchmark = f"{comparison} {_num(limit)}" + ("" if multiple == 1 else f" ({multiple} x {_num(base)} {base_label})")
     if price is None or base is None:
-        return Criterion(number, rule, f"Needs a price and the {base_label}", Outcome.UNKNOWN)
-    limit = multiple * base
-    found = f"price {_num(price)} vs limit {_num(limit)}" + ("" if multiple == 1 else f" ({multiple} x {_num(base)} {base_label})")
-    return Criterion(number, rule, found, _outcome(within(price, limit)))
+        return Criterion(number, rule, benchmark, f"Needs a price and the {base_label}", Outcome.UNKNOWN)
+    return Criterion(number, rule, benchmark, f"price {_num(price)}", _outcome(within(price, multiple * base)))
 
 
 # --- Arithmetic and formatting ----------------------------------------------------------------------

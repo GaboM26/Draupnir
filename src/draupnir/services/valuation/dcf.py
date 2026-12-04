@@ -62,6 +62,7 @@ LONG_TERM_DEBT = (                                                  # balance sh
     "Long Term Debt And Capital Lease Obligations Including Current Maturities",
     "Long Term Debt",
     "Long Term Debt And Finance Leases (Non-current)",
+    "Debt And Capital Lease Obligations",                           # all debt, current included: last resort
 )
 
 OPERATING_CASH_FLOW = (                                             # cash flow statement

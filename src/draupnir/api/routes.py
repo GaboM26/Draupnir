@@ -185,62 +185,19 @@ def financial_summary_table():
     text = request.args.get("tickers", "").strip().lower()
     compare_text = request.args.get("compare", "").strip().lower()
     tickers = _ticker_list(text)
-    compare = [c for c in _ticker_list(compare_text) if c not in tickers]
-    summaries = []
-    related_to: dict[str, str] = {}       # compared company -> "closest in size to KO in Beverages" / "your choice"
-    errors = []
-    for ticker in tickers + compare:
-        try:
-            summaries.append(_summary(ticker))
-        except AnalysisError as exc:
-            errors.append(f"{ticker.upper()}: {exc}")
-            continue
-        if ticker in compare:
-            related_to[ticker] = "chosen for comparison"
-            continue
-        if compare_text:
-            continue                      # the chosen companies replace the related ones
-        try:
-            related = _related_summary(ticker, tickers + [s.ticker for s in summaries])
-        except AnalysisError as exc:
-            errors.append(f"No related company for {ticker.upper()}: {exc}")
-            continue
-        if related is not None:
-            summary, industry = related
-            summaries.append(summary)
-            related_to[summary.ticker] = f"closest in size to {ticker.upper()} in {industry}"
+    result = financial_summary.compare(tickers, _ticker_list(compare_text), _summary,
+                                       current_app.config["DRAUPNIR_INDUSTRY_COMPANIES"])
+    summaries = list(result.summaries)
     status = 404 if tickers and not summaries else 200
     return render_template("financial_summary.html", tickers=text, compare=compare_text, summaries=summaries,
-                           related_to=related_to,
+                           related_to=result.related_to,
                            rows=financial_summary.rows(summaries) if summaries else [],
-                           message="; ".join(errors) or None), status
+                           message="; ".join(result.errors) or None), status
 
 
 def _ticker_list(text: str) -> list[str]:
     """'ko, pep' -> ['ko', 'pep']: distinct, at most MAX_SUMMARY_TICKERS."""
     return list(dict.fromkeys(text.replace(",", " ").split()))[:MAX_SUMMARY_TICKERS]
-
-
-RELATED_TRIES = 3   # companies tried, closest in size first, until one has SEC figures
-
-
-def _related_summary(ticker: str, shown: list[str]) -> tuple[object, str] | None:
-    """(summary of the related company, industry name); None when the app has no industry lookup."""
-    lookup = current_app.config["DRAUPNIR_INDUSTRY_COMPANIES"]
-    if lookup is None:
-        return None
-    industry, companies = lookup(ticker)
-    candidates = [c.replace("-", ".") for c in financial_summary.related_companies(ticker, companies)]  # BRK-B -> BRK.B
-    candidates = [c for c in candidates if c not in shown][:RELATED_TRIES]
-    if not candidates:
-        raise AnalysisError(f"{ticker.upper()} is not among the largest companies Yahoo Finance lists in {industry}.")
-    skipped = []
-    for candidate in candidates:
-        try:
-            return _summary(candidate), industry
-        except AnalysisError as exc:
-            skipped.append(f"{candidate.upper()} ({exc})")
-    raise AnalysisError(f"none of the closest in {industry} has SEC figures: {'; '.join(skipped)}")
 
 
 def _summary(ticker: str):

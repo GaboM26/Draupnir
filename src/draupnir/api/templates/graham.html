@@ -49,9 +49,8 @@ chapters 14 and 15), applied to the latest fiscal year loaded. Each criterion is
     <strong>{{ category.intrinsic_value_name }}:</strong>
     {% if category.intrinsic_value is not none %}${{ '%.2f'|format(category.intrinsic_value) }}{% else %}not computable{% endif %}
     <span class="formula">= {{ category.intrinsic_value_formula }}</span>
-    {% if category.intrinsic_value_pct is not none %}
-      <br>Intrinsic value is <strong>{{ '%.0f'|format(category.intrinsic_value_pct * 100) }}%</strong> of the price
-      ({{ 'at or below intrinsic value' if category.intrinsic_value_pct >= 1 else 'above intrinsic value' }}).
+    {% if category.verdict %}
+      <br>Price ${{ '%.2f'|format(category.current_price) }}: <strong>{{ category.verdict }}</strong>
     {% endif %}
   </p>
 </section>

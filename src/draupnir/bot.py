@@ -6,6 +6,7 @@
     !explain TICKER RATIO [graham]          e.g. !explain ko peg
     !graham TICKER
     !summary TICKER
+    !compare TICKER [TICKER]                The Intelligent Investor's chapter 18 table, side by side
     !help
 
 Answers only the Discord user IDs it is given. Commands run the same services as the web UI, in
@@ -21,12 +22,13 @@ from datetime import date
 
 import discord
 
-from draupnir.api import ListingLookup
+from draupnir.api import IndustryCompanies, ListingLookup
 from draupnir.models.errors import AnalysisError
 from draupnir.models.ratios import LOADING, PERCENT, READY, USD, IndustryComparison
+from draupnir.models import financial_summary as fs
 from draupnir.models.graham import Criterion, GrahamCategory, GrahamRating, Outcome, WarrantAdjustment
 from draupnir.models.valuation import Step, ValuationResult, verdict
-from draupnir.services import graham, peers, ratios, storage
+from draupnir.services import financial_summary, graham, peers, ratios, storage
 from draupnir.services.valuation import MODELS, PriceLookup, QuoteLookup, ValuationModel
 
 log = logging.getLogger(__name__)
@@ -56,6 +58,7 @@ class Sources:
     listing: ListingLookup
     industry: peers.IndustryMedians | None = None
     warrant_price: graham.WarrantLookup | None = None
+    industry_companies: IndustryCompanies | None = None
 
 
 @dataclass(frozen=True)
@@ -214,8 +217,8 @@ def _intrinsic_value(category: GrahamCategory) -> str:
     if category.intrinsic_value is None:
         return f"💰 {category.intrinsic_value_name}: not computable"
     text = f"💰 {category.intrinsic_value_name}: **${category.intrinsic_value:,.2f}**"
-    if category.intrinsic_value_pct is not None:
-        text += f" ({category.intrinsic_value_pct * 100:.0f}% of the price)"
+    if category.verdict:
+        text += f"\n{_mark(category.intrinsic_value, category.current_price)} {category.verdict}"
     return text
 
 
@@ -393,6 +396,96 @@ def summary_embed(sources: Sources, args: list[str]) -> discord.Embed:
     return _fit(embed)
 
 
+# ---- !compare ----------------------------------------------------------------------------------
+
+COMPARE_LABEL_WIDTH = 26
+COMPARE_VALUE_WIDTH = 11
+SHORT_LABELS = {  # labels too long for a phone-width table
+    "shares_converted": "Shares if pref. converted",
+    "warrants": "Market value of warrants",
+    "common_and_warrants": "Common + warrants",
+    "capitalization": "Total capitalization",
+    "adjusted_price": "Price adj. for warrants",
+    "book_per_share": "Book value per share",
+    "eps_0": "EPS, latest year",
+    "eps_5": "EPS, 5 years earlier",
+    "eps_10": "EPS, 10 years earlier",
+    "current_ratio": "Current assets/liab.",
+    "interest_earned": "Interest earned (pretax)",
+}
+
+
+def compare_embed(sources: Sources, args: list[str]) -> discord.Embed:
+    """The web UI's financial summary table: TICKER beside its related company (closest in size in its
+    Yahoo industry), or beside the second TICKER when one is given."""
+    if not 1 <= len(args) <= 2:
+        raise AnalysisError("Usage: `!compare TICKER [TICKER]`")
+    result = financial_summary.compare(args[:1], args[1:], lambda t: _financial_summary(sources, t),
+                                       sources.industry_companies)
+    if not result.summaries:
+        raise AnalysisError("; ".join(result.errors))
+    columns = result.summaries
+    lines = [f"**{s.ticker.upper()}** {s.company_name} · FY{s.fiscal_year}"
+             + (f" · {result.related_to[s.ticker]}" if s.ticker in result.related_to else "") for s in columns]
+    embed = discord.Embed(title=" vs ".join(s.ticker.upper() for s in columns) + " · financial summary",
+                          colour=discord.Colour.blurple(),
+                          description="\n".join(lines) + f"\n-# Price on {columns[0].price_date}; "
+                                      "money and share counts in millions\n" + _compare_table(columns))
+    notes = [f"{s.ticker.upper()}: {note}" for s in columns for note in s.notes] + list(result.errors)
+    if notes:
+        _add_lines(embed, "Notes", notes)
+    embed.set_footer(text=f"{FOOTER} · The Intelligent Investor, ch. 18 · — = not reported · details: web UI")
+    return _fit(embed)
+
+
+def _financial_summary(sources: Sources, ticker: str) -> fs.FinancialSummary:
+    data = _company(sources, ticker)
+    price, day = sources.quote(ticker)
+    try:
+        listing = sources.listing(ticker)
+    except AnalysisError:
+        listing = None          # "dividends since" falls back to SEC's fiscal years
+    return financial_summary.summarize(ticker, data.company["name"], data.financials, price, day, listing,
+                                       sources.warrant_price)
+
+
+def _compare_table(columns: tuple[fs.FinancialSummary, ...]) -> str:
+    """A monospace table in Graham's layout: one row per figure, one column per company."""
+    width = COMPARE_VALUE_WIDTH
+    out = [" " * COMPARE_LABEL_WIDTH + "".join(f"  {s.ticker.upper():>{width}}" for s in columns)]
+    section = fs.FIGURES
+    for first, cells in financial_summary.rows(list(columns)):
+        if first.section != section:
+            section = first.section
+            out.append(f"{section}:")
+        label = ("  " if section else "") + SHORT_LABELS.get(first.key, first.label)
+        out.append(f"{_clip(label, COMPARE_LABEL_WIDTH):<{COMPARE_LABEL_WIDTH}}"
+                   + "".join(f"  {_clip(_figure_text(f), width):>{width}}" for f in cells))
+    return "```\n" + "\n".join(out) + "\n```"
+
+
+def _figure_text(figure: fs.Figure) -> str:
+    """A figure as the web table shows it, with money and share counts in millions."""
+    value, kind = figure.value, figure.kind
+    if value is None:
+        return "—"
+    if kind == fs.PRICE:
+        return f"{'-' if value < 0 else ''}${abs(value):,.2f}"
+    if kind == fs.USD:
+        return f"{'-' if value < 0 else ''}${abs(value) / 1e6:,.0f}m"
+    if kind == fs.COUNT:
+        return f"{value / 1e6:,.1f}m"
+    if kind == fs.YEAR:
+        return f"{value:.0f}"
+    if kind == fs.MULTIPLE:
+        return f"{value:,.2f}x" if abs(value) < 10 else f"{value:,.1f}x"
+    if kind == fs.PERCENT:
+        return f"{value * 100:,.1f}%"
+    if kind == fs.GROWTH:
+        return f"{value * 100:+.0f}%"
+    return f"{value:g}"
+
+
 # ---- !help --------------------------------------------------------------------------------------
 
 def help_embed(sources: Sources, args: list[str]) -> discord.Embed:
@@ -411,6 +504,9 @@ def _params_help(model: ValuationModel) -> str:
 
 COMMANDS: dict[str, tuple[Callable[[Sources, list[str]], discord.Embed | list[discord.Embed]], str]] = {
     "!summary": (summary_embed, "`!summary TICKER`\nDCF, P/E, key ratios (EV/EBITDA first) and Graham grade at a glance."),
+    "!compare": (compare_embed, "`!compare TICKER [TICKER]`\nThe Intelligent Investor's chapter 18 financial summary, "
+                                "side by side: TICKER beside the company closest to it in size in its industry, "
+                                "or beside the second TICKER."),
     "!dcf": (_valuation_embed(MODELS["dcf"]),
              f"`!dcf TICKER [PERIOD] [key=value ...]`\nDiscounted cash flow. Defaults: {_params_help(MODELS['dcf'])}"),
     "!pe": (_valuation_embed(MODELS["pe"]),

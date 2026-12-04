@@ -31,17 +31,19 @@ fiscal years (from 2009) when Yahoo has none.
 
 `related_companies` ranks the companies to set beside a ticker: of Yahoo's largest companies in its
 industry, closest to it in size first (market weight, compared as a ratio), as Graham paired
-companies of a kind.
+companies of a kind. `compare` builds the side-by-side table's columns: each ticker followed by its
+related company, or by companies the user chose instead (web page and Discord bot alike).
 """
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date
 
 import pandas as pd
 
+from draupnir.models.errors import AnalysisError
 from draupnir.models.financial_summary import (COUNT, GROWTH, GROWTH_SECTION, MULTIPLE, PERCENT, PRICE, RATIOS,
-                                               USD, YEAR, FinancialSummary, Figure)
+                                               USD, YEAR, Comparison, FinancialSummary, Figure)
 from draupnir.models.graham import ListingHistory
 from draupnir.services import graham, ratios
 
@@ -179,6 +181,57 @@ def related_companies(ticker: str, companies: Sequence[tuple[str, float]]) -> li
         return []
     candidates = {t: w for t, w in weights.items() if w > 0}
     return sorted(candidates, key=lambda t: abs(math.log(candidates[t] / own)))
+
+
+RELATED_TRIES = 3   # companies tried, closest in size first, until one has SEC figures
+
+
+def compare(tickers: Sequence[str], chosen: Sequence[str], summary_of: Callable[[str], FinancialSummary],
+            industry_companies: Callable[[str], tuple[str, Sequence[tuple[str, float]]]] | None) -> Comparison:
+    """Columns for `tickers`, each followed by its related company; when `chosen` is given, those
+    companies are compared instead. `summary_of` and `industry_companies` raise AnalysisError when they
+    have no answer; that company is then left out and the reason listed. No industry lookup = no
+    related companies."""
+    tickers = [t.lower() for t in tickers]
+    chosen = [c.lower() for c in chosen if c.lower() not in tickers]
+    summaries: list[FinancialSummary] = []
+    related_to: dict[str, str] = {}
+    errors: list[str] = []
+    for ticker in tickers + chosen:
+        try:
+            summaries.append(summary_of(ticker))
+        except AnalysisError as exc:
+            errors.append(f"{ticker.upper()}: {exc}")
+            continue
+        if ticker in chosen:
+            related_to[ticker] = "chosen for comparison"
+        elif not chosen and industry_companies is not None:
+            try:
+                summary, industry = _related(ticker, tickers + [s.ticker for s in summaries], summary_of,
+                                             industry_companies)
+            except AnalysisError as exc:
+                errors.append(f"No related company for {ticker.upper()}: {exc}")
+                continue
+            summaries.append(summary)
+            related_to[summary.ticker] = f"closest in size to {ticker.upper()} in {industry}"
+    return Comparison(tuple(summaries), related_to, tuple(errors))
+
+
+def _related(ticker: str, shown: list[str], summary_of: Callable[[str], FinancialSummary],
+             industry_companies: Callable[[str], tuple[str, Sequence[tuple[str, float]]]]) -> tuple[FinancialSummary, str]:
+    """(summary of the related company, industry name)."""
+    industry, companies = industry_companies(ticker)
+    candidates = [c.replace("-", ".") for c in related_companies(ticker, companies)]  # BRK-B -> BRK.B
+    candidates = [c for c in candidates if c not in shown][:RELATED_TRIES]
+    if not candidates:
+        raise AnalysisError(f"{ticker.upper()} is not among the largest companies Yahoo Finance lists in {industry}.")
+    skipped = []
+    for candidate in candidates:
+        try:
+            return summary_of(candidate), industry
+        except AnalysisError as exc:
+            skipped.append(f"{candidate.upper()} ({exc})")
+    raise AnalysisError(f"none of the closest in {industry} has SEC figures: {'; '.join(skipped)}")
 
 
 def _reported(value: float | None) -> float | None:

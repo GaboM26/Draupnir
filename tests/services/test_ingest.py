@@ -150,3 +150,114 @@ def test_value_missing_from_its_filing_comes_from_a_later_comparative():
     assert annual[("2016", "EPS (Diluted)")] == 6.25
     assert annual[("2016", "Net Income")] == 50.0
     assert annual[("2017", "EPS (Diluted)")] == 11.38
+
+
+def test_share_classes_come_from_cover_pages_and_eps_is_restated_for_the_tickers_class():
+    # Berkshire-like: two classes, class A worth 1,500 B; EPS filed per class A share.
+    q3, k = "0006-26-000003", "0006-26-000004"
+    facts = {"cik": 6, "facts": {
+        "us-gaap": {
+            "NetIncomeLoss": {"units": {"USD": [
+                _fact("2026-01-01", "2026-09-30", 30e9, q3, 2026, "Q3", filed="2026-11-01"),
+                _fact("2026-01-01", "2026-12-31", 40e9, k, 2026, "FY", "10-K", filed="2027-02-01"),
+            ]}},
+            "EarningsPerShareBasic": {"units": {"USD/shares": [
+                _fact("2026-01-01", "2026-09-30", 20_000.0, q3, 2026, "Q3", filed="2026-11-01"),
+            ]}},
+        },
+        "dei": {"EntityCommonStockSharesOutstanding": {"units": {"shares": [
+            _fact(None, "2026-10-20", 1.0, q3, 2026, "Q3", filed="2026-11-01"),            # stale partial value: unused
+        ]}}},
+    }}
+    pages = {
+        k: '<table><tr><th>Cover - shares</th></tr>'
+           '<tr class="rh"><td>Common Class A [Member]</td></tr>'
+           '<tr><td><a onclick="defref_dei_EntityCommonStockSharesOutstanding">Shares</a></td><td class="nump">400,000</td></tr>'
+           '<tr><td><a onclick="defref_dei_TradingSymbol">Trading Symbol</a></td><td class="text">BRK.A</td></tr>'
+           '<tr class="rh"><td>Common Class B [Member]</td></tr>'
+           '<tr><td><a onclick="defref_dei_EntityCommonStockSharesOutstanding">Shares</a></td><td class="nump">1,400,000,000</td></tr>'
+           '<tr><td><a onclick="defref_dei_TradingSymbol">Trading Symbol</a></td><td class="text">BRK.B</td></tr></table>',
+        q3: '<table><tr><th>Cover - shares</th></tr>'
+            '<tr><td><a onclick="defref_dei_EntityCommonStockSharesOutstanding">Shares</a></td>'
+            '<td class="nump">400,000</td><td class="nump">1,400,000,000</td></tr></table>',  # unnamed classes
+    }
+    prices = {"brk.b": 500.0, "BRK.A": 750_000.0}
+    _, rows = ingest.parse_company({"cik": "6"}, facts, ingest.load_tag_map(), "brk.b",
+                                   filing_file=lambda a, name: pages.get(a) if name == "R1.htm" else None,
+                                   class_price=prices.__getitem__)
+    shares = rows[rows["tag_renamed"] == "Shares Outstanding"].set_index("fq")["value"]
+    assert shares.to_dict() == {"FY": 2e9, "Q4": 2e9}                     # 400,000 x 1,500 + 1.4 billion; Q3 unnamed: none
+    eps = rows[rows["tag_renamed"].isin(["EPS (Diluted)", "EPS (Basic)"])].set_index(["fq", "qtrs"])["value"]
+    assert eps.to_dict() == {("FY", "4"): 20.0, ("Q4", "4"): 20.0}        # 40 billion / 2 billion; filed per-A EPS dropped
+
+
+def test_single_class_company_keeps_companyfacts_counts():
+    accn = "0007-26-000001"
+    facts = {"cik": 7, "facts": {
+        "us-gaap": {"CashAndCashEquivalentsAtCarryingValue": {"units": {"USD": [_fact(None, "2026-09-30", 5.0, accn, 2026, "Q3")]}}},
+        "dei": {"EntityCommonStockSharesOutstanding": {"units": {"shares": [_fact(None, "2026-10-20", 9.0, accn, 2026, "Q3")]}}},
+    }}
+    page = ('<table><tr><th>Cover</th></tr><tr><td><a onclick="defref_dei_EntityCommonStockSharesOutstanding">S</a></td>'
+            '<td class="nump">9</td></tr></table>')
+    _, rows = ingest.parse_company({"cik": "7"}, facts, ingest.load_tag_map(), "one",
+                                   filing_file=lambda a, name: page if name == "R1.htm" else None)
+    assert rows.loc[rows["tag_renamed"] == "Shares Outstanding", "value"].tolist() == [9.0]
+
+
+BRK_BALANCE_SHEET = (   # Berkshire's 2026 10-Q: notes payable stated only per segment, in millions
+    '<table class="report"><tr><th class="tl"><strong>Consolidated Balance Sheets - USD ($)<br> $ in Millions</strong></th>'
+    '<th class="th"><div>Sep. 30, 2026</div></th><th class="th"><div>Dec. 31, 2025</div></th></tr>'
+    '<tr class="rh"><td class="pl"><a onclick="defref_srt_ProductOrServiceAxis=brka_InsuranceAndOtherMember">Insurance and Other [Member]</a></td>'
+    '<td class="th"></td><td class="text"></td><td class="text"></td></tr>'
+    '<tr class="re"><td class="pl"><a onclick="defref_us-gaap_DebtAndCapitalLeaseObligations">Notes payable and other borrowings</a></td>'
+    '<td class="th"><sup></sup></td><td class="nump">45,767</td><td class="nump">45,763</td></tr>'
+    '<tr class="rh"><td class="pl"><a onclick="defref_srt_ProductOrServiceAxis=brka_RailroadUtilitiesAndEnergyMember">Railroad, Utilities and Energy [Member]</a></td>'
+    '<td class="th"></td><td class="text"></td><td class="text"></td></tr>'
+    '<tr class="re"><td class="pl"><a onclick="defref_us-gaap_DebtAndCapitalLeaseObligations">Notes payable and other borrowings</a></td>'
+    '<td class="th"><sup></sup></td><td class="nump">85,016</td><td class="nump">83,318</td></tr></table>'
+)
+FILING_SUMMARY = ('<FilingSummary><MyReports>'
+                  '<Report><HtmlFileName>R1.htm</HtmlFileName><ShortName>Cover</ShortName></Report>'
+                  '<Report><HtmlFileName>R2.htm</HtmlFileName><ShortName>Consolidated Statements of Earnings</ShortName></Report>'
+                  '<Report><HtmlFileName>R3.htm</HtmlFileName><ShortName>Consolidated Balance Sheets</ShortName></Report>'
+                  '<Report><HtmlFileName>R4.htm</HtmlFileName><ShortName>Consolidated Balance Sheets (Parenthetical)</ShortName></Report>'
+                  '</MyReports></FilingSummary>')
+
+
+def test_debt_stated_only_per_segment_is_summed_from_the_rendered_balance_sheet():
+    accn = "0006-26-000003"
+    facts = {"cik": 6, "facts": {"us-gaap": {"CashAndCashEquivalentsAtCarryingValue": {"units": {"USD": [
+        _fact(None, "2026-09-30", 5.0, accn, 2026, "Q3")]}}}}}
+    files = {"FilingSummary.xml": FILING_SUMMARY, "R3.htm": BRK_BALANCE_SHEET,           # balance sheet not at R2
+             "R2.htm": BRK_BALANCE_SHEET.replace("Consolidated Balance Sheets", "Consolidated Statements of Earnings")}
+    asked = []
+    def filing_file(a, name):
+        asked.append(name)
+        return files.get(name)
+    _, rows = ingest.parse_company({"cik": "6"}, facts, ingest.load_tag_map(), "brk.b", filing_file=filing_file)
+    debt = rows[rows["tag_renamed"] == "Debt And Capital Lease Obligations"]
+    assert debt["value"].tolist() == [130_783e6] and debt["qtrs"].tolist() == ["0"]   # 45,767 + 85,016 million
+    assert asked[:3] == ["R2.htm", "FilingSummary.xml", "R3.htm"]
+    files["R2.htm"] = BRK_BALANCE_SHEET                                                   # the usual place: one request
+    asked.clear()
+    ingest.parse_company({"cik": "6"}, facts, ingest.load_tag_map(), "brk.b", filing_file=filing_file)
+    assert asked[0] == "R2.htm" and "FilingSummary.xml" not in asked
+
+
+def test_filing_with_a_debt_line_reads_no_balance_sheet_page():
+    accn = "0007-26-000001"
+    facts = {"cik": 7, "facts": {"us-gaap": {"LongTermDebtNoncurrent": {"units": {"USD": [
+        _fact(None, "2026-09-30", 5.0, accn, 2026, "Q3")]}}}}}
+    asked = []
+    ingest.parse_company({"cik": "7"}, facts, ingest.load_tag_map(), "one",
+                         filing_file=lambda a, name: asked.append(name))
+    assert asked == ["R1.htm"]           # the cover page only
+
+
+def test_amounts_in_other_currencies_are_not_loaded():
+    accn = "0006-26-000003"
+    facts = {"cik": 6, "facts": {"us-gaap": {"DebtAndCapitalLeaseObligations": {"units": {
+        "EUR": [_fact(None, "2026-09-30", 6.85e9, accn, 2026, "Q3")],
+        "USD": [_fact(None, "2026-09-30", 9e9, accn, 2026, "Q3")]}}}}}
+    _, rows = ingest.parse_company({"cik": "6"}, facts, ingest.load_tag_map(), "brk.b")
+    assert rows.loc[rows["tag_renamed"] == "Debt And Capital Lease Obligations", "value"].tolist() == [9e9]

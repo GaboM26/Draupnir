@@ -124,3 +124,20 @@ def test_graham_view_prices_in_warrants():
     assert values(graham_view)["P/E (3-year avg EPS)"] == 20.5
     modern = ratios.compute("abc", "2010Q4", rows, 40.0, date(2026, 11, 30), "modern", listed)
     assert modern.warrants is None and values(modern)["P/B"] == 2.0
+
+
+def test_debt_due_within_a_year_is_the_filed_total_or_its_parts_whichever_is_larger():
+    def debt(lines: dict[str, float]) -> float:
+        return ratios.total_debt(lambda names: next((lines[n] for n in names if n in lines), None), [])
+
+    noncurrent = {"Long-Term Debt (Non-current)": 68.7}
+    assert debt({**noncurrent, "Debt (Current)": 5.6}) == pytest.approx(74.3)                     # UNH files only the total
+    assert debt({**noncurrent, "Debt (Current)": 2.3, "Commercial Paper": 0.5}) == pytest.approx(71.0)  # CI: total takes in the paper
+    assert debt({**noncurrent, "Debt (Current)": 6.9, "Long-Term Debt (Current)": 1.6,
+                 "Short-Term Borrowings": 9.2}) == pytest.approx(79.5)                             # parts larger: borrowings shown apart
+    assert debt({**noncurrent, "Long Term Debt And Capital Lease Obligations (Current)": 4.9}) == pytest.approx(73.6)  # KO, HD
+
+
+def test_ebitda_uses_depreciation_without_depletion_only_when_dda_is_not_filed():
+    assert ratios.DEPRECIATION.index("Depreciation And Amortization") < ratios.DEPRECIATION.index(
+        "Depreciation And Amortization (Without Depletion)")

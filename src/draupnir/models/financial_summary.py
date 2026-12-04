@@ -33,3 +33,12 @@ class FinancialSummary:
     price_date: date
     figures: tuple[Figure, ...]
     notes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """Companies set side by side: their summaries in column order, why each compared company is there
+    ("closest in size to KO in Beverages" / "chosen for comparison"), and the companies left out, why."""
+    summaries: tuple[FinancialSummary, ...]
+    related_to: dict[str, str]
+    errors: tuple[str, ...]

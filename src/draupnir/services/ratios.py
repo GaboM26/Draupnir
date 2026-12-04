@@ -64,7 +64,8 @@ NET_INCOME = graham.NET_INCOME                                                  
 EPS = graham.EPS                                                                        # IS
 DIVIDENDS_PER_SHARE = graham.DIVIDENDS_PER_SHARE                                        # IS
 INTEREST_EXPENSE = ("Interest Expense", "Interest Expense (Nonoperating)", "Interest Expense (Operating)")  # IS
-DEPRECIATION = ("Depreciation And Amortization",)                                       # CF
+DEPRECIATION = ("Depreciation And Amortization", "Depreciation And Amortization (Without Depletion)",
+                "Depreciation Amortization And Accretion")  # CF; some file the second as a part of the first
 OPERATING_CASH_FLOW = ("Cash From Operating Activities",
                        "Net Cash Provided By Used In Operating Activities Continuing Operations")  # CF
 CAPITAL_EXPENDITURES = ("Capital Expenditures", "Payments To Acquire Productive Assets",
@@ -80,9 +81,11 @@ INTANGIBLES = graham.INTANGIBLES                                                
 SHARES = graham.SHARES                                                                  # BS
 DEBT_NONCURRENT = ("Long-Term Debt (Non-current)", "Long Term Debt And Capital Lease Obligations",
                    "Unsecured Long Term Debt")                                          # BS
-DEBT_CURRENT = ("Long-Term Debt (Current)",)                                            # BS
+DEBT_CURRENT = ("Long-Term Debt (Current)", "Long Term Debt And Capital Lease Obligations (Current)")  # BS
+DEBT_CURRENT_TOTAL = ("Debt (Current)",)          # BS: all debt due within a year, borrowings included
 DEBT_INCLUDING_CURRENT = ("Long Term Debt And Capital Lease Obligations Including Current Maturities",
-                          "Long Term Debt", "Senior Notes")                             # BS, used when no split is filed
+                          "Long Term Debt", "Senior Notes",
+                          "Debt And Capital Lease Obligations")                         # BS, used when no split is filed
 SHORT_TERM_BORROWINGS = ("Short-Term Borrowings", "Commercial Paper")                   # BS
 
 TTM_QUARTERS = 4
@@ -370,11 +373,13 @@ class _BalanceSheet:
 
 def total_debt(value: Callable[[tuple[str, ...]], float | None], notes: list[str]) -> float:
     """Short- plus long-term debt on a filed balance sheet, `value` reading its lines; a balance sheet
-    with no debt line counts as zero debt (noted)."""
+    with no debt line counts as zero debt (noted). Debt due within a year is the filed total (DebtCurrent)
+    or the sum of its parts, whichever is larger: filers differ on whether the total takes in the
+    borrowings they also show apart, and the larger never counts one debt twice."""
     short_term = value(SHORT_TERM_BORROWINGS) or 0.0
     noncurrent = value(DEBT_NONCURRENT)
     if noncurrent is not None:
-        return noncurrent + (value(DEBT_CURRENT) or 0.0) + short_term
+        return noncurrent + max(value(DEBT_CURRENT_TOTAL) or 0.0, (value(DEBT_CURRENT) or 0.0) + short_term)
     including_current = value(DEBT_INCLUDING_CURRENT)
     if including_current is not None:
         return including_current + short_term

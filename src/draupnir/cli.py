@@ -18,14 +18,17 @@ log = logging.getLogger("draupnir")
 
 def load_company(ticker: str, sec: SecClient) -> tuple[dict, pd.DataFrame]:
     """Fetch one company's filings from SEC and turn them into a company row and statement rows,
-    per-share figures restated for stock splits (Yahoo Finance's split history)."""
+    per-share figures restated for stock splits (Yahoo Finance's split history). Companies with several
+    share classes also have each filing's cover page fetched (one request per filing)."""
     from draupnir.clients import yahoo
 
     cik = sec.cik_for(ticker)
     if cik is None:
         raise AnalysisError(f"{ticker.upper()} is not in SEC's ticker list.")
     company, financials = ingest.parse_company(sec.submissions(cik), sec.company_facts(cik), ingest.load_tag_map(),
-                                               ticker, yahoo.splits(ticker))
+                                               ticker, yahoo.splits(ticker),
+                                               filing_file=lambda accession, name: sec.filing_file(cik, accession, name),
+                                               class_price=lambda symbol: yahoo.latest_price(symbol)[0])
     log.info("%s (CIK %d): %d statement rows, latest %s %s%s",
              ticker, cik, len(financials), company.get("form"), company.get("fy"), company.get("fp"))
     return company, financials
@@ -74,7 +77,7 @@ def _bot_client(services: _Services, users: frozenset[int]):
 
     sources = bot.Sources(services.store, price=yahoo.closing_price, quote=yahoo.latest_price,
                           listing=yahoo.listing_history, industry=services.industry,
-                          warrant_price=yahoo.warrant_price)
+                          warrant_price=yahoo.warrant_price, industry_companies=yahoo.industry_companies)
     return bot.create_client(sources, users)
 
 
@@ -112,7 +115,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--debug", action="store_true")
     serve.set_defaults(handler=_serve)
 
-    discord = commands.add_parser("discord", help="run the Discord bot (!graham, !dcf, !pe, !summary, !help)")
+    discord = commands.add_parser("discord", help="run the Discord bot (!summary, !compare, !dcf, !pe, !ratios, !graham, !help)")
     discord.set_defaults(handler=_discord)
 
     both = commands.add_parser("all", help="run the web UI and the Discord bot together, sharing one cache")

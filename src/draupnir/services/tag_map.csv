@@ -17,6 +17,8 @@ BS,AccruedLiabilitiesCurrent,Accrued Liabilities (Current),no
 BS,LongTermDebtCurrent,Long-Term Debt (Current),no
 BS,ShortTermBorrowings,Short-Term Borrowings,no
 BS,CommercialPaper,Commercial Paper,no
+BS,DebtCurrent,Debt (Current),no
+BS,LongTermDebtAndCapitalLeaseObligationsCurrent,Long Term Debt And Capital Lease Obligations (Current),no
 BS,LiabilitiesCurrent,Total Current Liabilities,yes
 BS,LongTermDebtNoncurrent,Long-Term Debt (Non-current),no
 BS,OtherLiabilitiesNoncurrent,Other Liabilities (Non-current),no
@@ -35,6 +37,7 @@ BS,PreferredStockValueOutstanding,Preferred Stock (Outstanding),no
 BS,ClassOfWarrantOrRightOutstanding,Warrants Outstanding,no
 BS,WarrantsAndRightsOutstanding,Warrants (Fair Value),no
 BS,LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities,Long Term Debt And Capital Lease Obligations Including Current Maturities,no
+BS,DebtAndCapitalLeaseObligations,Debt And Capital Lease Obligations,no
 BS,StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest,Stockholders Equity Including Portion Attributable To Noncontrolling Interest,yes
 IS,Revenues,Total Revenue,yes
 IS,SalesRevenueNet,Net Sales,yes
@@ -72,6 +75,8 @@ IS,NetIncomeLossAvailableToCommonStockholdersBasic,Net Income Loss Available To 
 IS,CommonStockDividendsPerShareCashPaid,Common Stock Dividends Per Share Cash Paid,no
 CF,NetIncomeLoss,Net Income,no
 CF,DepreciationDepletionAndAmortization,Depreciation And Amortization,no
+CF,DepreciationAndAmortization,Depreciation And Amortization (Without Depletion),no
+CF,DepreciationAmortizationAndAccretionNet,Depreciation Amortization And Accretion,no
 CF,ShareBasedCompensation,Stock-Based Compensation,no
 CF,NetCashProvidedByUsedInOperatingActivities,Cash From Operating Activities,yes
 CF,PaymentsToAcquirePropertyPlantAndEquipment,Capital Expenditures,no

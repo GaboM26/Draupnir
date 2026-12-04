@@ -52,7 +52,7 @@ def test_full_history_company_is_defensive():
     assert rating.enterprising.intrinsic_value == pytest.approx(math.sqrt(12 * 4.6 * 8.5))  # 21.66
     assert _outcomes(rating.defensive.price) == {"6": Outcome.PASS, "7": Outcome.FAIL, "6x7": Outcome.PASS}
     assert _outcomes(rating.enterprising.price) == {"-": Outcome.PASS, "5": Outcome.FAIL}
-    assert rating.defensive.intrinsic_value_pct == pytest.approx(32.17 / 30, abs=1e-3)
+    assert rating.defensive.verdict == "Undervalued by 7.24%."             # Graham Number 32.17 at price 30
     two_a = rating.defensive.quality[1]
     assert two_a.benchmark == "at least 2 x current liabilities ($150.00M) = $300.00M"
     assert two_a.observed == "current assets $400.00M"

@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from datetime import date
 from enum import Enum
 
+from draupnir.models.valuation import verdict
+
 
 @dataclass(frozen=True)
 class ListingHistory:
@@ -71,11 +73,12 @@ class GrahamCategory:
         return combine([c.outcome for c in self.price])
 
     @property
-    def intrinsic_value_pct(self) -> float | None:
-        """Intrinsic value / price. 1.0 or more means the price is at or below the intrinsic value."""
+    def verdict(self) -> str | None:
+        """Today's price against the intrinsic value ("Undervalued by 7.23%."), as the valuation models
+        say it; None without both."""
         if self.intrinsic_value is None or not self.current_price:
             return None
-        return self.intrinsic_value / self.current_price
+        return verdict(self.intrinsic_value, self.current_price)
 
 
 @dataclass(frozen=True)

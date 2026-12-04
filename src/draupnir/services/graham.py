@@ -83,11 +83,11 @@ DIVIDENDS_PER_SHARE = ("Dividends Per Share", "Common Stock Dividends Per Share 
 DIVIDENDS_PAID = ("Dividends Paid", "Payments Of Dividends Common Stock")                          # CF
 CURRENT_ASSETS = ("Total Current Assets",)                                                         # BS
 CURRENT_LIABILITIES = ("Total Current Liabilities",)                                               # BS
-# Non-current debt first; the last two include the current portion and are used only as a fallback.
+# Non-current debt first; the last three include the current portion and are used only as a fallback.
 LONG_TERM_DEBT = ("Long-Term Debt (Non-current)", "Long Term Debt And Capital Lease Obligations",
                   "Unsecured Long Term Debt", "Long Term Debt",
                   "Long Term Debt And Capital Lease Obligations Including Current Maturities",
-                  "Senior Notes")                                                                  # BS
+                  "Senior Notes", "Debt And Capital Lease Obligations")                            # BS
 EQUITY = ("Total Stockholders' Equity",
           "Stockholders Equity Including Portion Attributable To Noncontrolling Interest")        # BS
 GOODWILL = ("Goodwill",)                                                                           # BS

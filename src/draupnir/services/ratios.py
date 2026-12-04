@@ -1,0 +1,414 @@
+"""Key ratios for valuing a company, from its latest filing and today's price.
+
+Figures:
+  balance sheet          as of the latest period end (10-K or 10-Q)
+  income / cash flow     trailing twelve months (TTM): the four quarters ending on that date
+  price                  today's, so market cap = price x shares outstanding at the period end
+
+Definitions (all TTM flows):
+  Valuation
+    P/E                  price / diluted EPS
+    PEG                  P/E / annual EPS growth in percent; growth measured from 10-K EPS (three-year
+                         averages ten years apart, services/valuation/pe.py), not forecast
+    P/E (3-year avg EPS) price / average annual diluted EPS over the last 12 quarters (Graham standard only)
+    P/E x P/B            the 3-year-average P/E times P/B (Graham's 22.5 rule; Graham standard only)
+    P/B                  price / book value per share;  book value (net asset value) = equity
+    P/tangible book      price / ((equity - goodwill - intangibles) / shares)
+    EV/EBITDA            EV / (operating income + depreciation and amortization)
+                         EV = market cap + total debt - cash and cash equivalents
+    EV/Sales             EV / revenue
+    FCF yield            (operating cash flow - capital expenditures) / market cap
+    Dividend yield       dividends per share / price  (dividends paid / shares when no per-share line)
+    Payout ratio         dividends per share / diluted EPS
+  Profitability
+    Gross / operating margin    gross profit, operating income over revenue
+    Net / sales          net income / revenue (return on sales; Graham's "net/sales")
+    Earned on book value net income / equity (ROE; Graham's "earned on book value")
+    ROA                  net income / total assets
+  Financial health
+    Current ratio        current assets / current liabilities
+    Debt / equity        total debt / equity
+    Net debt / EBITDA    (total debt - cash) / EBITDA
+    Interest coverage    operating income / interest expense
+
+Total debt = non-current long-term debt + its current portion + short-term borrowings and commercial
+paper. Choice (as in the Graham rating): a filed balance sheet with no debt line counts as no debt.
+A ratio whose denominator is zero or negative where that makes it meaningless (P/E on a loss,
+EV/EBITDA on negative EBITDA) has no value; the reason is given instead.
+
+Benchmarks (BENCHMARKS) come in two standards: MODERN (the default: current market references and
+practitioner or rating-agency conventions) and GRAHAM (his thresholds from The Intelligent Investor,
+where he set one; his P/E on 3-year average EPS and P/E x P/B appear only under it). Both are
+market-wide, not industry peers: a grocer's margins or a bank's current ratio should not be read
+against them.
+"""
+
+from dataclasses import dataclass, replace
+from datetime import date
+
+import pandas as pd
+
+from draupnir.models.errors import AnalysisError
+from draupnir.models.financial import split_fiscal_period
+from draupnir.models.ratios import MULTIPLE, PERCENT, USD, Ratio, RatioGroup, RatioReport
+from draupnir.services import graham
+from draupnir.services.valuation.base import parse_data_date, period_end
+from draupnir.services.valuation.pe import annual_eps, average, measured_growth, read_eps_history
+
+# --- Which statement lines are used (display names, services/tag_map.csv); first found wins -------
+REVENUE = graham.SALES                                                                  # IS
+GROSS_PROFIT = ("Gross Profit",)                                                        # IS
+OPERATING_INCOME = ("Operating Income",)                                                # IS
+NET_INCOME = graham.NET_INCOME                                                          # IS
+EPS = graham.EPS                                                                        # IS
+DIVIDENDS_PER_SHARE = graham.DIVIDENDS_PER_SHARE                                        # IS
+INTEREST_EXPENSE = ("Interest Expense",)                                                # IS
+DEPRECIATION = ("Depreciation And Amortization",)                                       # CF
+OPERATING_CASH_FLOW = ("Cash From Operating Activities",
+                       "Net Cash Provided By Used In Operating Activities Continuing Operations")  # CF
+CAPITAL_EXPENDITURES = ("Capital Expenditures", "Payments To Acquire Productive Assets",
+                        "Payments To Acquire Machinery And Equipment")                  # CF, cash paid only
+DIVIDENDS_PAID = graham.DIVIDENDS_PAID                                                  # CF
+CASH = ("Cash And Cash Equivalents",)                                                   # BS
+CURRENT_ASSETS = graham.CURRENT_ASSETS                                                  # BS
+CURRENT_LIABILITIES = graham.CURRENT_LIABILITIES                                        # BS
+TOTAL_ASSETS = ("Total Assets",)                                                        # BS
+EQUITY = graham.EQUITY                                                                  # BS
+GOODWILL = graham.GOODWILL                                                              # BS
+INTANGIBLES = graham.INTANGIBLES                                                        # BS
+SHARES = graham.SHARES                                                                  # BS
+DEBT_NONCURRENT = ("Long-Term Debt (Non-current)", "Long Term Debt And Capital Lease Obligations",
+                   "Unsecured Long Term Debt")                                          # BS
+DEBT_CURRENT = ("Long-Term Debt (Current)",)                                            # BS
+DEBT_INCLUDING_CURRENT = ("Long Term Debt And Capital Lease Obligations Including Current Maturities",
+                          "Long Term Debt")                                             # BS, used when no split is filed
+SHORT_TERM_BORROWINGS = ("Short-Term Borrowings", "Commercial Paper")                   # BS
+
+TTM_QUARTERS = 4
+MAX_YEAR_SPAN_DAYS = 300   # first to last end date of four consecutive quarters is ~273 days
+AVERAGE_YEARS = 3
+
+
+@dataclass(frozen=True)
+class Benchmark:
+    text: str                   # shown next to the value
+    literature: str             # what the source says
+    at_least: float | None = None
+    at_most: float | None = None
+
+
+MODERN, GRAHAM = "modern", "graham"
+GRAHAM_ONLY = ("P/E (3-year avg EPS)", "P/E x P/B")   # Graham's own measures, shown only under his standard
+NOT_GRAHAM = Benchmark("", "Not a Graham measure: he did not use it (EBITDA and EV-based multiples came "
+                           "into use after him). See the modern standard.")
+PEERS = "Industry-dependent; no general benchmark. Compare with peers."
+
+# Benchmarks by standard, then ratio name. A benchmark with no bound is a reference only (no pass/fail).
+BENCHMARKS = {
+    MODERN: {
+        "P/E": Benchmark("about 20x or less", "The S&P 500's trailing P/E has mostly run 15-25x since the 1990s "
+                         "(long-run average since 1871 about 15-16x, Shiller's data); fast growers justify more, "
+                         "which is why growth-adjusted measures such as PEG exist.", at_most=20),
+        "PEG": Benchmark("at most 1.0", "Peter Lynch (One Up on Wall Street, 1989): a P/E about equal to the "
+                         "growth rate is fairly priced, half of it very attractive, twice it expensive. Lynch "
+                         "used expected growth; this uses past EPS growth, which may not continue.", at_most=1.0),
+        "P/B": Benchmark("", "Reference: the S&P 500 has traded around 3-5x book in recent years. Book value "
+                         "understates firms built on intangibles (brands, software, R&D; Lev & Gu, The End of "
+                         "Accounting, 2016), so P/B matters most for banks and asset-heavy companies."),
+        "P/tangible book": Benchmark("", "Used mainly for banks, where 1-2x tangible book is the usual range; "
+                                     "little meaning for asset-light companies."),
+        "EV/EBITDA": Benchmark("about 10x or less", "Practitioner rule of thumb for a mature business; the US "
+                               "market-wide average has mostly run in the low-to-mid teens (Damodaran's annual "
+                               "data sets), and sectors differ widely.", at_most=10),
+        "EV/Sales": Benchmark("", PEERS + " It moves with the industry's margins."),
+        "FCF yield": Benchmark("at least 5%", "Practitioner rule of thumb: a free cash flow yield above about 5%, "
+                               "well over long-term Treasury yields, is commonly read as attractive.", at_least=0.05),
+        "Dividend yield": Benchmark("", "Reference: the S&P 500 has yielded about 1.5-2% in recent years; many "
+                                    "companies now return cash through buybacks instead."),
+        "Payout ratio": Benchmark("at most 75%", "Rule of thumb: above about 75% of earnings leaves little cushion "
+                                  "for a bad year (utilities and REITs, which pay out most of their earnings, "
+                                  "excepted).", at_most=0.75),
+        "Gross margin": Benchmark("", PEERS),
+        "Operating margin": Benchmark("", PEERS),
+        "Net / sales": Benchmark("about 10%", "About 10% is the S&P 500's aggregate net margin in recent years. "
+                                 "Varies widely by industry (retail low, software high).", at_least=0.10),
+        "Earned on book value": Benchmark("at least 15%", "Common quality bar: ROE of 15% or more, without "
+                                          "heavy debt (Buffett's letters). Buybacks shrink equity and inflate ROE, "
+                                          "so read it with debt / equity.", at_least=0.15),
+        "ROA": Benchmark("at least 5%", "Rule of thumb for non-financial companies; banks typically earn about "
+                         "1% on assets.", at_least=0.05),
+        "Current ratio": Benchmark("at least 1.0x", "Current assets should cover current liabilities; 1.0-2.0x "
+                                   "is the usual healthy range. Firms with fast-turning inventory (Apple, Walmart) "
+                                   "run below 1.0 safely; not meaningful for banks and insurers.", at_least=1.0),
+        "Debt / equity": Benchmark("at most 1.0x", "Conventional ceiling: debt no larger than equity. Buybacks "
+                                   "can shrink equity until this overstates risk; net debt / EBITDA is the "
+                                   "lenders' measure.", at_most=1.0),
+        "Net debt / EBITDA": Benchmark("at most 3x", "Credit-analysis convention: under about 3x is typical of "
+                                       "investment-grade borrowers.", at_most=3.0),
+        "Interest coverage": Benchmark("at least 3x", "Damodaran's synthetic-rating tables put large companies "
+                                       "covering interest less than about 3 times below investment grade; above "
+                                       "about 8x rates AAA-like.", at_least=3.0),
+    },
+    GRAHAM: {
+        "P/E": Benchmark("", "Graham judged P/E on average earnings, not one year's: see the next line."),
+        "PEG": Benchmark("", "Not a Graham measure, but his growth-stock formula makes the same link: a P/E of "
+                         "8.5 + 2 x the growth rate (in percent) is fair, and he warned that high growth rates "
+                         "rarely last (The Intelligent Investor, ch. 11)."),
+        "P/E (3-year avg EPS)": Benchmark("at most 15x", "Defensive investor: price at most 15 times average "
+                                          "earnings of the past three years (The Intelligent Investor, ch. 14); "
+                                          "under 10x for the enterprising investor (ch. 15).", at_most=15),
+        "P/B": Benchmark("at most 1.5x", "Defensive investor: price at most 1.5 times book value, unless a low "
+                         "P/E makes up for it (next line) (ch. 14).", at_most=1.5),
+        "P/E x P/B": Benchmark("at most 22.5", "Rule of thumb: P/E times P/B at most 22.5 (15 x 1.5), so a lower "
+                               "P/E can justify a higher P/B; equivalent to price at most the Graham Number "
+                               "(ch. 14).", at_most=22.5),
+        "P/tangible book": Benchmark("at most 1.2x", "Enterprising investor: price under 120% of net tangible "
+                                     "assets (ch. 15).", at_most=1.2),
+        "EV/EBITDA": NOT_GRAHAM,
+        "EV/Sales": NOT_GRAHAM,
+        "FCF yield": NOT_GRAHAM,
+        "Dividend yield": Benchmark("", "Graham asked for an unbroken dividend record (20 years for the defensive "
+                                    "investor, ch. 14) rather than a set yield; his last screen (1976) wanted a "
+                                    "yield of at least two-thirds the AAA corporate bond yield."),
+        "Payout ratio": Benchmark("", "Graham favoured generous dividends, about two-thirds of earnings being "
+                                  "usual in his day (ch. 19)."),
+        "Gross margin": NOT_GRAHAM,
+        "Operating margin": NOT_GRAHAM,
+        "Net / sales": Benchmark("", "Graham compared companies on net/sales (ch. 13) without a fixed floor."),
+        "Earned on book value": Benchmark("", "Graham compared companies on earnings on book value (ch. 13) "
+                                          "without a fixed floor."),
+        "ROA": NOT_GRAHAM,
+        "Current ratio": Benchmark("at least 2.0x", "Defensive investor: current assets at least twice current "
+                                   "liabilities (ch. 14); 1.5x for the enterprising investor (ch. 15).", at_least=2.0),
+        "Debt / equity": Benchmark("", "Graham's test is long-term debt at most net current assets (see the "
+                                   "Graham rating), not debt / equity."),
+        "Net debt / EBITDA": NOT_GRAHAM,
+        "Interest coverage": Benchmark("at least 7x", "Graham's minimum for industrial companies' bonds: earnings "
+                                       "before interest and taxes at least 7 times interest, on a 7-year average "
+                                       "(4x for utilities, 5x for railroads and retailers; ch. 11).", at_least=7.0),
+    },
+}
+
+def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: float, price_date: date,
+            standard: str = MODERN) -> RatioReport:
+    """Ratios for `ticker` from the filing for `fiscal_period` (e.g. '2026Q3') and `price` on `price_date`,
+    judged against `standard`'s benchmarks (MODERN or GRAHAM)."""
+    if standard not in BENCHMARKS:
+        raise AnalysisError(f"Unknown standard {standard!r}; use {' or '.join(BENCHMARKS)}.")
+    year, quarter = split_fiscal_period(fiscal_period)
+    single_quarter = financials[(financials["qtrs"] == "0") & financials["value"].notna()]
+    end = period_end(single_quarter, year, quarter)
+    balance = _BalanceSheet(financials, end)
+    flows = _Trailing(single_quarter, end)
+    notes = []
+
+    shares = balance.value(SHARES)
+    equity = balance.value(EQUITY)
+    cash = balance.value(CASH)
+    debt = balance.total_debt(notes)
+    intangibles = (balance.value(GOODWILL) or 0.0) + (balance.value(INTANGIBLES) or 0.0)
+    tangible_equity = None if equity is None else equity - intangibles
+
+    revenue = flows.value(REVENUE, "IS")
+    operating_income = flows.value(OPERATING_INCOME, "IS")
+    net_income = flows.value(NET_INCOME, "IS")
+    eps = flows.value(EPS, "IS")
+    depreciation = flows.value(DEPRECIATION, "CF")
+    ebitda = _add(operating_income, depreciation)
+    operating_cash_flow = flows.value(OPERATING_CASH_FLOW, "CF")
+    capex = flows.value(CAPITAL_EXPENDITURES, "CF")
+    free_cash_flow = None if operating_cash_flow is None or capex is None else operating_cash_flow - capex
+    dividends_per_share = flows.value(DIVIDENDS_PER_SHARE, "IS")
+    if dividends_per_share is None:
+        dividends_per_share = _divide(flows.value(DIVIDENDS_PAID, "CF"), shares)
+
+    eps3 = _average_eps(financials, fiscal_period)
+    growth, growth_found = measured_growth(financials, end)
+    market_cap = None if shares is None else price * shares
+    enterprise_value = None if None in (market_cap, debt, cash) else market_cap + debt - cash
+    net_debt = None if debt is None or cash is None else debt - cash
+    book_per_share = _divide(equity, shares)
+    tangible_book_per_share = _divide(tangible_equity, shares)
+
+    price_in = ("price", price)
+    ev_in = _input("enterprise value", enterprise_value, ("shares", shares), ("debt", debt), ("cash", cash))
+    ebitda_in = _input("EBITDA", ebitda, ("operating income", operating_income), ("depreciation and amortization", depreciation))
+    fcf_in = _input("free cash flow", free_cash_flow, ("operating cash flow", operating_cash_flow), ("capital expenditures", capex))
+    net_debt_in = _input("net debt", net_debt, ("debt", debt), ("cash", cash))
+    valuation = RatioGroup("Valuation", (
+        _ratio("P/E", MULTIPLE, "price / diluted EPS (TTM)", price_in, ("EPS", eps), positive=True),
+        _peg(price, eps, growth, growth_found),
+        _ratio("P/E (3-year avg EPS)", MULTIPLE, "price / average annual diluted EPS, last 12 quarters", price_in,
+               ("3-year EPS", eps3), positive=True),
+        _ratio("P/B", MULTIPLE, "price / book value per share", price_in, ("book value", book_per_share), positive=True),
+        _graham_product(price, eps3, book_per_share),
+        _value("Book value (NAV) / share", USD, "equity / shares outstanding", book_per_share, "equity or shares"),
+        _ratio("P/tangible book", MULTIPLE, "price / tangible book value per share", price_in,
+               ("tangible book value", tangible_book_per_share), positive=True),
+        _ratio("EV/EBITDA", MULTIPLE, "(market cap + debt - cash) / (operating income + D&A), TTM",
+               ev_in, ebitda_in, positive=True),
+        _ratio("EV/Sales", MULTIPLE, "enterprise value / revenue (TTM)", ev_in, ("revenue", revenue), positive=True),
+        _ratio("FCF yield", PERCENT, "(operating cash flow - capex) / market cap, TTM",
+               fcf_in, _input("market cap", market_cap, ("shares", shares)), positive=True),
+        _ratio("Dividend yield", PERCENT, "dividends per share (TTM) / price", ("dividends", dividends_per_share), price_in),
+        _ratio("Payout ratio", PERCENT, "dividends per share / diluted EPS, TTM", ("dividends", dividends_per_share),
+               ("EPS", eps), positive=True),
+    ))
+    profitability = RatioGroup("Profitability", (
+        _ratio("Gross margin", PERCENT, "gross profit / revenue (TTM)", ("gross profit", flows.value(GROSS_PROFIT, "IS")),
+               ("revenue", revenue), positive=True),
+        _ratio("Operating margin", PERCENT, "operating income / revenue (TTM)", ("operating income", operating_income),
+               ("revenue", revenue), positive=True),
+        _ratio("Net / sales", PERCENT, "net income / revenue (TTM); return on sales", ("net income", net_income),
+               ("revenue", revenue), positive=True),
+        _ratio("Earned on book value", PERCENT, "net income (TTM) / equity; ROE", ("net income", net_income),
+               ("equity", equity), positive=True),
+        _ratio("ROA", PERCENT, "net income (TTM) / total assets", ("net income", net_income),
+               ("total assets", balance.value(TOTAL_ASSETS)), positive=True),
+    ))
+    health = RatioGroup("Financial health", (
+        _ratio("Current ratio", MULTIPLE, "current assets / current liabilities",
+               ("current assets", balance.value(CURRENT_ASSETS)), ("current liabilities", balance.value(CURRENT_LIABILITIES)),
+               positive=True),
+        _ratio("Debt / equity", MULTIPLE, "total debt / equity", ("debt", debt), ("equity", equity), positive=True),
+        _ratio("Net debt / EBITDA", MULTIPLE, "(debt - cash) / EBITDA (TTM)", net_debt_in, ebitda_in, positive=True),
+        _ratio("Interest coverage", MULTIPLE, "operating income / interest expense (TTM)",
+               ("operating income", operating_income), ("interest expense", flows.value(INTEREST_EXPENSE, "IS")),
+               positive=True),
+    ))
+    found = single_quarter[single_quarter["data_date"] == end].iloc[0]
+    benchmarks = BENCHMARKS[standard]
+    groups = tuple(
+        RatioGroup(g.name, tuple(_judged(r, benchmarks.get(r.name)) for r in g.ratios
+                                 if standard == GRAHAM or r.name not in GRAHAM_ONLY))
+        for g in (valuation, profitability, health))
+    return RatioReport(ticker, f"{found['fy']}{found['fq']}", parse_data_date(end), price, price_date,
+                       groups, tuple(notes), standard)
+
+
+def _peg(price: float, eps: float | None, growth: float | None, growth_found: str) -> Ratio:
+    """P/E (TTM) / growth in percent; meaningless on a loss or without growth."""
+    name, kind = "PEG", MULTIPLE
+    formula = "P/E (TTM) / past annual EPS growth in percent"
+    if eps is None or eps <= 0:
+        return Ratio(name, None, kind, formula, "EPS not reported" if eps is None else "EPS is not positive")
+    if growth is None:
+        return Ratio(name, None, kind, formula, f"EPS growth not measurable: {growth_found}")
+    formula += f"; growth {growth:.1%} = {growth_found}"
+    if growth <= 0:
+        return Ratio(name, None, kind, formula, f"EPS did not grow ({growth:.1%} a year)")
+    return Ratio(name, (price / eps) / (growth * 100), kind, formula)
+
+
+def _graham_product(price: float, eps3: float | None, book_per_share: float | None) -> Ratio:
+    """P/E (on 3-year average EPS) x P/B; meaningless unless both are positive."""
+    name, formula = "P/E x P/B", "(price / 3-year avg EPS) x (price / book value per share)"
+    for label, value in (("3-year EPS", eps3), ("book value", book_per_share)):
+        if value is None:
+            return Ratio(name, None, MULTIPLE, formula, f"{label} not reported")
+        if value <= 0:
+            return Ratio(name, None, MULTIPLE, formula, f"{label} is {'zero' if value == 0 else 'negative'}")
+    return Ratio(name, (price / eps3) * (price / book_per_share), MULTIPLE, formula)
+
+
+def _judged(ratio: Ratio, benchmark: Benchmark | None) -> Ratio:
+    """`ratio` with its benchmark, and whether it meets it."""
+    if benchmark is None:
+        return ratio
+    meets = None
+    if ratio.value is not None and (benchmark.at_least is not None or benchmark.at_most is not None):
+        meets = ((benchmark.at_least is None or ratio.value >= benchmark.at_least)
+                 and (benchmark.at_most is None or ratio.value <= benchmark.at_most))
+    return replace(ratio, benchmark=benchmark.text, meets=meets, literature=benchmark.literature)
+
+
+def _average_eps(financials: pd.DataFrame, fiscal_period: str) -> float | None:
+    """Average annual diluted EPS over the 12 quarters to the period, or None when any is missing."""
+    try:
+        quarters, _, _ = read_eps_history(financials, fiscal_period)
+    except AnalysisError:
+        return None
+    yearly = annual_eps(quarters, 0, AVERAGE_YEARS)
+    return None if yearly is None else average(yearly)
+
+
+class _BalanceSheet:
+    """Balance-sheet values dated on the period end."""
+
+    def __init__(self, financials: pd.DataFrame, end: str):
+        self._rows = financials[(financials["stmt"] == "BS") & (financials["data_date"] == end) & financials["value"].notna()]
+
+    def value(self, names: tuple[str, ...]) -> float | None:
+        for name in names:
+            values = self._rows.loc[self._rows["tag_renamed"] == name, "value"]
+            if len(values):
+                return float(values.iloc[-1])
+        return None
+
+    def total_debt(self, notes: list[str]) -> float | None:
+        if self._rows.empty:
+            return None
+        short_term = self.value(SHORT_TERM_BORROWINGS) or 0.0
+        noncurrent = self.value(DEBT_NONCURRENT)
+        if noncurrent is not None:
+            return noncurrent + (self.value(DEBT_CURRENT) or 0.0) + short_term
+        including_current = self.value(DEBT_INCLUDING_CURRENT)
+        if including_current is not None:
+            return including_current + short_term
+        if short_term:
+            return short_term
+        notes.append("No debt line on the balance sheet; counted as zero debt.")
+        return 0.0
+
+
+class _Trailing:
+    """Income and cash flow lines summed over the four quarters ending on the period end."""
+
+    def __init__(self, single_quarter: pd.DataFrame, end: str):
+        self._rows = single_quarter[single_quarter["data_date"] <= end]
+        self._end = end
+
+    def value(self, names: tuple[str, ...], statement: str) -> float | None:
+        """TTM sum; per quarter the first of `names` reported counts. None unless the four
+        quarters are consecutive and end on the period end."""
+        rows = self._rows[(self._rows["stmt"] == statement) & self._rows["tag_renamed"].isin(names)]
+        rank = rows["tag_renamed"].map({name: i for i, name in enumerate(names)})
+        by_quarter = rows.assign(rank=rank).sort_values(["data_date", "rank"]).groupby("data_date")["value"].first()
+        last_four = by_quarter.iloc[-TTM_QUARTERS:]
+        if len(last_four) < TTM_QUARTERS or last_four.index[-1] != self._end:
+            return None
+        if (parse_data_date(last_four.index[-1]) - parse_data_date(last_four.index[0])).days > MAX_YEAR_SPAN_DAYS:
+            return None
+        return float(last_four.sum())
+
+
+def _ratio(name: str, kind: str, formula: str, top: tuple[str, float | None], bottom: tuple[str, float | None],
+           positive: bool = False) -> Ratio:
+    """top / bottom. With `positive`, a zero or negative denominator gives no value (a P/E on a loss
+    means nothing)."""
+    for label, value in (top, bottom):
+        if value is None:
+            return Ratio(name, None, kind, formula, f"{label} not reported")
+    label, denominator = bottom
+    if denominator == 0 or (positive and denominator < 0):
+        return Ratio(name, None, kind, formula, f"{label} is {'zero' if denominator == 0 else 'negative'}")
+    return Ratio(name, top[1] / denominator, kind, formula)
+
+
+def _input(label: str, value: float | None, *parts: tuple[str, float | None]) -> tuple[str, float | None]:
+    """A computed input for `_ratio`; when it is missing, named after the first missing line it is built from."""
+    if value is None:
+        label = next((name for name, part in parts if part is None), label)
+    return label, value
+
+
+def _value(name: str, kind: str, formula: str, value: float | None, inputs: str) -> Ratio:
+    return Ratio(name, value, kind, formula, "" if value is not None else f"{inputs} not reported")
+
+
+def _divide(top: float | None, bottom: float | None) -> float | None:
+    return None if top is None or not bottom else top / bottom
+
+
+def _add(a: float | None, b: float | None) -> float | None:
+    return None if a is None or b is None else a + b

@@ -24,12 +24,19 @@ chapters 14 and 15), applied to the latest fiscal year loaded. Each criterion is
 
 {% if rating %}
 <h2>{{ rating.company_name }} ({{ rating.ticker|upper }}), FY{{ rating.fiscal_year }}</h2>
+{% include "_industry.html" %}
 <dl class="summary">
   <dt>Graham grade</dt><dd>{{ rating.grade }}</dd>
   <dt>Price{% if rating.price_date %} on {{ rating.price_date }}{% endif %}</dt>
   <dd>{{ '$%.2f'|format(rating.current_price) if rating.current_price is not none else 'not available' }}</dd>
+  <dt>Price today</dt>
+  <dd>{% if quote.price is defined %}${{ '%.2f'|format(quote.price) }} <small>(Yahoo Finance, {{ quote.date }})</small>{% else %}not available <small>({{ quote.error }})</small>{% endif %}</dd>
   <dt>Fiscal years loaded</dt>
   <dd>{% if rating.years_loaded %}FY{{ rating.years_loaded|first }}–FY{{ rating.years_loaded|last }} ({{ rating.years_loaded|length }}){% endif %}</dd>
+  <dt>Listed (first trading day)</dt>
+  <dd>{% if rating.listing is none %}not available{% if listing_note %} ({{ listing_note }}){% endif %}
+      {% elif rating.listing.records_start_before_listing %}before {{ rating.listing.first_trade_date }} (where Yahoo's records begin)
+      {% else %}{{ rating.listing.first_trade_date }}{% endif %}</dd>
 </dl>
 
 {% for category in [rating.defensive, rating.enterprising] %}

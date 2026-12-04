@@ -29,8 +29,9 @@ class ValuationModel(ABC):
     """Human-readable name, e.g. 'Discounted Cash Flow'."""
 
     @abstractmethod
-    def default_params(self) -> dict[str, float]:
-        """User-tunable parameters and their defaults (growth rate, discount rate, ...)."""
+    def default_params(self) -> dict[str, float | None]:
+        """User-tunable parameters and their defaults (growth rate, discount rate, ...). A default of
+        None means the model derives the value from the company's own figures."""
 
     @abstractmethod
     def calculate(
@@ -39,12 +40,27 @@ class ValuationModel(ABC):
         fiscal_period: str,
         financials: pd.DataFrame,
         price: PriceLookup,
-        params: Mapping[str, float],
+        params: Mapping[str, float | None],
     ) -> ValuationResult:
         """Value `ticker` as of `fiscal_period` (e.g. '2019Q3') from its statement rows.
 
         Raises AnalysisError when the rows lack what the model needs.
         """
+
+    def parse_params(self, given: Mapping[str, str]) -> dict[str, float | None]:
+        """`default_params` with the user's text values (e.g. {"growth": "0.1"}) applied over them;
+        a blank value keeps the default."""
+        params = self.default_params()
+        for key, text in given.items():
+            if key not in params:
+                raise AnalysisError(f"Unknown parameter {key!r}; {self.name} takes {', '.join(params)}.")
+            if not text.strip():
+                continue
+            try:
+                params[key] = float(text)
+            except ValueError:
+                raise AnalysisError(f"{key} must be a number, got {text!r}.") from None
+        return params
 
 
 def period_end(rows: pd.DataFrame, year: str, quarter: str) -> str:
@@ -63,3 +79,8 @@ def cents(amount: float) -> float:
     """Round to cents. Models round every intermediate amount, so each displayed step can be
     recomputed by hand from the steps before it."""
     return round(amount, 2)
+
+
+def millions(amount: float) -> str:
+    """Company-level amount for a step formula, in millions: 26195000000 -> '26,195.0'."""
+    return f"{amount / 1_000_000:,.1f}"

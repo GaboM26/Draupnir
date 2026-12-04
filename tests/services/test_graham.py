@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.graham import Outcome
+from draupnir.models.graham import ListingHistory, Outcome
 from draupnir.services import graham
 
 M = 1_000_000
@@ -109,3 +109,24 @@ def test_missing_earnings_line_is_unknown_not_a_deficit():
     rating = _rate(financials)
     assert _outcomes(rating.defensive.quality)["3"] is Outcome.UNKNOWN
     assert _outcomes(rating.enterprising.quality)["2"] is Outcome.PASS   # 2005 is outside its 5-year window
+
+
+def _listing(first=date(1980, 5, 1), unpaid=(), start=1981, end=2010):
+    return ListingHistory(first, {y: (0.0 if y in unpaid else 0.4) for y in range(start, end + 1)})
+
+
+def _dividend_criterion(listing):
+    rating = graham.rate("abc", "ABC CORP", 3571, _company(years=range(2001, 2011)), lambda t, d: 30.0, listing)
+    return next(c for c in rating.defensive.quality if c.number == "4")
+
+
+def test_twenty_year_dividend_record_from_yahoo():
+    assert _dividend_criterion(_listing()).outcome is Outcome.PASS          # SEC alone has only 10 years
+    failed = _dividend_criterion(_listing(unpaid=(1993, 1994, 1995, 2002)))
+    assert failed.outcome is Outcome.FAIL and failed.found == "No dividend in 1993-1995, 2002 (Yahoo Finance)"
+    young = _dividend_criterion(_listing(first=date(2000, 6, 1), start=2001))
+    assert young.outcome is Outcome.FAIL and "since 2000-06-01" in young.found
+    pre_1962 = _dividend_criterion(_listing(first=date(1962, 1, 2), start=1995))
+    assert pre_1962.outcome is Outcome.UNKNOWN                              # Yahoo's records start too late
+    sec_only = _dividend_criterion(None)
+    assert sec_only.outcome is Outcome.UNKNOWN and "SEC data" in sec_only.found

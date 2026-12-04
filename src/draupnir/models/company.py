@@ -1,12 +1,12 @@
-"""Company: one row per filer, taken from SEC submissions (sub.txt) plus our ticker and load period."""
+"""Company: one row per filer, from SEC's submissions API plus its latest 10-K/10-Q in companyfacts."""
 
-# Column order of the `company` table. `ein_id` is the key (KNOWN-BUG(EIN-KEY): should be CIK).
+# Keys of a company row. `cik_id` is SEC's Central Index Key.
 COMPANY_COLUMNS = (
-    "ein_id", "adsh", "cik_id", "name", "sic", "countryba", "stprba", "cityba", "zipba",
-    "bas1", "bas2", "baph", "countryma", "stprma", "cityma", "zipma", "mas1", "mas2",
-    "countryinc", "stprinc", "former", "changed", "afs", "wksi", "fye", "form", "period",
-    "fy", "fp", "filed", "accepted", "prevrpt", "detail",
-    "instance",    # our ticker (KNOWN-BUG(TICKER-GUESS): derived from the XBRL instance filename)
-    "nciks", "aciks",
-    "edgar_year",  # data set quarter this row was loaded from, e.g. "2009Q4"
+    "cik_id", "ticker", "name", "ein", "sic", "fye",
+    "sic_description",                                                  # SEC's industry title for `sic`
+    "sector",                                                           # GICS-style sector (services/industry.py)
+    "bas1", "bas2", "cityba", "stprba", "zipba", "countryba", "baph",   # business address, phone
+    "mas1", "mas2", "cityma", "stprma", "zipma", "countryma",           # mailing address
+    "stprinc",                                                          # state of incorporation
+    "form", "adsh", "period", "fy", "fp", "filed",                      # latest 10-K/10-Q loaded
 )

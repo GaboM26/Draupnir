@@ -2,8 +2,8 @@
 
 The method, step by step (names match the code below):
 
-  1. Free cash flow today:
-         fcf[0] = operating_cash_flow - capital_expenditures
+  1. Free cash flow over the last year (trailing twelve months: the latest four reported quarters):
+         fcf[0] = operating_cash_flow - capital_expenditures       (each summed over the four quarters)
 
   2. Project it forward. Growth starts at `growth_rate` and shrinks by `growth_decline` each year:
          growth_in_year[y] = growth_rate * (1 - growth_decline) ** (y - 1)
@@ -14,7 +14,7 @@ The method, step by step (names match the code below):
 
   4. Terminal value: everything after the last projected year, as a growing perpetuity:
          terminal_value         = fcf[years] * (1 + terminal_growth) / (discount_rate - terminal_growth)
-         terminal_present_value = terminal_value / (1 + discount_rate) ** (years - 1)   <- KNOWN-BUG(DCF-TV)
+         terminal_present_value = terminal_value / (1 + discount_rate) ** years
 
   5. Company value and value per share:
          company_value   = sum(present_value) + terminal_present_value + cash - long_term_debt
@@ -26,9 +26,10 @@ The method, step by step (names match the code below):
 Every intermediate amount is rounded to cents, at the same points as listed, so results can be
 reproduced by hand from the step table the model returns.
 
+Cash, debt and shares are as of the period end. Everything starts from reported (trailing) figures,
+not forecasts; the growth rates are the forward-looking assumptions.
+
 Known flaws, kept until the fix pass (see CLAUDE.md):
-  DCF-TTM     step 1 uses a single quarter's cash flows, not the trailing twelve months.
-  DCF-TV      step 4 discounts the terminal value one year too few.
   CAPEX-TAGS  the capex line items include non-cash and net-of-proceeds concepts.
   TAG-OR      line-item matching only checks the statement for the first name in each list.
 """
@@ -40,10 +41,12 @@ import pandas as pd
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
-from draupnir.models.valuation import Step, ValuationResult
-from draupnir.services.valuation.base import PriceLookup, ValuationModel, cents, parse_data_date, period_end
+from draupnir.models.valuation import SHARES_MILLIONS, USD_MILLIONS, Step, ValuationResult
+from draupnir.services.valuation.base import PriceLookup, ValuationModel, cents, millions as m, parse_data_date, period_end
 
 EXIT_MULTIPLE = 12
+QUARTERS_PER_YEAR = 4
+MAX_YEAR_SPAN_DAYS = 300   # first to last end date of four consecutive quarters is ~273 days
 
 # --- Which statement lines feed the model -------------------------------------------------------
 # Lines are matched by display name: our curated name from services/tag_map.csv when there is one,
@@ -91,9 +94,10 @@ class DcfInputs:
     period_end: str             # YYYYMMDD; the price is taken on this date
     cash: float
     long_term_debt: float
-    operating_cash_flow: float
-    capital_expenditures: float
+    operating_cash_flow: float  # trailing twelve months
+    capital_expenditures: float # trailing twelve months
     shares_outstanding: float
+    ttm_formulas: tuple[str, str] = ("", "")   # how the two sums were formed, for the step table
 
 
 class DcfModel(ValuationModel):
@@ -131,17 +135,16 @@ class DcfModel(ValuationModel):
         price_date = parse_data_date(inputs.period_end)
         current_price = cents(price(ticker, price_date))
         steps = [
-            Step("Cash and cash equivalents", inputs.cash),
-            Step("Long-term debt", inputs.long_term_debt),
-            Step("Operating cash flow", inputs.operating_cash_flow),
-            Step("Capital expenditures", inputs.capital_expenditures),
-            Step("Shares outstanding", inputs.shares_outstanding),
+            Step("Cash and cash equivalents", inputs.cash, unit=USD_MILLIONS),
+            Step("Long-term debt", inputs.long_term_debt, unit=USD_MILLIONS),
+            Step("Operating cash flow, last 12 months", inputs.operating_cash_flow, inputs.ttm_formulas[0], USD_MILLIONS),
+            Step("Capital expenditures, last 12 months", inputs.capital_expenditures, inputs.ttm_formulas[1], USD_MILLIONS),
+            Step("Shares outstanding", inputs.shares_outstanding, unit=SHARES_MILLIONS),
         ]
 
-        # Step 1: free cash flow today.
-        # KNOWN-BUG(DCF-TTM): one quarter's cash flows; should be the sum of the last four quarters.
+        # Step 1: trailing-twelve-month free cash flow.
         fcf = inputs.operating_cash_flow - inputs.capital_expenditures
-        steps.append(Step("Year 0 free cash flow", fcf, f"{inputs.operating_cash_flow} - {inputs.capital_expenditures}"))
+        steps.append(Step("Year 0 free cash flow", fcf, f"{m(inputs.operating_cash_flow)} - {m(inputs.capital_expenditures)}", USD_MILLIONS))
 
         # Steps 2 and 3: grow, then discount, each projected year.
         present_values = []
@@ -153,20 +156,19 @@ class DcfModel(ValuationModel):
             present_values.append(present_value)
             steps.append(Step(
                 f"Year {year} free cash flow", fcf,
-                f"{previous_fcf} * (1 + {growth_rate} * (1 - {growth_decline})^({year} - 1))",
+                f"{m(previous_fcf)} * (1 + {growth_rate} * (1 - {growth_decline})^({year} - 1))", USD_MILLIONS,
             ))
-            steps.append(Step(f"Year {year} present value", present_value, f"{fcf} / (1 + {discount_rate})^{year}"))
+            steps.append(Step(f"Year {year} present value", present_value, f"{m(fcf)} / (1 + {discount_rate})^{year}", USD_MILLIONS))
 
         # Step 4: terminal value.
         terminal_value = cents(fcf * (1 + terminal_growth) / (discount_rate - terminal_growth))
-        # KNOWN-BUG(DCF-TV): discounted over `years - 1` periods; it should be `years`, like the last
-        # projected year it grows from. This overstates the terminal value by a factor (1 + discount_rate).
-        terminal_present_value = cents(terminal_value / (1 + discount_rate) ** (years - 1))
+        # Discounted over `years` periods, like the last projected year it grows from.
+        terminal_present_value = cents(terminal_value / (1 + discount_rate) ** years)
         steps.append(Step(
             "Terminal value", terminal_value,
-            f"{fcf} * (1 + {terminal_growth}) / ({discount_rate} - {terminal_growth})",
+            f"{m(fcf)} * (1 + {terminal_growth}) / ({discount_rate} - {terminal_growth})", USD_MILLIONS,
         ))
-        steps.append(Step("Terminal present value", terminal_present_value, f"{terminal_value} / (1 + {discount_rate})^{years - 1}"))
+        steps.append(Step("Terminal present value", terminal_present_value, f"{m(terminal_value)} / (1 + {discount_rate})^{years}", USD_MILLIONS))
 
         # Step 5: company value and value per share.
         sum_present_values = cents(sum(present_values) + terminal_present_value)
@@ -174,9 +176,10 @@ class DcfModel(ValuationModel):
         value_per_share = company_value / inputs.shares_outstanding
         steps.append(Step(
             "Company value", company_value,
-            f"{sum_present_values} (present values incl. terminal) + {inputs.cash} (cash) - {inputs.long_term_debt} (debt)",
+            f"{m(sum_present_values)} (present values incl. terminal) + {m(inputs.cash)} (cash) - {m(inputs.long_term_debt)} (debt)",
+            USD_MILLIONS,
         ))
-        steps.append(Step("Value per share", value_per_share, f"{company_value} / {inputs.shares_outstanding}"))
+        steps.append(Step("Value per share", value_per_share, f"{m(company_value)} / {m(inputs.shares_outstanding)} (USD m / shares m)"))
 
         # Step 6: exit-multiple alternative, shown for comparison only.
         exit_terminal_value = present_values[-1] * EXIT_MULTIPLE
@@ -186,12 +189,12 @@ class DcfModel(ValuationModel):
         )
         steps.append(Step(
             "Company value, exit multiple", exit_company_value,
-            f"{exit_terminal_value} (year {years} present value x {EXIT_MULTIPLE}) + {sum_projected_present_values}"
-            f" (present values) + {inputs.cash} (cash) - {inputs.long_term_debt} (debt)",
+            f"{m(exit_terminal_value)} (year {years} present value x {EXIT_MULTIPLE}) + {m(sum_projected_present_values)}"
+            f" (present values) + {m(inputs.cash)} (cash) - {m(inputs.long_term_debt)} (debt)", USD_MILLIONS,
         ))
         steps.append(Step(
             "Value per share, exit multiple", cents(exit_company_value / inputs.shares_outstanding),
-            f"{exit_company_value} / {inputs.shares_outstanding}",
+            f"{m(exit_company_value)} / {m(inputs.shares_outstanding)} (USD m / shares m)",
         ))
 
         return ValuationResult(
@@ -202,8 +205,9 @@ class DcfModel(ValuationModel):
 def read_inputs(financials: pd.DataFrame, fiscal_period: str) -> DcfInputs:
     """Pick the model's five figures out of a company's statement rows.
 
-    Only single-quarter and point-in-time rows (`qtrs == "0"`) are used. The figures come from every
-    such row dated on the requested period's end date.
+    Only single-quarter and point-in-time rows (`qtrs == "0"`) are used. Cash, debt and shares come
+    from rows dated on the requested period's end date; operating cash flow and capital expenditures
+    are summed over the four quarters ending on that date.
     """
     year, quarter = split_fiscal_period(fiscal_period)
     single_quarter = financials[financials["qtrs"] == "0"]
@@ -220,19 +224,39 @@ def read_inputs(financials: pd.DataFrame, fiscal_period: str) -> DcfInputs:
     if shares == 0:
         raise AnalysisError(f"Shares outstanding is reported as 0 for {found_period}; no per-share value.")
 
+    to_date = single_quarter[single_quarter["data_date"] <= end]
+    operating_cash_flow, ocf_formula = _trailing_sum(to_date, OPERATING_CASH_FLOW, end, "operating cash flow", found_period)
+    capital_expenditures, capex_formula = _trailing_sum(to_date, CAPITAL_EXPENDITURES, end, "capital expenditures", found_period)
     return DcfInputs(
         fiscal_period=found_period,
         period_end=end,
         cash=_first_value(cash_rows, "cash and cash equivalents", found_period),
         long_term_debt=_first_value(_rows_named(on_end_date, "BS", LONG_TERM_DEBT), "long-term debt", found_period),
-        operating_cash_flow=_first_value(
-            _rows_named(on_end_date, "CF", OPERATING_CASH_FLOW), "operating cash flow", found_period
-        ),
-        capital_expenditures=_first_value(
-            _rows_named(on_end_date, "CF", CAPITAL_EXPENDITURES), "capital expenditures", found_period
-        ),
+        operating_cash_flow=operating_cash_flow,
+        capital_expenditures=capital_expenditures,
         shares_outstanding=shares,
+        ttm_formulas=(ocf_formula, capex_formula),
     )
+
+
+def _trailing_sum(rows: pd.DataFrame, names: tuple[str, ...], end: str, description: str, fiscal_period: str) -> tuple[float, str]:
+    """Sum of a cash flow line over the four quarters ending on `end`, and the sum written out.
+
+    Per quarter the first matching row in table order counts. The four quarters must be
+    consecutive: the oldest ends about nine months before `end`.
+    """
+    named = _rows_named(rows, "CF", names)
+    by_quarter = named[named["value"].notna()].groupby("data_date", sort=True)["value"].first().iloc[-QUARTERS_PER_YEAR:]
+    if len(by_quarter) < QUARTERS_PER_YEAR or by_quarter.index[-1] != end or _span_days(by_quarter.index) > MAX_YEAR_SPAN_DAYS:
+        raise AnalysisError(
+            f"No {description} reported for each of the four quarters to {fiscal_period}; the DCF model needs "
+            "a full year (trailing twelve months)."
+        )
+    return cents(float(by_quarter.sum())), " + ".join(m(v) for v in by_quarter.tolist())
+
+
+def _span_days(dates) -> int:
+    return (parse_data_date(dates[-1]) - parse_data_date(dates[0])).days
 
 
 def _rows_named(rows: pd.DataFrame, statement: str, names: list[str] | tuple[str, ...]) -> pd.DataFrame:

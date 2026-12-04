@@ -15,6 +15,8 @@ BS,Assets,Total Assets,yes
 BS,AccountsPayableCurrent,Accounts Payable (Current),no
 BS,AccruedLiabilitiesCurrent,Accrued Liabilities (Current),no
 BS,LongTermDebtCurrent,Long-Term Debt (Current),no
+BS,ShortTermBorrowings,Short-Term Borrowings,no
+BS,CommercialPaper,Commercial Paper,no
 BS,LiabilitiesCurrent,Total Current Liabilities,yes
 BS,LongTermDebtNoncurrent,Long-Term Debt (Non-current),no
 BS,OtherLiabilitiesNoncurrent,Other Liabilities (Non-current),no
@@ -24,6 +26,11 @@ BS,RetainedEarningsAccumulatedDeficit,Retained Earnings,no
 BS,AccumulatedOtherComprehensiveIncomeLossNetOfTax,Accumulated Other Comprehensive Income,no
 BS,StockholdersEquity,Total Stockholders' Equity,yes
 BS,LiabilitiesAndStockholdersEquity,Total Liabilities And Equity,yes
+BS,LongTermDebt,Long Term Debt,no
+BS,UnsecuredLongTermDebt,Unsecured Long Term Debt,no
+BS,LongTermDebtAndCapitalLeaseObligations,Long Term Debt And Capital Lease Obligations,no
+BS,LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities,Long Term Debt And Capital Lease Obligations Including Current Maturities,no
+BS,StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest,Stockholders Equity Including Portion Attributable To Noncontrolling Interest,yes
 IS,Revenues,Total Revenue,yes
 IS,SalesRevenueNet,Net Sales,yes
 IS,CostOfRevenue,Cost Of Revenue,no
@@ -39,9 +46,17 @@ IS,IncomeTaxExpenseBenefit,Income Tax Expense,no
 IS,NetIncomeLoss,Net Income,yes
 IS,EarningsPerShareBasic,EPS (Basic),no
 IS,EarningsPerShareDiluted,EPS (Diluted),no
+IS,EarningsPerShareBasicAndDiluted,EPS (Diluted),no
 IS,WeightedAverageNumberOfSharesOutstandingBasic,Weighted Average Shares (Basic),no
 IS,WeightedAverageNumberOfDilutedSharesOutstanding,Weighted Average Shares (Diluted),no
 IS,CommonStockDividendsPerShareDeclared,Dividends Per Share,no
+IS,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue From Contract With Customer Excluding Assessed Tax,yes
+IS,SalesRevenueGoodsNet,Sales Revenue Goods Net,yes
+IS,SalesRevenueServicesNet,Sales Revenue Services Net,yes
+IS,CostOfGoodsAndServicesSold,Cost Of Goods And Services Sold,no
+IS,ProfitLoss,Profit Loss,yes
+IS,NetIncomeLossAvailableToCommonStockholdersBasic,Net Income Loss Available To Common Stockholders Basic,yes
+IS,CommonStockDividendsPerShareCashPaid,Common Stock Dividends Per Share Cash Paid,no
 CF,NetIncomeLoss,Net Income,no
 CF,DepreciationDepletionAndAmortization,Depreciation And Amortization,no
 CF,ShareBasedCompensation,Stock-Based Compensation,no
@@ -52,4 +67,12 @@ CF,PaymentsForRepurchaseOfCommonStock,Share Repurchases,no
 CF,PaymentsOfDividends,Dividends Paid,no
 CF,NetCashProvidedByUsedInFinancingActivities,Cash From Financing Activities,yes
 CF,CashAndCashEquivalentsPeriodIncreaseDecrease,Net Change In Cash,yes
-CF,CashAndCashEquivalentsEndingBalances,Cash And Cash Equivalents (End Of Period),yes
+CF,CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents,Cash And Cash Equivalents (End Of Period),yes
+CF,NetCashProvidedByUsedInOperatingActivitiesContinuingOperations,Net Cash Provided By Used In Operating Activities Continuing Operations,yes
+CF,PaymentsToAcquireProductiveAssets,Payments To Acquire Productive Assets,no
+CF,PaymentsToAcquireMachineryAndEquipment,Payments To Acquire Machinery And Equipment,no
+CF,PaymentsForCapitalImprovements,Payments For Capital Improvements,no
+CF,CapitalExpendituresIncurredButNotYetPaid,Capital Expenditures Incurred But Not Yet Paid,no
+CF,PaymentsForProceedsFromProductiveAssets,Payments For Proceeds From Productive Assets,no
+CF,PaymentsOfDividendsCommonStock,Payments Of Dividends Common Stock,no
+CF,CashAndCashEquivalentsAtCarryingValue,Cash And Cash Equivalents (End Of Period),yes

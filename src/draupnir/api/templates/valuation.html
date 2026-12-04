@@ -6,27 +6,40 @@
   <label>Ticker <input name="ticker" value="{{ form.ticker }}" required autocomplete="off"></label>
   <label>Fiscal period <input name="period" value="{{ form.period }}" pattern="\d{4}Q[1-4]" placeholder="latest"></label>
   {% for key in params %}
+    {% if params[key] is none %}
+    <label>{{ key|replace('_', ' ')|capitalize }} <input name="{{ key }}" value="{{ form[key] }}" inputmode="decimal" placeholder="from history"></label>
+    {% else %}
     <label>{{ key|replace('_', ' ')|capitalize }} <input name="{{ key }}" value="{{ form[key] }}" inputmode="decimal" required></label>
+    {% endif %}
   {% endfor %}
   <button type="submit">Value</button>
 </form>
-<p class="hint">Rates are fractions (0.09 = 9%). Years is the projection horizon.</p>
+<p class="hint">Rates are fractions (0.09 = 9%). Years is the projection horizon. A field left blank
+("from history") is worked out from the company's own past figures, shown in the steps.</p>
 {% if result %}
 <h2>{{ company.name }} ({{ result.ticker|upper }}), {{ result.fiscal_period }}</h2>
+{% include "_industry.html" %}
 <dl class="summary">
-  <dt>Price on {{ result.price_date }}</dt><dd>${{ '%.2f'|format(result.current_price) }}</dd>
+  <dt>Price at period end ({{ result.price_date }})</dt><dd>${{ '%.2f'|format(result.current_price) }}</dd>
   <dt>Intrinsic value per share</dt><dd>${{ '%.2f'|format(result.intrinsic_value) }}</dd>
-  <dt>Verdict</dt><dd>{{ result.verdict }}</dd>
+  <dt>Verdict at the period-end price</dt><dd>{{ result.verdict }}</dd>
+  <dt>Price today</dt>
+  <dd>{% if quote.price is defined %}${{ '%.2f'|format(quote.price) }} <small>(Yahoo Finance, {{ quote.date }})</small>{% else %}not available <small>({{ quote.error }})</small>{% endif %}</dd>
+  {% if quote.verdict %}<dt>Verdict at today's price</dt><dd>{{ quote.verdict }}</dd>{% endif %}
 </dl>
+<p class="hint">Company-wide amounts are in <strong>millions of USD</strong> ("USD m"; shares in millions,
+"shares m"), in the Value column and in the calculations. Per-share values, prices and ratios are in plain USD.</p>
 <div class="scroll"><table>
-  <thead><tr><th>Step</th><th class="num">Value</th><th>Calculation</th></tr></thead>
+  <thead><tr><th>Step</th><th class="num">Value</th><th>Unit</th><th>Calculation</th></tr></thead>
   <tbody>
   {% for step in result.steps %}
-    <tr><td>{{ step.label }}</td><td class="num">{{ '{:,.2f}'.format(step.value) }}</td><td class="formula">{{ step.formula }}</td></tr>
+    <tr><td>{{ step.label }}</td><td class="num">{{ ('{:,.1f}' if step.unit else '{:,.2f}').format(step.shown_value) }}</td>
+      <td>{{ step.unit or '' }}</td><td class="formula">{{ step.formula }}</td></tr>
   {% endfor %}
   </tbody>
 </table></div>
-<p class="hint">These models have known flaws, to be fixed
-(e.g. one quarter of cash flow instead of twelve months, P/E from quarterly EPS). Treat results as a sketch.</p>
+<p class="hint">Based on <strong>reported</strong> figures from SEC filings, not analysts' forward estimates.
+The growth rate is the only forward-looking input. Per-share figures are restated for stock splits, so
+they match the (split-adjusted) market prices.</p>
 {% endif %}
 {% endblock %}

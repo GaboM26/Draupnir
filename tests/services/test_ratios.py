@@ -1,0 +1,115 @@
+from datetime import date
+
+import pandas as pd
+import pytest
+
+from draupnir.models.errors import AnalysisError
+from draupnir.models.financial import FINANCIAL_COLUMNS
+from draupnir.services import ratios
+
+QUARTERS = (("2009", "Q3", "20090930"), ("2009", "Q4", "20091231"), ("2010", "Q1", "20100331"), ("2010", "Q2", "20100630"))
+PER_QUARTER = [("IS", "Total Revenue", 100.0), ("IS", "Gross Profit", 40.0), ("IS", "Operating Income", 20.0),
+               ("IS", "Net Income", 10.0), ("IS", "EPS (Diluted)", 0.5), ("IS", "Interest Expense", 2.0),
+               ("IS", "Dividends Per Share", 0.25), ("CF", "Depreciation And Amortization", 5.0),
+               ("CF", "Cash From Operating Activities", 15.0), ("CF", "Capital Expenditures", 5.0)]
+BALANCE = [("Cash And Cash Equivalents", 50.0), ("Long-Term Debt (Non-current)", 100.0), ("Long-Term Debt (Current)", 20.0),
+           ("Total Current Assets", 200.0), ("Total Current Liabilities", 100.0), ("Total Assets", 1000.0),
+           ("Total Stockholders' Equity", 400.0), ("Goodwill", 50.0), ("Intangible Assets, Net", 30.0),
+           ("Shares Outstanding", 20.0)]
+
+
+def financials(per_quarter=PER_QUARTER, quarters=QUARTERS, balance=BALANCE):
+    rows = [{"stmt": s, "tag_renamed": n, "value": v, "fy": fy, "fq": fq, "qtrs": "0", "data_date": d}
+            for fy, fq, d in quarters for s, n, v in per_quarter]
+    fy, fq, d = quarters[-1]
+    rows += [{"stmt": "BS", "tag_renamed": n, "value": v, "fy": fy, "fq": fq, "qtrs": "0", "data_date": d} for n, v in balance]
+    return pd.DataFrame(rows).reindex(columns=list(FINANCIAL_COLUMNS))
+
+
+def values(report) -> dict[str, float | None]:
+    return {r.name: r.value for g in report.groups for r in g.ratios}
+
+
+def test_worked_example():
+    # TTM: revenue 400, gross 160, operating 80, net 40, EPS 2.0, interest 8, DPS 1.0, D&A 20, CFO 60, capex 20.
+    # Market cap 40 x 20 = 800; debt 100 + 20 = 120; EV = 800 + 120 - 50 = 870; EBITDA 80 + 20 = 100.
+    report = ratios.compute("abc", "2010Q2", financials(), 40.0, date(2026, 11, 30))
+    assert report.fiscal_period == "2010Q2" and report.period_end == date(2010, 6, 30)
+    found = values(report)
+    assert found.pop("PEG") is None            # no 10-K EPS, so no growth rate (see test_peg_on_past_eps_growth)
+    assert found == pytest.approx({            # modern standard: no Graham-only lines
+        "P/E": 20.0, "P/B": 2.0, "Book value (NAV) / share": 20.0, "P/tangible book": 2.5,   # tangible (400-80)/20 = 16
+        "EV/EBITDA": 8.7, "EV/Sales": 2.175, "FCF yield": 0.05, "Dividend yield": 0.025, "Payout ratio": 0.5,
+        "Gross margin": 0.4, "Operating margin": 0.2, "Net / sales": 0.1, "Earned on book value": 0.1, "ROA": 0.04,
+        "Current ratio": 2.0, "Debt / equity": 0.3, "Net debt / EBITDA": 0.7, "Interest coverage": 10.0,
+    })
+
+
+def test_loss_and_missing_lines_give_reasons_not_numbers():
+    loss = [(s, n, -v if n in ("Net Income", "EPS (Diluted)") else v) for s, n, v in PER_QUARTER]
+    no_debt = [(n, v) for n, v in BALANCE if "Debt" not in n]
+    report = ratios.compute("abc", "2010Q2", financials(loss, balance=no_debt), 40.0, date(2026, 11, 30))
+    by_name = {r.name: r for g in report.groups for r in g.ratios}
+    assert by_name["P/E"].value is None and by_name["P/E"].missing == "EPS is negative"
+    assert by_name["Net / sales"].value == pytest.approx(-0.1)
+    assert by_name["Debt / equity"].value == 0.0 and "counted as zero debt" in report.notes[0]
+
+
+def test_trailing_sums_need_four_consecutive_quarters():
+    report = ratios.compute("abc", "2010Q2", financials(quarters=QUARTERS[1:]), 40.0, date(2026, 11, 30))
+    by_name = {r.name: r for g in report.groups for r in g.ratios}
+    assert by_name["P/E"].value is None and by_name["P/E"].missing == "EPS not reported"
+    assert by_name["P/B"].value == 2.0   # balance sheet ratios still work
+
+
+THREE_YEARS = tuple((str(y), f"Q{q + 1}", f"{y}{('0331', '0630', '0930', '1231')[q]}") for y in (2008, 2009, 2010) for q in range(4))
+
+
+def test_graham_lines_and_benchmarks():
+    # Three years of quarterly EPS 0.5: average annual EPS 2.0, so P/E 40 / 2 = 20; P/B 40 / 20 = 2.
+    report = ratios.compute("abc", "2010Q4", financials(quarters=THREE_YEARS), 40.0, date(2026, 11, 30), "graham")
+    by_name = {r.name: r for g in report.groups for r in g.ratios}
+    assert report.standard == "graham"
+    assert by_name["P/E (3-year avg EPS)"].value == 20.0
+    assert by_name["P/E x P/B"].value == 40.0
+    pe3 = by_name["P/E (3-year avg EPS)"]
+    assert (pe3.benchmark, pe3.meets) == ("at most 15x", False) and "Intelligent Investor" in pe3.literature
+    assert by_name["Current ratio"].meets is True                  # 2.0, Graham's floor
+    assert by_name["EV/EBITDA"].meets is None and "Not a Graham measure" in by_name["EV/EBITDA"].literature
+    assert by_name["Book value (NAV) / share"].benchmark == ""
+
+
+def test_modern_benchmarks_are_the_default():
+    report = ratios.compute("abc", "2010Q4", financials(quarters=THREE_YEARS), 40.0, date(2026, 11, 30))
+    by_name = {r.name: r for g in report.groups for r in g.ratios}
+    assert report.standard == "modern" and "P/E (3-year avg EPS)" not in by_name
+    assert (by_name["P/E"].benchmark, by_name["P/E"].meets) == ("about 20x or less", True)          # 40 / 2.0
+    assert (by_name["Current ratio"].benchmark, by_name["Current ratio"].meets) == ("at least 1.0x", True)
+    assert by_name["P/B"].meets is None and by_name["P/B"].literature                               # reference only
+    with pytest.raises(AnalysisError, match="Unknown standard"):
+        ratios.compute("abc", "2010Q4", financials(), 40.0, date(2026, 11, 30), "lynch")
+
+
+def _with_annual_eps(eps_by_year):
+    """THREE_YEARS of quarterly figures plus 10-K diluted EPS rows for `eps_by_year`."""
+    annual = pd.DataFrame([{"stmt": "IS", "tag_renamed": "EPS (Diluted)", "value": v, "fy": str(y), "fq": "FY",
+                            "qtrs": "4", "data_date": f"{y}1231"} for y, v in eps_by_year.items()])
+    return pd.concat([financials(quarters=THREE_YEARS), annual.reindex(columns=list(FINANCIAL_COLUMNS))],
+                     ignore_index=True)
+
+
+def test_peg_on_past_eps_growth():
+    # 10-K EPS averages 1.0 (FY2001-2003) -> 2.0 (FY2008-2010): (2 / 1)^(1/7) - 1 = 10.41% a year.
+    # TTM EPS 2.0 at price 40: P/E 20, PEG 20 / 10.41 = 1.92.
+    rising = {y: (1.0 if y <= 2003 else 2.0) for y in range(2001, 2011)}
+    report = ratios.compute("abc", "2010Q4", _with_annual_eps(rising), 40.0, date(2026, 11, 30))
+    peg = {r.name: r for g in report.groups for r in g.ratios}["PEG"]
+    assert peg.value == pytest.approx(20 / 10.41)
+    assert (peg.benchmark, peg.meets) == ("at most 1.0", False) and "Lynch" in peg.literature
+    falling = {y: (2.0 if y <= 2003 else 1.0) for y in range(2001, 2011)}
+    report = ratios.compute("abc", "2010Q4", _with_annual_eps(falling), 40.0, date(2026, 11, 30))
+    peg = {r.name: r for g in report.groups for r in g.ratios}["PEG"]
+    assert peg.value is None and peg.missing.startswith("EPS did not grow")
+    report = ratios.compute("abc", "2010Q4", financials(quarters=THREE_YEARS), 40.0, date(2026, 11, 30))
+    peg = {r.name: r for g in report.groups for r in g.ratios}["PEG"]
+    assert peg.missing == "EPS growth not measurable: no 10-K EPS loaded"

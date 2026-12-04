@@ -1,302 +1,250 @@
-"""Raw SEC tables -> normalized company and financial rows. Pure pandas: no network, no database.
+"""SEC companyfacts JSON -> normalized company and financial rows. Pure: no network, no database.
 
-  clean_companies / apply_previous_tickers / carry_forward_companies  company rows per quarter
-  build_statements                                                     balance sheet, income, cash flow rows
-  to_quarterly                                                         single-quarter values from cumulative ones
+  parse_company   one company's submissions + companyfacts JSON -> company row and statement rows
+  to_quarterly    single-quarter values from cumulative ones
 
-Known bugs are marked KNOWN-BUG (see CLAUDE.md). Text columns such as `qtrs` use string
-semantics ("0" = single quarter / instant).
+companyfacts holds every value a company tagged in its 10-K/10-Q filings, consolidated figures only
+(segment and co-registrant values are not in it). Each value carries the filing it came from (`accn`)
+and that filing's fiscal year and period (`fy`, `fp`). For every filing we keep the values for the
+period the filing covers, mirroring how a single filing's statements read, then derive
+single-quarter values across filings. Choice: a value a filing does not report for its own period
+(e.g. tagged only per co-registrant, which companyfacts leaves out) is taken from the earliest later
+filing that reports the same period as a comparative; other comparatives are dropped.
+
+Per-share figures and share counts are restated to today's share basis: each filing's values are
+adjusted for every stock split after the filing date (a filing already reflects splits before it,
+ASC 260). This happens before quarterly derivation, so Q4 = year - nine months stays consistent
+across a split, and the figures match split-adjusted market prices.
+
+Statements are built from services/tag_map.csv: only mapped tags are loaded, each on its mapped
+statement, in map order. Text columns such as `qtrs` use string semantics ("0" = single quarter /
+instant).
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Sequence
+from datetime import date
 from importlib import resources
 
 import pandas as pd
 
-from draupnir.models.company import COMPANY_COLUMNS
-from draupnir.models.financial import FINANCIAL_COLUMNS, STATEMENTS
-from draupnir.models.sec_dataset import SecDataset
+from draupnir.models.financial import FINANCIAL_COLUMNS
+from draupnir.services import industry
 
-SharesLookup = Callable[[str, str], float | None]
-"""(filing_url, report) -> shares outstanding scraped from the filing, or None."""
-
-SHARES_TAG = "EntityCommonStockSharesOutstanding"
+FORMS = ("10-K", "10-Q")
+SHARES_TAG = "EntityCommonStockSharesOutstanding"   # dei cover-page fact
+BALANCE_SHEET_SHARES_TAG = "CommonStockSharesOutstanding"   # us-gaap fallback, all classes together
 SHARES_TAG_SEC = "Entity Common Stock Shares Outstanding"
-CASH_END_TAG = "CashAndCashEquivalentsEndingBalances"
+SHARES_NAME = "Shares Outstanding"
 NON_ADDITIVE_IS_TAGS = (  # Q4 values of these are never derived by subtracting Q3
     "Weighted Average Number Of Shares Outstanding Basic",
     "Weighted Average Number Of Diluted Shares Outstanding",
 )
-_CASH_END = re.compile(r"^Cash.+---.+[Ee][Nn][Dd]")
 _CAMEL = re.compile(r"([a-z])([A-Z])")
-_QUARTER = re.compile(r"^\d{4}Q[1-4]$")
+_DAYS_PER_QUARTER = 91.3
+_FP_ORDER = {"Q1": 1, "Q2": 2, "Q3": 3, "FY": 4}
 
 
 def load_tag_map() -> pd.DataFrame:
-    """Our SEC tag -> display name map (services/tag_map.csv)."""
+    """Our SEC tag -> statement and display name map (services/tag_map.csv)."""
     with resources.files("draupnir.services").joinpath("tag_map.csv").open(encoding="utf-8") as f:
         return pd.read_csv(f, dtype=str, keep_default_na=False)
 
 
-def previous_quarter(quarter: str) -> str:
-    if not _QUARTER.match(quarter):
-        raise ValueError(f"quarter must look like 2009Q4, got {quarter!r}")
-    year, q = int(quarter[:4]), int(quarter[5])
-    return f"{year - 1}Q4" if q == 1 else f"{year}Q{q - 1}"
+# --- companyfacts --------------------------------------------------------------------------
 
 
-# --- companies -----------------------------------------------------------------------------
+def parse_company(submissions: dict, facts: dict, tag_map: pd.DataFrame, ticker: str,
+                  splits: Sequence[tuple[date, float]] = ()) -> tuple[dict, pd.DataFrame]:
+    """(company row, statement rows) for one company.
 
-
-def normalize_submissions(sub: pd.DataFrame) -> pd.DataFrame:
-    """Store EINs as integers-in-text ('000000000' -> '0'), as a numeric parse would."""
-    sub = sub.copy()
-    ein = pd.to_numeric(sub["ein"], errors="coerce")
-    sub["ein"] = ein.map(lambda v: "" if pd.isna(v) else str(int(v)))
-    return sub
-
-
-def apply_previous_tickers(sub: pd.DataFrame, previous: pd.DataFrame) -> pd.DataFrame:
-    """Reuse the last load's ticker where EIN and company name both match.
-
-    Instance filenames change format between filings (e.g. 'a10-qq320196292019_htm.xml'),
-    so a previously derived ticker is more reliable than re-deriving it.
+    `submissions` and `facts` are SEC's JSON for the company (data.sec.gov submissions and
+    companyfacts); `splits` its stock splits as (date, ratio), e.g. (2020-08-31, 4.0). The company
+    row's form/period/fy/fp describe the latest 10-K or 10-Q that has statement values.
     """
-    if previous.empty:
-        return sub
-    prev = previous.drop_duplicates("ein_id").set_index("ein_id")
-    current = sub[sub["ein"] != ""].drop_duplicates("ein")
-    tickers = {
-        ein: prev.at[ein, "instance"]
-        for ein, name in zip(current["ein"], current["name"])
-        if ein in prev.index and prev.at[ein, "name"] == name
-    }
-    sub = sub.copy()
-    remap = sub["ein"].isin(tickers.keys())
-    sub.loc[remap, "instance"] = sub.loc[remap, "ein"].map(tickers)
-    return sub
+    cik = int(submissions["cik"])
+    entries = _current_period_entries(facts, tag_map)
+    rows = _restate_for_splits(_financial_rows(entries, _shares(facts, entries), cik), splits)
+    financials = _quarterly(rows.drop(columns="_filed", errors="ignore"))
+    company = _company_row(submissions, ticker, entries)
+    return company, financials
 
 
-def clean_companies(sub: pd.DataFrame, quarter: str) -> pd.DataFrame:
-    """10-K/10-Q filers with a derivable ticker, one row per ticker, CIK, and EIN."""
-    c = sub.copy()
-    # KNOWN-BUG(TICKER-GUESS): ticker is the XBRL instance filename up to the first '-' or '_'.
-    c["instance"] = c["instance"].str.replace(r"-.+", "", regex=True)
-    c = c[~c["instance"].str.contains(r".xml", regex=True)]
-    c["instance"] = c["instance"].str.replace(r"_.+", "", regex=True)
-    c = c[~c["instance"].str.contains(r"[0-9]", regex=True)]
-    c = c[c["form"].isin(["10-Q", "10-K"])]
-    c = c.drop_duplicates("instance").drop_duplicates("cik").drop_duplicates("ein")
-    c = c.rename(columns={"cik": "cik_id", "ein": "ein_id"})
-    c = c[(c["ein_id"] != "") & (c["fy"] != "")]
-    c["edgar_year"] = quarter
-    return c.reindex(columns=list(COMPANY_COLUMNS)).reset_index(drop=True)
-
-
-def carry_forward_companies(current: pd.DataFrame, previous: pd.DataFrame) -> pd.DataFrame:
-    """Keep companies from earlier loads that did not file this quarter."""
-    missing = previous[~previous["ein_id"].isin(current["ein_id"])]
-    return pd.concat([current, missing.reindex(columns=list(COMPANY_COLUMNS))], ignore_index=True)
-
-
-# --- statements ----------------------------------------------------------------------------
-
-
-def build_statements(
-    companies: pd.DataFrame,
-    data: SecDataset,
-    tag_map: pd.DataFrame,
-    shares_lookup: SharesLookup | None = None,
-) -> pd.DataFrame:
-    """Latest income statement, balance sheet, and cash flow rows for each company's filing."""
-    num_by_adsh = dict(tuple(data.num.groupby("adsh", sort=False)))
-    pre_by_adsh = dict(tuple(data.pre.groupby("adsh", sort=False)))
-    parts = []
-    for stmt in STATEMENTS:
-        mapping = tag_map.loc[tag_map["stmt"] == stmt, ["tag", "name", "line_item"]]
-        rows = []
-        for company in companies.itertuples(index=False):
-            numbers = num_by_adsh.get(company.adsh)
-            presentation = pre_by_adsh.get(company.adsh)
-            if numbers is None or presentation is None:
-                continue
-            built = _build_statement(stmt, company, numbers, presentation, mapping, shares_lookup)
-            if built is not None:
-                rows.append(built)
-        if not rows:
+def _current_period_entries(facts: dict, tag_map: pd.DataFrame) -> pd.DataFrame:
+    """Mapped 10-K/10-Q values dated on their filing's period end, one filing per fiscal period."""
+    gaap = facts.get("facts", {}).get("us-gaap", {})
+    records = []
+    for line, mapped in enumerate(tag_map.itertuples(index=False)):
+        fact = gaap.get(mapped.tag)
+        if fact is None:
             continue
-        part = pd.concat(rows, ignore_index=True)
-        part = part.drop_duplicates(["ein_id", "tag_renamed", "value", "data_date"])
-        parts.append(part[part["value"].notna()])
-    if not parts:
-        return pd.DataFrame(columns=list(FINANCIAL_COLUMNS))
-    final = pd.concat(parts, ignore_index=True)
-    for column in ("tag_sec", "label_sec", "tag_renamed"):
-        final[column] = final[column].str.lstrip(" ")
-    final = final[final["ein_id"].notna()]
-    return final.sort_values("ein_id", kind="stable").reset_index(drop=True)
+        for uom, values in fact.get("units", {}).items():
+            for value in values:
+                if value.get("form") in FORMS and value.get("fy") and value.get("fp") in _FP_ORDER:
+                    records.append({
+                        "accn": value["accn"], "form": value["form"], "filed": value["filed"],
+                        "fy": str(value["fy"]), "fp": value["fp"],
+                        "start": value.get("start"), "end": value["end"], "val": value["val"], "uom": uom,
+                        "tag": mapped.tag, "label": fact.get("label") or mapped.name, "stmt": mapped.stmt,
+                        "name": mapped.name, "line_item": mapped.line_item, "line": f"{line:03d}",
+                    })
+    entries = pd.DataFrame(records)
+    if entries.empty:
+        return entries
+    entries["qtrs"] = [_quarters(start, end) for start, end in zip(entries["start"], entries["end"])]
+    entries["value_filed"] = entries["filed"]   # when the value itself was filed (differs for comparatives)
+
+    # A filing covers the period ending on the latest date it reports; older dates are comparatives.
+    is_current = entries["end"] == entries.groupby("accn")["end"].transform("max")
+    current, comparatives = entries[is_current], entries[~is_current]
+    # One filing per fiscal period: an amended or re-filed report replaces the earlier one.
+    latest_accn = current.sort_values("filed", kind="stable").groupby(["fy", "fp"])["accn"].last()
+    current = current[current["accn"].isin(set(latest_accn))]
+
+    # Values a filing lacks, from later filings' comparatives for the same period (earliest first).
+    filings = current.drop_duplicates("accn")[["accn", "form", "filed", "fy", "fp", "end"]]
+    fills = comparatives.drop(columns=["accn", "form", "filed", "fy", "fp"]).merge(filings, on="end")
+    fills = fills[fills["value_filed"] > fills["filed"]].sort_values("value_filed", kind="stable")
+    entries = pd.concat([current, fills], ignore_index=True)
+    entries = entries[[_kept(stmt, fp, qtrs) for stmt, fp, qtrs in zip(entries["stmt"], entries["fp"], entries["qtrs"])]]
+    return entries.drop_duplicates(["accn", "stmt", "tag", "qtrs"])
 
 
-def _build_statement(stmt, company, numbers, presentation, mapping, shares_lookup):
-    """One company's rows for one statement, or None when the filing does not qualify."""
-    shares = None
+def _quarters(start: str | None, end: str) -> str | None:
+    """Duration in quarters as text: "0" for an instant, "1".."4" for 3..12 months, else None."""
+    if not isinstance(start, str):
+        return "0"
+    quarters = round((pd.Timestamp(end) - pd.Timestamp(start)).days / _DAYS_PER_QUARTER)
+    return str(quarters) if 1 <= quarters <= 4 else None
+
+
+def _kept(stmt: str, fp: str, qtrs: str | None) -> bool:
+    """The durations a filing's statement keeps: balance sheet instants; income statement for the
+    quarter and year to date; cash flow year to date (plus instants such as ending cash)."""
+    if qtrs is None:
+        return False
     if stmt == "BS":
-        loc = presentation[
-            (presentation["stmt"] == "BS")
-            | ((presentation["stmt"] == "CP") & (presentation["tag"] == SHARES_TAG))
-        ]
-        if loc.empty:
-            return None
-        shares = loc[loc["tag"] == SHARES_TAG]
-        loc = loc[loc["stmt"] == "BS"]
-    else:
-        loc = presentation[presentation["stmt"] == stmt]
-    if loc.empty:
-        return None
-
-    url = f"https://www.sec.gov/Archives/edgar/data/{company.cik_id}/{company.adsh.replace('-', '')}"
-    loc = loc[loc["report"] == loc["report"].min()].copy()
-
-    if stmt == "CF":
-        # The cash line whose label mentions the period end becomes the ending balance,
-        # valued at the latest date reported for that tag.
-        is_end = (loc["tag"] + " --- " + loc["plabel"]).str.contains(_CASH_END)
-        if is_end.any():
-            end_tag = loc.loc[is_end, "tag"].iloc[0]
-            matches = numbers[numbers["tag"] == end_tag]
-            if matches.empty:
-                return None
-            matches = matches.sort_values("ddate", ascending=False, kind="stable")
-            latest = matches.iloc[[0]].assign(tag=CASH_END_TAG)
-            if len(matches) > 1:
-                numbers = numbers[numbers["tag"] != end_tag]
-            numbers = pd.concat([numbers, latest])
-            loc.loc[is_end, "tag"] = CASH_END_TAG
-
-    value_columns = ["tag", "ddate", "qtrs", "uom", "value"]
-    merged = loc.merge(numbers[value_columns], on="tag", how="left").sort_values("tag", kind="stable")
-    if merged["value"].isna().all():
-        return None
-
-    date = pd.NA
-    if stmt == "CF":
-        end_dates = merged.loc[merged["tag"] == CASH_END_TAG, "ddate"]
-        if len(end_dates):
-            date = end_dates.iloc[0]
-    if pd.isna(date):
-        date = merged["ddate"].max()
-    if pd.isna(date):
-        return None
-    merged = merged[merged["ddate"].eq(date).fillna(False)]
-
-    named = merged.merge(mapping, on="tag", how="left")
-    named["tag"] = named["tag"].str.replace(_CAMEL, r"\1 \2", regex=True)
-    named["tag_renamed"] = named["name"].fillna(named["tag"])
-    named = named.sort_values("line", kind="stable")
-    if stmt == "BS":
-        named["tag_renamed"] = (
-            named["tag_renamed"]
-            .str.replace(r" Current$", " (Current)", regex=True)
-            .str.replace(r" Noncurrent$", " (Non-current)", regex=True)
-        )
-    elif stmt == "CF":
-        named["tag_renamed"] = (
-            named["tag_renamed"]
-            .str.replace(r"^Increase Decrease (I|i)n", "", regex=True)
-            .str.replace(r"^Increase Decreasein", "", regex=True)
-        )
-        qtrs = named["qtrs"].astype(str)
-        keep = {"4", "0"} if company.fp == "FY" else {company.fp.replace("Q", "", 1), "0"}
-        named = named[qtrs.isin(keep)]
-        if named.empty:
-            return None
-
-    out = pd.DataFrame(
-        {
-            "tag_sec": named["tag"],
-            "label_sec": named["plabel"],
-            "report": named["report"].astype(str),
-            "line": named["line"].astype(str),
-            "stmt": named["stmt"],
-            "data_date": named["ddate"].astype(str),
-            "fy": company.fy,
-            "fq": company.fp,
-            "qtrs": named["qtrs"].astype(str),
-            "uom": named["uom"],
-            "tag_renamed": named["tag_renamed"],
-            "value": named["value"].astype(float),
-            "line_item": named["line_item"],
-            "url": url,
-            "ein_id": company.ein_id,
-        }
-    )
-
-    if stmt == "BS" and shares is not None:
-        out = _append_shares_outstanding(out, shares, numbers[value_columns], company, url, shares_lookup)
-
-    return _qualifies(stmt, out, company.fp)
+        return qtrs == "0"
+    year_to_date = "4" if fp == "FY" else fp[1]
+    if stmt == "IS":
+        return qtrs == year_to_date or (fp != "FY" and qtrs == "1")
+    return qtrs in (year_to_date, "0")
 
 
-def _append_shares_outstanding(out, shares, numbers, company, url, shares_lookup):
-    shares = shares.merge(numbers, on="tag", how="left")
-    if len(shares) != 1:
-        return out
-    row = shares.iloc[0]
-    value = row["value"]
-    already_present = (out["tag_sec"] == SHARES_TAG_SEC).sum()
-    if pd.isna(value) and already_present == 0 and shares_lookup is not None:
-        value = shares_lookup(url, str(row["report"]))
-    extra = pd.DataFrame(
-        [
-            {
-                "tag_sec": SHARES_TAG_SEC,
-                "label_sec": row["plabel"],
-                "report": str(row["report"]),
-                "line": str(row["line"]),
-                "stmt": "BS",
-                "data_date": out["data_date"].iloc[0] if len(out) else None,
-                "fy": company.fy,
-                "fq": company.fp,
-                "qtrs": "0",
-                "uom": "shares",
-                "tag_renamed": "Shares Outstanding",
-                "value": float("nan") if value is None else float(value),
-                "line_item": "yes",
-                "url": url,
-                "ein_id": company.ein_id,
-            }
-        ]
-    )
-    return pd.concat([out, extra], ignore_index=True)
+def _shares(facts: dict, entries: pd.DataFrame) -> dict[str, float]:
+    """Shares outstanding from each kept filing's cover page: accn -> shares.
 
-
-def _qualifies(stmt, out, fp):
-    """Per-statement sanity filters. Returns the (possibly narrowed) rows or None.
-
-    Quarter comparisons are string comparisons.
+    The cover page gives the count on a date shortly after the period end. Choice: when a filing
+    lists several values on its latest cover date, they are summed. Choice: a filing whose cover
+    count is not in companyfacts (companies with several share classes report one per class, and
+    companyfacts keeps only undivided totals) falls back to the balance sheet's
+    CommonStockSharesOutstanding on the period end date.
     """
-    if out.empty:
-        return None
-    max_qtrs = out["qtrs"].max()
-    if stmt == "BS":
-        if max_qtrs != "0":
-            return None
-        if "Q" in fp:
-            q = fp.replace("Q", "", 1)
-            if q <= "0" or q > "3":
-                return None
-        return out
-    if fp == "FY":
-        return None if max_qtrs != "4" else out
-    if "Q" in fp:
-        q = fp.replace("Q", "", 1)
-        if q > "3" or q <= "0":
-            return None
-        single = "1" if stmt == "IS" else "0"
-        out = out[out["qtrs"].isin([q, single])]
-        return None if out.empty else out
-    return out
+    if entries.empty:
+        return {}
+    period_end = entries.drop_duplicates("accn").set_index("accn")["end"]
+    units = facts.get("facts", {})
+    cover = units.get("dei", {}).get(SHARES_TAG, {}).get("units", {}).get("shares", [])
+    values = pd.DataFrame([v for v in cover if v.get("accn") in period_end.index])
+    shares = {}
+    if not values.empty:
+        values = values[values["end"] == values.groupby("accn")["end"].transform("max")]
+        shares = values.drop_duplicates(["accn", "val"]).groupby("accn")["val"].sum().astype(float).to_dict()
+    balance = units.get("us-gaap", {}).get(BALANCE_SHEET_SHARES_TAG, {}).get("units", {}).get("shares", [])
+    for value in balance:
+        accn = value.get("accn")
+        if accn in period_end.index and accn not in shares and value.get("end") == period_end[accn]:
+            shares[accn] = float(value["val"])
+    return shares
+
+
+def _financial_rows(entries: pd.DataFrame, shares: dict[str, float], cik: int) -> pd.DataFrame:
+    if entries.empty:
+        return pd.DataFrame(columns=list(FINANCIAL_COLUMNS))
+    folder = f"https://www.sec.gov/Archives/edgar/data/{cik}/"
+    rows = pd.DataFrame({
+        "tag_sec": entries["tag"].str.replace(_CAMEL, r"\1 \2", regex=True),
+        "label_sec": entries["label"],
+        "report": None,
+        "line": entries["line"],
+        "stmt": entries["stmt"],
+        "data_date": entries["end"].str.replace("-", "", regex=False),
+        "fy": entries["fy"],
+        "fq": entries["fp"],
+        "qtrs": entries["qtrs"],
+        "uom": entries["uom"],
+        "tag_renamed": entries["name"],
+        "value": entries["val"].astype(float),
+        "line_item": entries["line_item"],
+        "url": folder + entries["accn"].str.replace("-", "", regex=False),
+        "cik_id": str(cik),
+        "_accn": entries["accn"],
+        "_filed": entries["value_filed"],
+    })
+    share_rows = []
+    for accn, filing in rows.groupby("_accn", sort=False):
+        if accn in shares:
+            first = filing.iloc[0]
+            share_rows.append({
+                **first.to_dict(), "tag_sec": SHARES_TAG_SEC, "label_sec": "Entity Common Stock, Shares Outstanding",
+                "line": "999", "stmt": "BS", "qtrs": "0", "uom": "shares", "tag_renamed": SHARES_NAME,
+                "value": shares[accn], "line_item": "no",
+            })
+    return pd.concat([rows, pd.DataFrame(share_rows)], ignore_index=True)
+
+
+def _restate_for_splits(rows: pd.DataFrame, splits: Sequence[tuple[date, float]]) -> pd.DataFrame:
+    """Per-share values divided, share counts multiplied, by the splits after the date each value was filed."""
+    if rows.empty or not splits:
+        return rows
+    filed = pd.to_datetime(rows["_filed"]).dt.date
+    factor = pd.Series(1.0, index=rows.index)
+    for day, ratio in splits:
+        factor[filed < day] *= ratio
+    per_share = rows["uom"].str.endswith("/shares")
+    shares = rows["uom"] == "shares"
+    rows = rows.copy()
+    rows.loc[per_share, "value"] = rows.loc[per_share, "value"] / factor[per_share]
+    rows.loc[shares, "value"] = rows.loc[shares, "value"] * factor[shares]
+    return rows
+
+
+def _quarterly(rows: pd.DataFrame) -> pd.DataFrame:
+    """Run `to_quarterly` filing by filing in fiscal order, each with the filings before it as history."""
+    if rows.empty:
+        return rows.reindex(columns=list(FINANCIAL_COLUMNS))
+    order = rows["fy"].astype(int) * 10 + rows["fq"].map(_FP_ORDER)
+    done = []
+    history = pd.DataFrame(columns=list(FINANCIAL_COLUMNS))
+    for _, filing in rows.assign(_order=order).sort_values("_order", kind="stable").groupby("_accn", sort=False):
+        quarterly = to_quarterly(filing[list(FINANCIAL_COLUMNS)], history)
+        done.append(quarterly)
+        history = pd.concat([history, quarterly], ignore_index=True)
+    return pd.concat(done, ignore_index=True) if done else pd.DataFrame(columns=list(FINANCIAL_COLUMNS))
+
+
+def _company_row(submissions: dict, ticker: str, entries: pd.DataFrame) -> dict:
+    addresses = submissions.get("addresses", {})
+    business, mailing = addresses.get("business") or {}, addresses.get("mailing") or {}
+    sic = int(submissions["sic"]) if submissions.get("sic") else None
+    company = {
+        "cik_id": int(submissions["cik"]), "ticker": ticker, "name": submissions.get("name"),
+        "ein": submissions.get("ein"), "sic": sic, "fye": submissions.get("fiscalYearEnd"),
+        "sic_description": submissions.get("sicDescription") or None, "sector": industry.sector(sic),
+        "bas1": business.get("street1"), "bas2": business.get("street2"), "cityba": business.get("city"),
+        "stprba": business.get("stateOrCountry"), "zipba": business.get("zipCode"),
+        "countryba": business.get("country") or ("US" if business.get("stateOrCountry") else None),
+        "baph": submissions.get("phone"),
+        "mas1": mailing.get("street1"), "mas2": mailing.get("street2"), "cityma": mailing.get("city"),
+        "stprma": mailing.get("stateOrCountry"), "zipma": mailing.get("zipCode"), "countryma": mailing.get("country"),
+        "stprinc": submissions.get("stateOfIncorporation"),
+    }
+    if not entries.empty:
+        latest = entries.assign(_order=entries["fy"].astype(int) * 10 + entries["fp"].map(_FP_ORDER))
+        latest = latest.sort_values(["_order", "filed"], kind="stable").iloc[-1]
+        company.update(form=latest["form"], adsh=latest["accn"], period=int(latest["end"].replace("-", "")),
+                       fy=int(latest["fy"]), fp=latest["fp"], filed=latest["filed"])
+    return company
 
 
 # --- quarterly values ----------------------------------------------------------------------
@@ -312,26 +260,26 @@ def to_quarterly(final: pd.DataFrame, history: pd.DataFrame) -> pd.DataFrame:
     """
     history = history[~history["qtrs"].isin(["0", "4"])]
     staged = []
-    for _, rows in final.groupby("ein_id", sort=False):
+    for _, rows in final.groupby("cik_id", sort=False):
         staged.extend(_stage_company(rows))
     if not staged:
         return pd.DataFrame(columns=list(FINANCIAL_COLUMNS))
     staged_df = pd.concat(staged, ignore_index=True)
 
-    history_by_ein = {ein: rows for ein, rows in history.groupby("ein_id", sort=False)}
+    history_by_cik = {cik: rows for cik, rows in history.groupby("cik_id", sort=False)}
     adjusted = []
-    for ein, rows in staged_df.groupby("ein_id", sort=False):
-        derived = _derive_single_quarters(rows, history_by_ein.get(ein))
+    for cik, rows in staged_df.groupby("cik_id", sort=False):
+        derived = _derive_single_quarters(rows, history_by_cik.get(cik))
         if derived is not None:
             adjusted.append(derived)
 
     out = pd.concat([staged_df, *adjusted], ignore_index=True)
-    out = out.drop_duplicates(["stmt", "ein_id", "tag_sec", "tag_renamed", "fy", "fq", "qtrs", "value"])
+    out = out.drop_duplicates(["stmt", "cik_id", "tag_sec", "tag_renamed", "fy", "fq", "qtrs", "value"])
     for column in ("tag_sec", "label_sec", "tag_renamed"):
         out[column] = out[column].str.lstrip(" ")
     cf_q1 = out[(out["stmt"] == "CF") & (out["fq"] == "Q1") & (out["qtrs"] == "1")].assign(qtrs="0")
     out = pd.concat([out, cf_q1], ignore_index=True)
-    return out.sort_values(["ein_id", "stmt", "fq", "line"], kind="stable").reset_index(drop=True)
+    return out.sort_values(["cik_id", "stmt", "fq", "line"], kind="stable").reset_index(drop=True)
 
 
 def _stage_company(rows: pd.DataFrame) -> list[pd.DataFrame]:
@@ -392,7 +340,8 @@ def _derive_single_quarters(rows: pd.DataFrame, history: pd.DataFrame | None) ->
                 continue
             same_line = [
                 r["qtrs"] for r in records
-                if r["fq"] == "Q4" and r["tag_sec"] == record["tag_sec"] and r["tag_renamed"] == record["tag_renamed"]
+                if r["fq"] == "Q4" and r["stmt"] == "IS" and r["tag_sec"] == record["tag_sec"]
+                and r["tag_renamed"] == record["tag_renamed"]
             ]
             if min(same_line) == "0":
                 continue  # a Q4-only value was already reported

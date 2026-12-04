@@ -5,6 +5,22 @@ from datetime import date
 from enum import Enum
 
 
+@dataclass(frozen=True)
+class ListingHistory:
+    """A ticker's trading record from Yahoo Finance."""
+
+    first_trade_date: date                  # first trading day Yahoo has (its records start 1962-01-02)
+    dividends_by_year: dict[int, float]     # calendar year -> dividends per share; every year on record
+
+    @property
+    def records_start_before_listing(self) -> bool:
+        """True when the first date is just where Yahoo's records begin, not the listing date."""
+        return self.first_trade_date <= YAHOO_RECORDS_START
+
+
+YAHOO_RECORDS_START = date(1962, 1, 2)
+
+
 class Outcome(Enum):
     PASS = "Pass"
     FAIL = "Fail"
@@ -67,6 +83,7 @@ class GrahamRating:
     defensive: GrahamCategory
     enterprising: GrahamCategory
     notes: tuple[str, ...]
+    listing: ListingHistory | None = None   # None when Yahoo had no record
 
     @property
     def grade(self) -> str:

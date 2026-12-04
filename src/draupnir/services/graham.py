@@ -9,7 +9,8 @@ DEFENSIVE (chapter 14). Quality criteria, which decide the grade:
   2-A  Current assets >= 2 x current liabilities
   2-B  Long-term debt <= net current assets            (net current assets = current assets - current liabilities)
   3    Net income > 0 in each of the 10 years t-9 .. t
-  4    Dividends paid in each of the 20 years t-19 .. t
+  4    Dividends paid in each of the 20 years t-19 .. t       (Yahoo Finance's dividend record, by calendar
+                                                           year; SEC data, which starts in 2009, if Yahoo has none)
   5    EPS growth >= 1/3 over ten years, using three-year averages:
            average(EPS t-2 .. t) >= 4/3 x average(EPS t-9 .. t-7)
   +    Graham Number > 0
@@ -50,7 +51,7 @@ from datetime import date
 import pandas as pd
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.graham import Criterion, GrahamCategory, GrahamRating, Outcome
+from draupnir.models.graham import Criterion, GrahamCategory, GrahamRating, ListingHistory, Outcome
 from draupnir.services.valuation.base import PriceLookup, parse_data_date
 
 MIN_SALES = 500_000_000
@@ -82,7 +83,9 @@ UTILITY_SIC = range(4900, 5000)
 FINANCIAL_SIC = range(6000, 6800)
 
 
-def rate(ticker: str, company_name: str, sic: int | None, financials: pd.DataFrame, price: PriceLookup) -> GrahamRating:
+def rate(ticker: str, company_name: str, sic: int | None, financials: pd.DataFrame, price: PriceLookup,
+         listing: ListingHistory | None = None) -> GrahamRating:
+    """`listing` is the ticker's Yahoo trading record (dividends, first trading day), when available."""
     annual = AnnualFigures(financials)
     t = annual.latest_year
     notes = []
@@ -124,7 +127,7 @@ def rate(ticker: str, company_name: str, sic: int | None, financials: pd.DataFra
             _ratio_at_least("2-A", "Current assets at least 2 x current liabilities", current_assets, current_liabilities, 2),
             _debt_within("2-B", "Long-term debt no more than net current assets", long_term_debt, net_current_assets, 1),
             _every_year("3", "Positive earnings in each of the past 10 years", net_income, t, 10, lambda v: v > 0),
-            _every_year("4", "Dividends paid in each of the past 20 years", dividends, t, 20, lambda v: v > 0),
+            _dividend_record(listing, dividends, t),
             _eps_growth(eps, t),
             _positive("+", "Graham Number is positive", graham_number, eps3, book_per_share),
         ),
@@ -163,8 +166,6 @@ def rate(ticker: str, company_name: str, sic: int | None, financials: pd.DataFra
         notes.append(f"SIC {sic} marks this as {kind}; Graham used different size and balance-sheet tests "
                      "for these, which are not applied here.")
     notes.append("Intrinsic values are not adjusted for current interest rates.")
-    notes.append("KNOWN-BUG(PRICE-SPLIT): prices are split-adjusted but per-share figures are as reported, "
-                 "so price tests are wrong for companies that split their stock after this fiscal year.")
 
     return GrahamRating(
         ticker=ticker,
@@ -176,6 +177,7 @@ def rate(ticker: str, company_name: str, sic: int | None, financials: pd.DataFra
         defensive=defensive,
         enterprising=enterprising,
         notes=tuple(notes),
+        listing=listing,
     )
 
 
@@ -278,6 +280,39 @@ def _every_year(number, rule, values: dict[int, float], t: int, span: int,
         reported = span - len(missing)
         return Criterion(number, rule, f"Met in all {reported} reported years; {len(missing)} of {span} years not loaded or not reported", Outcome.UNKNOWN)
     return Criterion(number, rule, f"Met in every year FY{window[0]}-FY{t}", Outcome.PASS)
+
+
+def _dividend_record(listing: ListingHistory | None, sec_dividends: dict[int, float], t: int) -> Criterion:
+    """Criterion 4 on Yahoo's dividend record (calendar years t-19 .. t), else on SEC's fiscal years.
+
+    Choice: a ticker that started trading after the window began fails, since it cannot have a
+    20-year public dividend record; unless Yahoo's first date is only where its records begin (1962).
+    """
+    rule = "Dividends paid in each of the past 20 years"
+    if listing is None:
+        criterion = _every_year("4", rule, sec_dividends, t, 20, lambda v: v > 0)
+        return Criterion("4", rule, criterion.found + " (SEC data, which starts in 2009)", criterion.outcome)
+    window = range(t - 19, t + 1)
+    unpaid = [y for y in window if listing.dividends_by_year.get(y) == 0.0]
+    if unpaid:
+        return Criterion("4", rule, f"No dividend in {_years(unpaid)} (Yahoo Finance)", Outcome.FAIL)
+    missing = [y for y in window if y not in listing.dividends_by_year]
+    if missing and not listing.records_start_before_listing and listing.first_trade_date.year > window[0]:
+        return Criterion("4", rule, f"Trading only since {listing.first_trade_date} (Yahoo Finance); "
+                                    "no 20-year record is possible", Outcome.FAIL)
+    if missing:
+        return Criterion("4", rule, f"Paid every year on record; no Yahoo record for {_years(missing)}", Outcome.UNKNOWN)
+    return Criterion("4", rule, f"Paid in every calendar year {window[0]}-{t} (Yahoo Finance)", Outcome.PASS)
+
+
+def _years(years: list[int]) -> str:
+    """[2003, 2004, 2005, 2009] -> '2003-2005, 2009'."""
+    spans, start = [], years[0]
+    for previous, year in zip(years, years[1:] + [None]):
+        if year != previous + 1:
+            spans.append(str(start) if start == previous else f"{start}-{previous}")
+            start = year
+    return ", ".join(spans)
 
 
 def _eps_growth(eps: dict[int, float], t: int) -> Criterion:

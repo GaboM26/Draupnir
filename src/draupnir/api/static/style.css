@@ -18,6 +18,7 @@ input[type=search] { width: 100%; max-width: 24em; margin-bottom: 12px; }
 button { font: inherit; padding: 5px 14px; }
 .message { padding: 8px 12px; border-left: 4px solid #d9a400; background: var(--alert-bg); }
 .hint { color: var(--muted); font-size: 0.9em; }
+.industry { color: var(--muted); margin-top: -0.4em; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 0.9em; }
 th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }

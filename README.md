@@ -1,11 +1,56 @@
 # Draupnir
 
-Fundamental stock analysis on SEC EDGAR data, with a localhost UI.
+Fundamental stock analysis on SEC EDGAR data: financial statements, DCF and P/E valuations,
+a Graham rating and key ratios with benchmarks. Served through a localhost web UI and a Discord bot.
+
+## Starting the stack
+
+Requires [uv](https://docs.astral.sh/uv/) (it installs Python 3.11+ for you). Nothing is stored on
+disk: each company is fetched from SEC (and prices from Yahoo) on first use and kept in memory.
+
+1. **Configure.** Copy the template and fill it in:
+
+   ```sh
+   cp .env.example .env
+   ```
+
+   - `DRAUPNIR_SEC_USER_AGENT` (required): your name and contact email, e.g.
+     `"Draupnir you@example.com"`. SEC's fair-access policy requires it; the app refuses to start without it.
+   - `DRAUPNIR_DISCORD_TOKEN`, `DRAUPNIR_DISCORD_USERS`: only for the Discord bot (see step 4).
+
+2. **Install dependencies.**
+
+   ```sh
+   uv sync
+   ```
+
+3. **Run the web UI.**
+
+   ```sh
+   uv run --env-file .env draupnir serve
+   ```
+
+   Open http://127.0.0.1:5000 and enter any ticker. The first page for a company takes a few seconds
+   while SEC is fetched; restarting the server clears the in-memory cache.
+
+4. **Run the Discord bot** (optional, in a second terminal).
+
+   In the [Discord developer portal](https://discord.com/developers/applications), create a bot,
+   enable the **Message Content** intent, invite it to your server, and put its token in
+   `DRAUPNIR_DISCORD_TOKEN`. Put the Discord user IDs it should answer, comma-separated, in
+   `DRAUPNIR_DISCORD_USERS`. Then:
+
+   ```sh
+   uv run --env-file .env draupnir discord
+   ```
+
+   Commands: `!summary`, `!dcf`, `!pe`, `!ratios`, `!explain`, `!graham`, `!help`.
+
+The web UI and the bot are independent processes; run either or both.
+
+## Tests
 
 ```sh
-cp .env.example .env   # set DRAUPNIR_SEC_USER_AGENT
-uv sync
-uv run draupnir serve  # http://127.0.0.1:5000
 uv run pytest
 ```
 

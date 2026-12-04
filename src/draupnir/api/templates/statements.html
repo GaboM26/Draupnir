@@ -2,7 +2,9 @@
 {% block title %}{{ ticker|upper }} {{ fiscal_period }} · Draupnir{% endblock %}
 {% block content %}
 <h1>{{ company.name }} <small>({{ ticker|upper }})</small></h1>
-<p>Fiscal period {{ fiscal_period }}, period ending {{ period_end }}. EIN {{ company.ein_id }}, CIK {{ company.cik_id }}.</p>
+{% include "_industry.html" %}
+<p>Price today: {% if quote.price is defined %}<strong>${{ '%.2f'|format(quote.price) }}</strong> (Yahoo Finance, {{ quote.date }}){% else %}not available ({{ quote.error }}){% endif %}.</p>
+<p>Fiscal period {{ fiscal_period }}, period ending {{ period_end }}. CIK {{ company.cik_id }}, EIN {{ company.ein }}. <a href="https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&amp;CIK={{ company.cik_id }}">Filings on EDGAR</a>.</p>
 <p>
   <a href="{{ url_for('main.statements_csv', ticker=ticker, fiscal_period=fiscal_period) }}">Download CSV</a> ·
   <a href="{{ url_for('main.statements_json', ticker=ticker, fiscal_period=fiscal_period) }}">JSON</a> ·
@@ -10,6 +12,8 @@
   <a href="{{ url_for('main.valuation', name='pe', ticker=ticker, period=fiscal_period) }}">P/E valuation</a> ·
   <a href="{{ url_for('main.graham_rating', ticker=ticker) }}">Graham rating</a>
 </p>
+<p class="hint">Amounts are in <strong>millions of USD</strong> ("USD m") and share counts in millions
+("shares m"); per-share figures such as EPS are in plain USD. The CSV and JSON downloads keep exact values.</p>
 {% for stmt, title in [('BS', 'Balance sheet'), ('IS', 'Income statement'), ('CF', 'Cash flow statement')] %}
   {% set rows = tables[stmt] %}
   <h2>{{ title }}</h2>
@@ -20,8 +24,9 @@
     {% for row in rows.itertuples() %}
       <tr{% if row.line_item == 'yes' %} class="total"{% endif %}>
         <td>{{ row.tag_renamed }}</td><td>{{ row.label_sec or '' }}</td>
-        <td class="num">{{ '{:,.2f}'.format(row.value) if row.value == row.value else '' }}</td>
-        <td>{{ row.uom or '' }}</td><td>{{ row.fy }}{{ row.fq }}</td><td>{{ row.qtrs }}</td>
+        {% set in_millions = row.uom in ('USD', 'shares') %}
+        <td class="num">{% if row.value == row.value %}{{ ('{:,.1f}'.format(row.value / 1000000)) if in_millions else '{:,.2f}'.format(row.value) }}{% endif %}</td>
+        <td>{{ (row.uom ~ ' m') if in_millions else (row.uom or '') }}</td><td>{{ row.fy }}{{ row.fq }}</td><td>{{ row.qtrs }}</td>
       </tr>
     {% endfor %}
     </tbody>

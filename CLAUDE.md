@@ -46,10 +46,13 @@ current and next fiscal year, expected EPS growth (unheld) and forward P/E on ne
 Beta and CAPM discount rate (since 2026-12-06, owner): beta = covariance / variance of five years of monthly
 total returns (Yahoo adjusted closes) against SPY, adjusted 2/3 raw + 1/3 (services/market.py). The ratios
 page and `!ratios` show it in a "Market risk" group (beta, adjusted beta, CAPM cost of equity) as of today.
-The DCF's `discount` now defaults to CAPM as of the period end: 10-year Treasury yield (^TNX) + adjusted beta
-x `premium` (default 5%, Kroll's recommended US ERP); 9% when there are under 36 months of prices. This
-lowers values for high-beta companies (NVDA $158 -> $88) and raises them for low-beta ones. The P/E model
-uses the same CAPM rate for its `discount` (services/valuation/base.capm_discount). Not done: WACC (the DCF subtracts net debt, so strictly it wants WACC, not cost of equity).
+Cost of equity = 10-year Treasury yield (^TNX) + adjusted beta x `premium` (default 5%, Kroll's recommended
+US ERP), as of the period end; 9% when there are under 36 months of prices. The P/E model discounts at it
+(services/valuation/base.capm_discount). The DCF (owner, 2026-12-06: "the standard way according to the
+literature") is a free-cash-flow-to-the-firm model: cash flow = operating cash flow + interest x
+(1 - tax rate) minus capex, discounted at WACC (equity at price x shares, debt = long-term debt, cost of debt = interest / debt,
+else risk-free + 1.5%; tax = income tax / pretax income, else 21%), debt subtracted once at the end. A typed
+`discount` is used as the WACC. High-beta companies come out lower than at the old fixed 9% (NVDA $158 -> ~$88).
 
 Companies with several classes of common stock (since 2026-12-03): companyfacts drops per-class cover
 counts, so when the latest filing's cover page (SEC's rendered R1.htm) lists two or more classes, every

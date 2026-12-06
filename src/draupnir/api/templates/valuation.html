@@ -21,7 +21,10 @@ is 9% (DCF). The steps show which was used. Type a rate to override it.
 Discount left blank is the CAPM cost of equity at the period end: the 10-year Treasury
 yield + beta (five years of monthly returns against the S&amp;P 500, adjusted toward 1) x the equity risk premium
 (5% by default, Kroll's recommendation); 9% when there are not enough prices.
-{% if model.name == "dcf" %}Fade (DCF) is how many years after the horizon growth takes to slide down to the terminal rate;
+{% if model.name == "dcf" %}In the DCF that cost of equity is blended with the after-tax cost of debt (interest / debt), weighted by
+equity at market value and debt, into the WACC; the cash flow adds back after-tax interest so it is the whole
+firm's, and debt is subtracted once at the end. A typed discount is used as the WACC.
+Fade (DCF) is how many years after the horizon growth takes to slide down to the terminal rate;
 0 drops it there at once.{% endif %}</p>
 {% if result %}
 <h2>{{ company.name }} ({{ result.ticker|upper }}), {{ result.fiscal_period }}</h2>

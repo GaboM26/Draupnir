@@ -6,6 +6,8 @@
                    months both have (at least MIN_MONTHS)
   adjusted beta    2/3 x raw + 1/3 (Blume 1971, Bloomberg's convention: betas drift toward 1)
   cost of equity   risk_free + adjusted beta x equity risk premium      (CAPM)
+  WACC             E/(D+E) x cost of equity + D/(D+E) x cost of debt x (1 - tax rate)
+                   E = equity at market value, D = debt; interest is tax-deductible, hence (1 - tax rate)
 
 The market is SPY (an S&P 500 fund), so its returns include dividends like the stock's. The risk-free
 rate is the 10-year US Treasury yield. Pure: prices come in as callables.
@@ -62,3 +64,12 @@ def cost_of_equity(inputs: CapmInputs, premium: float) -> tuple[float, str]:
     """CAPM: (rate, formula), rounded so the formula reproduces it."""
     rate = round(inputs.risk_free + inputs.beta.adjusted * premium, 4)
     return rate, f"{inputs.risk_free} (risk-free) + {inputs.beta.adjusted} (adjusted beta) x {premium} (premium)"
+
+
+def wacc(equity: float, debt: float, equity_rate: float, debt_rate: float, tax_rate: float) -> tuple[float, str]:
+    """Weighted average cost of capital: (rate, formula), rounded so the formula reproduces it."""
+    equity_weight = round(equity / (equity + debt), 4)
+    debt_weight = round(1 - equity_weight, 4)
+    rate = round(equity_weight * equity_rate + debt_weight * debt_rate * (1 - tax_rate), 4)
+    return rate, (f"{equity_weight} (equity weight) x {equity_rate} + {debt_weight} (debt weight) x {debt_rate} "
+                  f"x (1 - {tax_rate})")

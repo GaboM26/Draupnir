@@ -120,40 +120,69 @@ def test_fractional_or_non_finite_params_are_refused(given, message):
         model.calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, model.parse_params(given))
 
 
+
 CAPM = CapmInputs(Beta(1.3, 1.2, 60, date(2005, 7, 31), date(2010, 6, 30), "SPY"), 0.04, date(2010, 6, 30))
+QUARTER_ENDS = (("20100630", "2010", "Q2"), ("20100331", "2010", "Q1"), ("20091231", "2009", "Q4"), ("20090930", "2009", "Q3"))
+WITH_INTEREST_AND_TAX = pd.concat([FINANCIALS, pd.DataFrame(
+    [_row("IS", name, value, d, fy, fq) for d, fy, fq in QUARTER_ENDS
+     for name, value in (("Interest Expense", 1.0), ("Income Tax Expense", 5.0), ("Income Before Taxes", 25.0))])])
+BLANK_DISCOUNT = {**PARAMS, "discount": None, "premium": 0.05}
 
 
-def test_blank_discount_is_the_capm_cost_of_equity():
+def test_wacc_worked_example():
     days = []
-    result = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0,
-                                     {**PARAMS, "discount": None, "premium": 0.05},
+    result = MODELS["dcf"].calculate("abc", "2010Q2", WITH_INTEREST_AND_TAX, lambda t, d: 50.0, BLANK_DISCOUNT,
                                      capm=lambda t, day: days.append((t, day)) or CAPM)
     steps = {s.label: s for s in result.steps}
-    assert days == [("abc", date(2010, 6, 30))]             # as of the period end
-    assert steps["Risk-free rate"].value == 0.04
-    assert steps["Beta (adjusted)"].value == 1.2
-    assert steps["Discount rate"].value == 0.1               # 0.04 + 1.2 x 0.05: the worked example's rate
-    assert "CAPM" in steps["Discount rate"].formula
-    assert steps["Company value"].value == 940.0            # same as test_worked_example
+    assert days == [("abc", date(2010, 6, 30))]                     # as of the period end
+    assert steps["Interest expense, last 12 months"].value == 4.0   # 1 x 4 quarters
+    assert steps["Tax rate"].value == 0.2                           # 20 / 100
+    assert steps["Cost of equity"].value == 0.1                     # 0.04 + 1.2 x 0.05
+    assert steps["Equity at market value"].value == 500.0           # 50 x 10 shares
+    assert steps["Cost of debt"].value == 0.1333                    # 4 / 30
+    # 500 / 530 = 0.9434, 30 / 530 = 0.0566: 0.9434 x 0.1 + 0.0566 x 0.1333 x 0.8 = 0.1004
+    assert steps["Discount rate"].value == 0.1004
+    assert steps["Discount rate"].formula.startswith("WACC: 0.9434 (equity weight) x 0.1 + 0.0566 (debt weight)")
+    assert steps["Year 0 free cash flow"].value == 83.2             # 100 + 4 x (1 - 0.2) - 20
 
 
-def test_discount_falls_back_to_nine_percent_without_prices():
+def test_no_interest_or_tax_lines_fall_back():
+    # no interest line: none added back; no tax lines: 21%; cost of debt = risk-free + 1.5%
+    result = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, BLANK_DISCOUNT, capm=lambda t, day: CAPM)
+    steps = {s.label: s for s in result.steps}
+    assert steps["Year 0 free cash flow"].value == 80.0
+    assert steps["Tax rate"].value == 0.21 and "US federal rate" in steps["Tax rate"].formula
+    assert steps["Cost of debt"].value == 0.055 and "(spread)" in steps["Cost of debt"].formula
+    assert steps["Discount rate"].value == 0.0968    # 0.9434 x 0.1 + 0.0566 x 0.055 x 0.79
+
+
+def test_no_debt_is_the_cost_of_equity():
+    rows = FINANCIALS.assign(value=FINANCIALS["value"].where(FINANCIALS["tag_renamed"] != "Long-Term Debt (Non-current)", 0.0))
+    result = MODELS["dcf"].calculate("abc", "2010Q2", rows, lambda t, d: 50.0, BLANK_DISCOUNT, capm=lambda t, day: CAPM)
+    step = next(s for s in result.steps if s.label == "Discount rate")
+    assert step.value == 0.1 and step.formula == "no debt: WACC = cost of equity"
+
+
+def test_cost_of_equity_falls_back_to_nine_percent_without_prices():
     def no_prices(ticker, day):
         raise AnalysisError("ABC has 20 months of prices; beta needs at least 36.")
     for capm in (None, no_prices):
-        result = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, {**PARAMS, "discount": None}, capm=capm)
-        step = next(s for s in result.steps if s.label == "Discount rate")
-        assert step.value == 0.09 and step.formula.startswith("0.09 (default)")
-    assert "beta needs at least 36" in step.formula
+        result = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, BLANK_DISCOUNT, capm=capm)
+        steps = {s.label: s for s in result.steps}
+        assert steps["Cost of equity"].value == 0.09 and steps["Cost of equity"].formula.startswith("0.09 (default)")
+        assert steps["Cost of debt"].value == 0.09                  # no risk-free rate either
+    assert "beta needs at least 36" in steps["Cost of equity"].formula
 
 
-def test_given_discount_ignores_capm():
-    result = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, PARAMS,
+def test_given_discount_is_the_wacc():
+    result = MODELS["dcf"].calculate("abc", "2010Q2", WITH_INTEREST_AND_TAX, lambda t, d: 50.0, PARAMS,
                                      capm=lambda t, day: pytest.fail("not asked"))
-    assert next(s for s in result.steps if s.label == "Discount rate").formula == "given"
+    steps = {s.label: s for s in result.steps}
+    assert steps["Discount rate"].formula == "given (used as the WACC)"
+    assert steps["Year 0 free cash flow"].value == 83.2              # still the firm's cash flow
 
 
-def test_capm_rate_must_exceed_terminal_growth():
-    with pytest.raises(AnalysisError, match=r"discount rate \(0.1\) must exceed the terminal growth rate \(0.1\)"):
-        MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0,
-                                {**PARAMS, "discount": None, "premium": 0.05, "terminal_growth": 0.1}, capm=lambda t, day: CAPM)
+def test_discount_must_exceed_terminal_growth():
+    with pytest.raises(AnalysisError, match=r"discount rate \(0.1004\) must exceed the terminal growth rate \(0.11\)"):
+        MODELS["dcf"].calculate("abc", "2010Q2", WITH_INTEREST_AND_TAX, lambda t, d: 50.0,
+                                {**BLANK_DISCOUNT, "terminal_growth": 0.11}, capm=lambda t, day: CAPM)

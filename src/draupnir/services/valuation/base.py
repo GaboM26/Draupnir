@@ -139,12 +139,19 @@ DISCOUNT_LABEL = "Discount rate"
 
 
 def capm_discount(ticker: str, day, params: Mapping[str, float | None],
-                   capm: CapmLookup | None) -> tuple[float, list[Step]]:
+                  capm: CapmLookup | None) -> tuple[float, list[Step]]:
     """A model's discount rate and the steps that show where it came from: params["discount"] when given,
-    else the CAPM cost of equity as of `day` with params["premium"], else FALLBACK_DISCOUNT when CAPM
-    has no prices."""
+    else the CAPM cost of equity as of `day` (see `equity_cost`)."""
     if params["discount"] is not None:
         return params["discount"], [Step(DISCOUNT_LABEL, params["discount"], "given", PERCENT)]
+    rate, steps, _ = equity_cost(ticker, day, params["premium"], capm, DISCOUNT_LABEL)
+    return rate, steps
+
+
+def equity_cost(ticker: str, day, premium: float, capm: CapmLookup | None,
+                label: str) -> tuple[float, list[Step], CapmInputs | None]:
+    """The CAPM cost of equity as of `day`, the steps that show it (the last one named `label`) and the
+    CAPM inputs; FALLBACK_DISCOUNT and no inputs when CAPM has no prices."""
     if capm is None:
         reason = "no market prices on this server"
     else:
@@ -153,7 +160,7 @@ def capm_discount(ticker: str, day, params: Mapping[str, float | None],
         except AnalysisError as exc:
             reason = str(exc)
         else:
-            beta, premium = inputs.beta, params["premium"]
+            beta = inputs.beta
             rate, formula = market.cost_of_equity(inputs, premium)
             return rate, [
                 Step("Risk-free rate", inputs.risk_free, f"10-year US Treasury yield on {inputs.day}", PERCENT),
@@ -162,9 +169,9 @@ def capm_discount(ticker: str, day, params: Mapping[str, float | None],
                      f"{beta.first} to {beta.last}) + 1/3"),
                 Step("Equity risk premium", premium, "given" if premium != market.EQUITY_RISK_PREMIUM
                      else "Kroll's recommended US premium", PERCENT),
-                Step(DISCOUNT_LABEL, rate, f"{formula}; CAPM cost of equity", PERCENT),
-            ]
-    return FALLBACK_DISCOUNT, [Step(DISCOUNT_LABEL, FALLBACK_DISCOUNT, f"{FALLBACK_DISCOUNT} (default): {reason}", PERCENT)]
+                Step(label, rate, f"{formula}; CAPM cost of equity", PERCENT),
+            ], inputs
+    return FALLBACK_DISCOUNT, [Step(label, FALLBACK_DISCOUNT, f"{FALLBACK_DISCOUNT} (default): {reason}", PERCENT)], None
 
 
 def growth_step(rate: float, how: str) -> Step:

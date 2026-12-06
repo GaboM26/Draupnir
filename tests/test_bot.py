@@ -188,3 +188,14 @@ def test_summary_and_ratios_show_analysts_consensus():
         assert "Analysts' consensus · 12 analysts" in reply and "**$2.20** this FY · **$2.42** next FY" in reply
         assert "**10.0%** (a year, last FY to next FY)" in reply and "forward P/E **" in reply
     assert "no analyst estimates on this bot" in text(respond(sources(), "!summary abc"))
+
+
+def test_ratios_show_beta_and_dcf_uses_capm():
+    from dataclasses import replace
+
+    from draupnir.models.valuation import Beta, CapmInputs
+    capm = lambda ticker, day: CapmInputs(Beta(1.3, 1.2, 60, date(2005, 7, 31), day, "SPY"), 0.04, day)
+    with_capm = replace(sources(), capm=capm)
+    assert "Adjusted beta" in text(respond(with_capm, "!ratios abc"))
+    assert "Beta (adjusted)" in text(respond(with_capm, "!dcf abc"))
+    assert "`discount=CAPM`" in text(respond(sources(), "!help"))

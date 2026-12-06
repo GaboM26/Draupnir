@@ -1,6 +1,7 @@
 """Draupnir entry point. Every way of running the project starts here."""
 
 import argparse
+import functools
 import logging
 import threading
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ import pandas as pd
 from draupnir.clients.sec import SecClient
 from draupnir.config import Settings, load_settings
 from draupnir.models.errors import AnalysisError
-from draupnir.services import ingest, peers, ratios, storage
+from draupnir.services import ingest, market, peers, ratios, storage
 
 log = logging.getLogger("draupnir")
 
@@ -69,7 +70,14 @@ def _web_app(services: _Services):
     return create_app(services.store, price=yahoo.closing_price, quote=yahoo.latest_price,
                       listing=yahoo.listing_history, tickers=services.sec.tickers, industry=services.industry,
                       warrant_price=yahoo.warrant_price, industry_companies=yahoo.industry_companies,
-                      consensus=yahoo.eps_consensus)
+                      consensus=yahoo.eps_consensus, capm=_capm())
+
+
+def _capm():
+    """CAPM inputs (beta, risk-free rate) from Yahoo prices."""
+    from draupnir.clients import yahoo
+
+    return functools.partial(market.capm_inputs, closes=yahoo.adjusted_closes, risk_free=yahoo.treasury_yield)
 
 
 def _mailer(settings: Settings):
@@ -94,7 +102,7 @@ def _bot_client(services: _Services, settings: Settings, users: frozenset[int]):
     sources = bot.Sources(services.store, price=yahoo.closing_price, quote=yahoo.latest_price,
                           listing=yahoo.listing_history, industry=services.industry,
                           warrant_price=yahoo.warrant_price, industry_companies=yahoo.industry_companies,
-                          consensus=yahoo.eps_consensus, send_email=_mailer(settings))
+                          consensus=yahoo.eps_consensus, capm=_capm(), send_email=_mailer(settings))
     return bot.create_client(sources, users)
 
 

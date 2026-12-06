@@ -51,7 +51,7 @@ import pandas as pd
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
 from draupnir.models.valuation import Step, ValuationResult
-from draupnir.services.valuation.base import (ConsensusLookup, PriceLookup, ValuationModel, cents, consensus_growth,
+from draupnir.services.valuation.base import (CapmLookup, ConsensusLookup, PriceLookup, ValuationModel, cents, consensus_growth,
                                              growth_step, held, parse_data_date, period_end, whole_number)
 
 EPS_DILUTED = "EPS (Diluted)"   # income statement line, by display name (services/tag_map.csv)
@@ -83,6 +83,7 @@ class PeModel(ValuationModel):
         price: PriceLookup,
         params: Mapping[str, float | None],
         consensus: ConsensusLookup | None = None,
+        capm: CapmLookup | None = None,    # unused: the P/E model's discount rate is a fixed default
     ) -> ValuationResult:
         years = whole_number(params, "years")
         discount_rate = params["discount"]

@@ -1,7 +1,10 @@
+from datetime import date
+
 import pandas as pd
 import pytest
 
 from draupnir.models.errors import AnalysisError
+from draupnir.models.valuation import Beta, CapmInputs
 from draupnir.services.valuation import MODELS
 
 
@@ -115,3 +118,42 @@ def test_fractional_or_non_finite_params_are_refused(given, message):
     model = MODELS["dcf"]
     with pytest.raises(AnalysisError, match=message):
         model.calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, model.parse_params(given))
+
+
+CAPM = CapmInputs(Beta(1.3, 1.2, 60, date(2005, 7, 31), date(2010, 6, 30), "SPY"), 0.04, date(2010, 6, 30))
+
+
+def test_blank_discount_is_the_capm_cost_of_equity():
+    days = []
+    result = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0,
+                                     {**PARAMS, "discount": None, "premium": 0.05},
+                                     capm=lambda t, day: days.append((t, day)) or CAPM)
+    steps = {s.label: s for s in result.steps}
+    assert days == [("abc", date(2010, 6, 30))]             # as of the period end
+    assert steps["Risk-free rate"].value == 0.04
+    assert steps["Beta (adjusted)"].value == 1.2
+    assert steps["Discount rate"].value == 0.1               # 0.04 + 1.2 x 0.05: the worked example's rate
+    assert "CAPM" in steps["Discount rate"].formula
+    assert steps["Company value"].value == 940.0            # same as test_worked_example
+
+
+def test_discount_falls_back_to_nine_percent_without_prices():
+    def no_prices(ticker, day):
+        raise AnalysisError("ABC has 20 months of prices; beta needs at least 36.")
+    for capm in (None, no_prices):
+        result = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, {**PARAMS, "discount": None}, capm=capm)
+        step = next(s for s in result.steps if s.label == "Discount rate")
+        assert step.value == 0.09 and step.formula.startswith("0.09 (default)")
+    assert "beta needs at least 36" in step.formula
+
+
+def test_given_discount_ignores_capm():
+    result = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, PARAMS,
+                                     capm=lambda t, day: pytest.fail("not asked"))
+    assert next(s for s in result.steps if s.label == "Discount rate").formula == "given"
+
+
+def test_capm_rate_must_exceed_terminal_growth():
+    with pytest.raises(AnalysisError, match=r"discount rate \(0.1\) must exceed the terminal growth rate \(0.1\)"):
+        MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0,
+                                {**PARAMS, "discount": None, "premium": 0.05, "terminal_growth": 0.1}, capm=lambda t, day: CAPM)

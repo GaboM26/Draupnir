@@ -6,6 +6,7 @@
   {%- if value is none -%}n/a
   {%- elif kind == '%' -%}{{ '{:,.1f}%'.format(value * 100) }}
   {%- elif kind == '$' -%}{{ '${:,.2f}'.format(value) }}
+  {%- elif kind == '#' -%}{{ '{:,.2f}'.format(value) }}
   {%- else -%}{{ '{:,.1f}x'.format(value) }}{%- endif -%}
 {%- endmacro %}
 {% macro shown(ratio) %}{{ amount(ratio.value, ratio.kind) }}{% endmacro %}

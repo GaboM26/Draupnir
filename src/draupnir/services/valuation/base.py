@@ -17,7 +17,7 @@ from typing import ClassVar
 import pandas as pd
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.valuation import PERCENT, EpsConsensus, Step, ValuationResult
+from draupnir.models.valuation import PERCENT, CapmInputs, EpsConsensus, Step, ValuationResult
 
 PriceLookup = Callable[[str, date], float]
 """(ticker, date) -> closing price on that date or the next trading day."""
@@ -27,6 +27,10 @@ QuoteLookup = Callable[[str], tuple[float, date]]
 
 ConsensusLookup = Callable[[str], EpsConsensus]
 """ticker -> analysts' EPS estimates today; AnalysisError when there are none."""
+
+CapmLookup = Callable[[str, date], CapmInputs]
+"""(ticker, day) -> beta over the five years up to `day` and the risk-free rate on it (services/market.py);
+AnalysisError when there are not enough prices."""
 
 GROWTH_LIMITS = (0.0, 0.20)     # a growth rate is held between these: high rates rarely last
 GROWTH_LABEL = "Growth rate"
@@ -52,9 +56,11 @@ class ValuationModel(ABC):
         price: PriceLookup,
         params: Mapping[str, float | None],
         consensus: ConsensusLookup | None = None,
+        capm: CapmLookup | None = None,
     ) -> ValuationResult:
         """Value `ticker` as of `fiscal_period` (e.g. '2019Q3') from its statement rows. A growth rate
-        left as None comes from `consensus` (analysts' estimates) when valuing the latest period.
+        left as None comes from `consensus` (analysts' estimates) when valuing the latest period; a
+        discount rate left as None (models that take one) from `capm` (CAPM cost of equity).
 
         Raises AnalysisError when the rows lack what the model needs.
         """

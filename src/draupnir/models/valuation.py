@@ -37,6 +37,27 @@ class EpsConsensus:
     this_year_eps: float | None = None      # estimate for the current fiscal year, when given
 
 
+@dataclass(frozen=True)
+class Beta:
+    """How a stock's monthly total returns moved with the market's (services/market.py)."""
+
+    raw: float          # covariance(stock, market) / variance(market)
+    adjusted: float     # Blume / Bloomberg: 2/3 raw + 1/3 (betas drift toward 1)
+    months: int         # monthly returns used
+    first: date         # first and last month-end of the window
+    last: date
+    market: str         # the market's symbol, e.g. "SPY"
+
+
+@dataclass(frozen=True)
+class CapmInputs:
+    """What the CAPM cost of equity needs besides the equity risk premium, as of `day`."""
+
+    beta: Beta
+    risk_free: float    # 10-year US Treasury yield, as a fraction
+    day: date
+
+
 USD_MILLIONS = "USD m"
 SHARES_MILLIONS = "shares m"
 PERCENT = "%"

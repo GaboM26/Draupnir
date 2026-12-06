@@ -49,6 +49,31 @@ def closing_price(ticker: str, day: date) -> float:
     return float(history["Close"].iloc[0])
 
 
+@functools.lru_cache(maxsize=256)
+def adjusted_closes(ticker: str, start: date, end: date):
+    """Daily closes from `start` to `end` (inclusive), adjusted for splits and dividends (so returns
+    between them are total returns), indexed by date. A CloseHistory for services/market.py."""
+    history = _with_close(yf.Ticker(_symbol(ticker)).history(start=start, end=end + timedelta(days=1), auto_adjust=True))
+    if history.empty:
+        raise AnalysisError(f"Yahoo Finance has no prices for {ticker.upper()} from {start} to {end}.")
+    closes = history["Close"]
+    closes.index = closes.index.tz_localize(None).date
+    return closes
+
+
+TREASURY_10Y = "^TNX"   # quoted in percent
+LOOKBACK = timedelta(days=10)
+
+
+@functools.lru_cache(maxsize=1024)
+def treasury_yield(day: date) -> float:
+    """10-year US Treasury yield at the last close on or before `day`, as a fraction (4.5% -> 0.045)."""
+    history = _with_close(yf.Ticker(TREASURY_10Y).history(start=day - LOOKBACK, end=day + timedelta(days=1)))
+    if history.empty:
+        raise AnalysisError(f"Yahoo Finance has no 10-year Treasury yield from {day - LOOKBACK} to {day}.")
+    return round(float(history["Close"].iloc[-1]) / 100, 4)
+
+
 @functools.lru_cache(maxsize=64)
 def splits(ticker: str) -> tuple[tuple[date, float], ...]:
     """Stock splits as (date, ratio), e.g. (2020-08-31, 4.0) for a 4-for-1 split; () when Yahoo has

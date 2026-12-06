@@ -13,6 +13,10 @@ The method, step by step (names match the code below):
 
   3. Discount each projected year back to today:
          present_value[y] = fcf[y] / (1 + discount_rate) ** y
+     `discount_rate` left blank is the CAPM cost of equity as of the period end (services/market.py):
+         discount_rate = risk_free + adjusted_beta * premium
+     with the 10-year Treasury yield, beta over the five years before the period end, and `premium`
+     (default 5%, Kroll's recommended US equity risk premium); 9% when there are not enough prices.
 
   3b. Fade (`fade` years, 0 = none): after the horizon, growth slides in equal steps from the last
      projected year's rate down to `terminal_growth`, instead of dropping to it at once. With
@@ -51,12 +55,14 @@ import pandas as pd
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
-from draupnir.models.valuation import SHARES_MILLIONS, USD_MILLIONS, Step, ValuationResult
-from draupnir.services.valuation.base import (ConsensusLookup, PriceLookup, ValuationModel, cents, consensus_growth,
+from draupnir.models.valuation import PERCENT, SHARES_MILLIONS, USD_MILLIONS, Step, ValuationResult
+from draupnir.services import market
+from draupnir.services.valuation.base import (CapmLookup, ConsensusLookup, PriceLookup, ValuationModel, cents, consensus_growth,
                                              growth_step, millions as m, parse_data_date, period_end, whole_number)
 
 EXIT_MULTIPLE = 12
 FALLBACK_GROWTH = 0.09       # year-1 growth when none is given and analysts give none
+FALLBACK_DISCOUNT = 0.09     # discount rate when none is given and CAPM has no prices
 QUARTERS_PER_YEAR = 4
 MAX_YEAR_SPAN_DAYS = 300   # first to last end date of four consecutive quarters is ~273 days
 
@@ -122,7 +128,8 @@ class DcfModel(ValuationModel):
             "years": 5,               # projection horizon
             "growth": None,           # free cash flow growth in year 1; None = analysts' consensus, else 9%
             "decline": 0.05,          # each later year's growth is this fraction lower than the year before
-            "discount": 0.09,         # required annual return
+            "discount": None,         # required annual return; None = CAPM cost of equity, else 9%
+            "premium": market.EQUITY_RISK_PREMIUM,  # equity risk premium for CAPM
             "terminal_growth": 0.025, # growth forever after the horizon; must be below `discount`
             "fade": 0,                # years after the horizon over which growth slides to terminal_growth
         }
@@ -135,26 +142,28 @@ class DcfModel(ValuationModel):
         price: PriceLookup,
         params: Mapping[str, float | None],
         consensus: ConsensusLookup | None = None,
+        capm: CapmLookup | None = None,
     ) -> ValuationResult:
         years = whole_number(params, "years")
         growth_decline = params["decline"]
-        discount_rate = params["discount"]
         terminal_growth = params["terminal_growth"]
         fade = whole_number(params, "fade")
         if years < 1:
             raise AnalysisError("Project at least one year.")
         if fade < 0:
             raise AnalysisError("Fade years cannot be negative.")
-        if discount_rate <= terminal_growth:
-            raise AnalysisError("The discount rate must exceed the terminal growth rate.")
 
         inputs = read_inputs(financials, fiscal_period)
+        price_date = parse_data_date(inputs.period_end)
+        discount_rate, discount_steps = _discount_rate(ticker, price_date, params, capm)
+        if discount_rate <= terminal_growth:
+            raise AnalysisError(f"The discount rate ({discount_rate}) must exceed the terminal growth rate "
+                                f"({terminal_growth}).")
         growth_rate, how = params["growth"], "given"
         if growth_rate is None:
             growth_rate, how = consensus_growth(ticker, financials, inputs.period_end, consensus)
             if growth_rate is None:
                 growth_rate, how = FALLBACK_GROWTH, f"{FALLBACK_GROWTH} (default): {how}"
-        price_date = parse_data_date(inputs.period_end)
         current_price = cents(price(ticker, price_date))
         steps = [
             Step("Cash and cash equivalents", inputs.cash, unit=USD_MILLIONS),
@@ -163,6 +172,7 @@ class DcfModel(ValuationModel):
             Step("Capital expenditures, last 12 months", inputs.capital_expenditures, inputs.ttm_formulas[1], USD_MILLIONS),
             Step("Shares outstanding", inputs.shares_outstanding, unit=SHARES_MILLIONS),
             growth_step(growth_rate, how),
+            *discount_steps,
         ]
 
         # Step 1: trailing-twelve-month free cash flow.
@@ -242,6 +252,37 @@ class DcfModel(ValuationModel):
         return ValuationResult(
             self.name, ticker, inputs.fiscal_period, price_date, current_price, value_per_share, tuple(steps)
         )
+
+
+DISCOUNT_LABEL = "Discount rate"
+
+
+def _discount_rate(ticker: str, day, params: Mapping[str, float | None],
+                   capm: CapmLookup | None) -> tuple[float, list[Step]]:
+    """The discount rate and the steps that show where it came from: given, CAPM as of `day`, or the
+    default when CAPM has no prices."""
+    if params["discount"] is not None:
+        return params["discount"], [Step(DISCOUNT_LABEL, params["discount"], "given", PERCENT)]
+    if capm is None:
+        reason = "no market prices on this server"
+    else:
+        try:
+            inputs = capm(ticker, day)
+        except AnalysisError as exc:
+            reason = str(exc)
+        else:
+            beta, premium = inputs.beta, params["premium"]
+            rate, formula = market.cost_of_equity(inputs, premium)
+            return rate, [
+                Step("Risk-free rate", inputs.risk_free, f"10-year US Treasury yield on {inputs.day}", PERCENT),
+                Step("Beta (adjusted)", beta.adjusted,
+                     f"2/3 x {beta.raw} (raw: {beta.months} monthly returns vs {beta.market}, "
+                     f"{beta.first} to {beta.last}) + 1/3"),
+                Step("Equity risk premium", premium, "given" if premium != market.EQUITY_RISK_PREMIUM
+                     else "Kroll's recommended US premium", PERCENT),
+                Step(DISCOUNT_LABEL, rate, f"{formula}; CAPM cost of equity", PERCENT),
+            ]
+    return FALLBACK_DISCOUNT, [Step(DISCOUNT_LABEL, FALLBACK_DISCOUNT, f"{FALLBACK_DISCOUNT} (default): {reason}", PERCENT)]
 
 
 def read_inputs(financials: pd.DataFrame, fiscal_period: str) -> DcfInputs:

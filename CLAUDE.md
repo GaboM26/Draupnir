@@ -43,6 +43,14 @@ value" line before the terminal value; default 0 = the previous model unchanged.
 financial summary page, `!compare` (a section) and `!summary` / `!ratios` (a field) show the estimates: EPS for the
 current and next fiscal year, expected EPS growth (unheld) and forward P/E on next year's estimate.
 
+Beta and CAPM discount rate (since 2026-12-06, owner): beta = covariance / variance of five years of monthly
+total returns (Yahoo adjusted closes) against SPY, adjusted 2/3 raw + 1/3 (services/market.py). The ratios
+page and `!ratios` show it in a "Market risk" group (beta, adjusted beta, CAPM cost of equity) as of today.
+The DCF's `discount` now defaults to CAPM as of the period end: 10-year Treasury yield (^TNX) + adjusted beta
+x `premium` (default 5%, Kroll's recommended US ERP); 9% when there are under 36 months of prices. This
+lowers values for high-beta companies (NVDA $158 -> $88) and raises them for low-beta ones. The P/E model
+keeps its fixed 9%. Not done: WACC (the DCF subtracts net debt, so strictly it wants WACC, not cost of equity).
+
 Companies with several classes of common stock (since 2026-12-03): companyfacts drops per-class cover
 counts, so when the latest filing's cover page (SEC's rendered R1.htm) lists two or more classes, every
 filing's share count comes from its own cover page, summed in units of the ticker's class (weights from
@@ -177,6 +185,7 @@ src/draupnir/
     industry.py          #   SIC code -> GICS-style sector name (pure)
     share_classes.py     #   several classes of common stock: cover-page counts per class, ticker-class equivalents (pure)
     rendered_reports.py  #   SEC's rendered XBRL pages (R*.htm, FilingSummary.xml): rows, scales, segment sums (pure)
+    market.py            #   beta vs SPY and the CAPM cost of equity (pure; prices come in as callables)
     ratios.py            #   key ratios + market-wide benchmarks (Graham, practice) at today's price (pure; page /ratios, bot !ratios)
     financial_summary.py #   Intelligent Investor ch. 18 comparison table, one column per ticker (pure; page /financial_summary)
     valuation/           #   the valuation calculator. Pure: no DB, no network.

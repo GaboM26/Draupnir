@@ -73,6 +73,8 @@ class ValuationResult:
     intrinsic_value: float
     """Estimated value per share."""
     steps: tuple[Step, ...] = ()
+    warnings: tuple[str, ...] = ()
+    """What makes the value less reliable (assumed inputs, a value resting on the terminal value, ...)."""
 
     @property
     def upside(self) -> float:

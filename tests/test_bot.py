@@ -199,3 +199,9 @@ def test_ratios_show_beta_and_dcf_uses_capm():
     assert "Adjusted beta" in text(respond(with_capm, "!ratios abc"))
     assert "Beta (adjusted)" in text(respond(with_capm, "!dcf abc"))
     assert "`discount=CAPM`" in text(respond(sources(), "!help"))
+
+
+def test_valuation_cards_show_warnings():
+    assert "Read this value with care" in text(respond(sources(), "!dcf abc"))
+    assert "Cost of equity assumed at 9%" in text(respond(sources(), "!dcf abc"))
+    assert "warnings: `!dcf abc`" in text(respond(sources(), "!summary abc"))

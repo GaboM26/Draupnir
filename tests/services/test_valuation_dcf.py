@@ -186,3 +186,39 @@ def test_discount_must_exceed_terminal_growth():
     with pytest.raises(AnalysisError, match=r"discount rate \(0.1004\) must exceed the terminal growth rate \(0.11\)"):
         MODELS["dcf"].calculate("abc", "2010Q2", WITH_INTEREST_AND_TAX, lambda t, d: 50.0,
                                 {**BLANK_DISCOUNT, "terminal_growth": 0.11}, capm=lambda t, day: CAPM)
+
+
+def _warnings(financials, params, capm=None):
+    return MODELS["dcf"].calculate("abc", "2010Q2", financials, lambda t, d: 50.0, params, capm=capm).warnings
+
+
+def test_warnings_say_what_was_assumed():
+    found = _warnings(FINANCIALS, BLANK_DISCOUNT, lambda t, day: CAPM)    # debt 30, no interest or tax lines
+    assert any(w.startswith("Interest expense is not reported for each of the four quarters to 2010Q2") for w in found)
+    assert any(w.startswith("Tax rate assumed at the 21% US federal rate") for w in found)
+    assert any(w.startswith("Cost of debt assumed at 5.50%") for w in found)
+    assert not any("Cost of equity" in w for w in found)
+    assert any(w.startswith("Cost of equity assumed at 9%") for w in _warnings(FINANCIALS, BLANK_DISCOUNT))
+    # measured inputs: nothing assumed
+    measured = _warnings(WITH_INTEREST_AND_TAX, BLANK_DISCOUNT, lambda t, day: CAPM)
+    assert not any("assumed" in w or "not reported" in w for w in measured)
+
+
+def test_tax_rate_warning_only_when_it_matters():
+    no_debt = FINANCIALS.assign(value=FINANCIALS["value"].where(FINANCIALS["tag_renamed"] != "Long-Term Debt (Non-current)", 0.0))
+    assert not any("Tax rate" in w for w in _warnings(no_debt, BLANK_DISCOUNT, lambda t, day: CAPM))
+
+
+def test_warning_when_the_terminal_value_dominates():
+    # worked example: terminal 763.64 of 920.0 present values = 83%, discount 10 points above 0% terminal growth
+    found = _warnings(FINANCIALS, PARAMS)
+    assert any(w.startswith("The terminal value is 83% of the present values (typically 60-80%)") and
+               "only 10.00 points above terminal growth" in w for w in found)
+    assert not any("terminal value" in w for w in _warnings(FINANCIALS, {**PARAMS, "years": 10}))   # 69%
+
+
+def test_warning_when_free_cash_flow_is_negative():
+    rows = FINANCIALS.assign(value=FINANCIALS["value"].where(FINANCIALS["tag_renamed"] != "Capital Expenditures", 50.0))
+    found = _warnings(rows, PARAMS)                  # 100 - 200 = -100
+    assert any(w.startswith("Free cash flow over the last 12 months is negative") for w in found)   # -100 USD
+    assert not any("terminal value is" in w for w in found)

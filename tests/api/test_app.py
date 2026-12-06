@@ -276,3 +276,8 @@ def test_beta_on_ratios_page_and_capm_discount_in_dcf():
     page = client.get("/valuation/dcf?ticker=abc").data.decode()
     assert "Beta (adjusted)" in page and "CAPM cost of equity" in page and 'placeholder="CAPM"' in page
     assert days == [date(2026, 11, 30), date(2010, 6, 30)]     # ratios: today; DCF: the period end
+
+
+def test_valuation_page_shows_warnings(client):
+    page = client.get("/valuation/dcf?ticker=abc").data.decode()
+    assert "Read this value with care" in page and "Cost of equity assumed at 9%" in page

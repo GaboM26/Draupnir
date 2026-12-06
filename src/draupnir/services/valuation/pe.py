@@ -95,7 +95,7 @@ class PeModel(ValuationModel):
         quarters, found_period, end = read_eps_history(financials, fiscal_period)
         price_date = parse_data_date(end)
         current_price = cents(price(ticker, price_date))
-        discount_rate, discount_steps = capm_discount(ticker, price_date, params, capm)
+        discount_rate, discount_steps, warnings = capm_discount(ticker, price_date, params, capm)
         steps = []
 
         # Step 1: average annual EPS over the last three years (or the longest available).
@@ -159,7 +159,8 @@ class PeModel(ValuationModel):
         steps.append(Step(f"Value in {years} years", future_value, f"{eps} (EPS) * {typical_pe} (median P/E)"))
         steps.append(Step("Present value", value_per_share, f"{future_value} / (1 + {discount_rate})^{years}"))
 
-        return ValuationResult(self.name, ticker, found_period, price_date, current_price, value_per_share, tuple(steps))
+        return ValuationResult(self.name, ticker, found_period, price_date, current_price, value_per_share, tuple(steps),
+                               tuple(warnings))
 
 
 def read_eps_history(financials: pd.DataFrame, fiscal_period: str) -> tuple[pd.DataFrame, str, str]:

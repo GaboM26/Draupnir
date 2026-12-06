@@ -53,6 +53,10 @@ literature") is a free-cash-flow-to-the-firm model: cash flow = operating cash f
 (1 - tax rate) minus capex, discounted at WACC (equity at price x shares, debt = long-term debt, cost of debt = interest / debt,
 else risk-free + 1.5%; tax = income tax / pretax income, else 21%), debt subtracted once at the end. A typed
 `discount` is used as the WACC. High-beta companies come out lower than at the old fixed 9% (NVDA $158 -> ~$88).
+Valuation warnings (owner, 2026-12-06): `ValuationResult.warnings`, shown in an alert box on the valuation
+page, a field on `!dcf` / `!pe` cards and a count on `!summary`: assumed inputs (cost of equity 9%, cost of
+debt, tax rate when it matters), interest not reported with debt, negative free cash flow, and a terminal
+value over 80% of the DCF's present values (typical range 60-80%).
 
 Companies with several classes of common stock (since 2026-12-03): companyfacts drops per-class cover
 counts, so when the latest filing's cover page (SEC's rendered R1.htm) lists two or more classes, every

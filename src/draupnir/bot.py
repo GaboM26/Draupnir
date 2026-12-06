@@ -128,6 +128,9 @@ def _valuation_embed(model: ValuationModel) -> Callable[[Sources, list[str]], di
         embed.add_field(name="Price today", value=quote.text)
         embed.add_field(name="Price at period end",
                         value=f"${result.current_price:,.2f} · {result.price_date}\n{_mark(result.intrinsic_value, result.current_price)} {result.verdict}")
+        if result.warnings:   # before the calculation table, so size trims drop the table first
+            embed.add_field(name="⚠️ Read this value with care", inline=False,
+                            value=_clip("\n".join(f"• {w}" for w in result.warnings), FIELD_LIMIT))
         _add_table(embed, "Calculation", result.steps)
         embed.set_footer(text=f"{FOOTER} · reported figures; growth: analysts' consensus, discount: CAPM, unless given · m = millions "
                               "· per-share figures on today's share basis")
@@ -382,8 +385,10 @@ def summary_embed(sources: Sources, args: list[str]) -> discord.Embed:
             embed.add_field(name=model.label, value=f"❔ {exc}")
             continue
         price = quote.price or result.current_price
+        caution = (f"\n⚠️ {len(result.warnings)} warning{'s' if len(result.warnings) > 1 else ''}: "
+                   f"`!{model.name} {ticker}`" if result.warnings else "")
         embed.add_field(name=model.label, value=f"**${result.intrinsic_value:,.2f}** / share\n"
-                                                f"{_verdict_line(result.intrinsic_value, price)}")
+                                                f"{_verdict_line(result.intrinsic_value, price)}{caution}")
     if quote.price is not None:
         try:
             report = _with_industry(sources, ticker, ratios.compute(ticker, data.latest_period, data.financials,

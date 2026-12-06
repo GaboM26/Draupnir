@@ -152,3 +152,11 @@ def test_blank_discount_is_the_capm_cost_of_equity():
                                        {**MODELS["pe"].default_params(), "years": 2, "growth": 0.1})
     assert no_prices.intrinsic_value == 27.16              # 32.27 / 1.09^2
     assert next(s for s in no_prices.steps if s.label == "Discount rate").value == 0.09
+
+
+def test_warning_when_cost_of_equity_is_assumed():
+    result = MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 20.0,
+                                    {"years": 2, "growth": 0.1, "discount": None, "premium": 0.05})
+    assert result.warnings == ("Cost of equity assumed at 9%, not measured from the market: no market prices on this server.",)
+    given = MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 20.0, {"years": 2, "growth": 0.1, "discount": 0.1})
+    assert given.warnings == ()

@@ -29,6 +29,8 @@ Fade (DCF) is how many years after the horizon growth takes to slide down to the
 {% if result %}
 <h2>{{ company.name }} ({{ result.ticker|upper }}), {{ result.fiscal_period }}</h2>
 {% include "_industry.html" %}
+{% if result.warnings %}<div class="message" role="alert"><strong>Read this value with care:</strong>
+<ul>{% for warning in result.warnings %}<li>{{ warning }}</li>{% endfor %}</ul></div>{% endif %}
 <dl class="summary">
   <dt>Price at period end ({{ result.price_date }})</dt><dd>${{ '%.2f'|format(result.current_price) }}</dd>
   <dt>Intrinsic value per share</dt><dd>${{ '%.2f'|format(result.intrinsic_value) }}</dd>

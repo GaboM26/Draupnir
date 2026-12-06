@@ -79,6 +79,7 @@ STATUTORY_TAX_RATE = 0.21    # US federal corporate rate, when the filed rate is
 MAX_TAX_RATE = 0.5
 DEBT_SPREAD = 0.015          # over the risk-free rate, when interest / debt gives no cost of debt
 MAX_DEBT_RATE = 0.20
+MAX_TERMINAL_SHARE = 0.80    # terminal value is typically 60-80% of a DCF's total (McKinsey, Valuation)
 QUARTERS_PER_YEAR = 4
 MAX_YEAR_SPAN_DAYS = 300   # first to last end date of four consecutive quarters is ~273 days
 
@@ -180,12 +181,19 @@ class DcfModel(ValuationModel):
         price_date = parse_data_date(inputs.period_end)
         current_price = cents(price(ticker, price_date))
         interest = inputs.interest_expense[0] if inputs.interest_expense else 0.0
-        tax_rate, tax_step = _tax_rate(inputs)
+        tax_rate, tax_step, tax_warning = _tax_rate(inputs)
+        warnings = [tax_warning] if tax_warning and (interest > 0 or inputs.long_term_debt > 0) else []
+        if inputs.interest_expense is None and inputs.long_term_debt > 0:
+            warnings.append(f"Interest expense is not reported for each of the four quarters to {inputs.fiscal_period}, "
+                            f"though the company has {m(inputs.long_term_debt)} million USD of long-term debt: none is "
+                            "added back, so the free cash flow is understated.")
         if params["discount"] is not None:
             discount_rate = params["discount"]
             discount_steps = [Step(DISCOUNT_LABEL, discount_rate, "given (used as the WACC)", PERCENT)]
         else:
-            discount_rate, discount_steps = _wacc(ticker, price_date, params, capm, inputs, current_price, interest, tax_rate)
+            discount_rate, discount_steps, wacc_warnings = _wacc(ticker, price_date, params, capm, inputs, current_price,
+                                                                 interest, tax_rate)
+            warnings += wacc_warnings
         if discount_rate <= terminal_growth:
             raise AnalysisError(f"The discount rate ({discount_rate}) must exceed the terminal growth rate "
                                 f"({terminal_growth}).")
@@ -214,6 +222,10 @@ class DcfModel(ValuationModel):
         steps.append(Step("Year 0 free cash flow", fcf,
                           f"{m(inputs.operating_cash_flow)} + {m(interest)} x (1 - {tax_rate}) (after-tax interest) "
                           f"- {m(inputs.capital_expenditures)}", USD_MILLIONS))
+        if fcf <= 0:
+            warnings.append(f"Free cash flow over the last 12 months is {'negative' if fcf < 0 else 'zero'} "
+                            f"({m(fcf)} million USD): growing it forward cannot give a meaningful value. A DCF does "
+                            "not fit a company spending more than it brings in (heavy build-outs, early growth).")
 
         # Steps 2 and 3: grow, then discount, each projected year.
         present_values = []
@@ -260,6 +272,14 @@ class DcfModel(ValuationModel):
 
         # Step 5: company value and value per share.
         sum_present_values = cents(sum(present_values) + terminal_present_value)
+        terminal_share = round(terminal_present_value / sum_present_values, 2)   # as shown: 0.80 is not above 80%
+        if fcf > 0 and terminal_share > MAX_TERMINAL_SHARE:
+            warnings.append(
+                f"The terminal value is {terminal_share:.0%} of the present values "
+                f"(typically 60-80%): the result rests mostly on growth after year {last}. With the discount rate "
+                f"({discount_rate:.2%}) only {(discount_rate - terminal_growth) * 100:.2f} points above terminal growth "
+                f"({terminal_growth:.2%}), small changes in either move it a lot. Compare the exit-multiple value, "
+                "or let growth slide down gradually with fade.")
         company_value = cents(sum_present_values + inputs.cash - inputs.long_term_debt)
         value_per_share = company_value / inputs.shares_outstanding
         steps.append(Step(
@@ -286,50 +306,55 @@ class DcfModel(ValuationModel):
         ))
 
         return ValuationResult(
-            self.name, ticker, inputs.fiscal_period, price_date, current_price, value_per_share, tuple(steps)
+            self.name, ticker, inputs.fiscal_period, price_date, current_price, value_per_share, tuple(steps),
+            tuple(warnings),
         )
 
 
-def _tax_rate(inputs: DcfInputs) -> tuple[float, Step]:
-    """Income tax / income before taxes over the last 12 months, else the US federal rate."""
+def _tax_rate(inputs: DcfInputs) -> tuple[float, Step, str | None]:
+    """Income tax / income before taxes over the last 12 months, else the US federal rate and a warning."""
     if inputs.income_tax is None or inputs.income_before_taxes is None:
         reason = "income tax or income before taxes not reported"
     else:
         (tax, tax_sum), (pretax, pretax_sum) = inputs.income_tax, inputs.income_before_taxes
         rate = round(tax / pretax, 4) if pretax > 0 else None
         if rate is not None and 0 <= rate <= MAX_TAX_RATE:
-            return rate, Step(TAX_LABEL, rate, f"{m(tax)} (income tax) / {m(pretax)} (income before taxes)", PERCENT)
+            return rate, Step(TAX_LABEL, rate, f"{m(tax)} (income tax) / {m(pretax)} (income before taxes)", PERCENT), None
         reason = f"filed rate {m(tax)} / {m(pretax)} is not between 0% and {MAX_TAX_RATE:.0%}"
-    return STATUTORY_TAX_RATE, Step(TAX_LABEL, STATUTORY_TAX_RATE, f"{STATUTORY_TAX_RATE} (US federal rate): {reason}", PERCENT)
+    return (STATUTORY_TAX_RATE, Step(TAX_LABEL, STATUTORY_TAX_RATE, f"{STATUTORY_TAX_RATE} (US federal rate): {reason}", PERCENT),
+            f"Tax rate assumed at the {STATUTORY_TAX_RATE:.0%} US federal rate: {reason}.")
 
 
 TAX_LABEL = "Tax rate"
 
 
 def _wacc(ticker: str, day, params: Mapping[str, float | None], capm: CapmLookup | None, inputs: DcfInputs,
-          price: float, interest: float, tax_rate: float) -> tuple[float, list[Step]]:
-    """The weighted average cost of capital as of `day`, and the steps that show it."""
-    equity_rate, steps, capm_inputs = equity_cost(ticker, day, params["premium"], capm, "Cost of equity")
+          price: float, interest: float, tax_rate: float) -> tuple[float, list[Step], list[str]]:
+    """The weighted average cost of capital as of `day`, the steps that show it and warnings."""
+    equity_rate, steps, capm_inputs, warning = equity_cost(ticker, day, params["premium"], capm, "Cost of equity")
+    warnings = [warning] if warning else []
     debt = inputs.long_term_debt
     equity = cents(price * inputs.shares_outstanding)
     steps.append(Step("Equity at market value", equity, f"{price} (price) x {m(inputs.shares_outstanding)} (shares)", USD_MILLIONS))
     if debt <= 0:
         steps.append(Step(DISCOUNT_LABEL, equity_rate, "no debt: WACC = cost of equity", PERCENT))
-        return equity_rate, steps
+        return equity_rate, steps, warnings
     measured = round(interest / debt, 4)
     if 0 < measured <= MAX_DEBT_RATE:
         debt_rate, how = measured, f"{m(interest)} (interest) / {m(debt)} (long-term debt)"
     else:
-        reason = f"interest / debt = {m(interest)} / {m(debt)} is not between 0% and {MAX_DEBT_RATE:.0%}"
+        reason = ("interest expense not reported for each of the four quarters" if inputs.interest_expense is None
+                  else f"interest / debt = {m(interest)} / {m(debt)} is not between 0% and {MAX_DEBT_RATE:.0%}")
         if capm_inputs is not None:
             debt_rate = round(capm_inputs.risk_free + DEBT_SPREAD, 4)
             how = f"{capm_inputs.risk_free} (risk-free) + {DEBT_SPREAD} (spread): {reason}"
         else:
             debt_rate, how = equity_rate, f"the cost of equity: {reason}, and no risk-free rate"
+        warnings.append(f"Cost of debt assumed at {debt_rate:.2%}, not measured: {reason}.")
     steps.append(Step("Cost of debt", debt_rate, how, PERCENT))
     rate, formula = market.wacc(equity, debt, equity_rate, debt_rate, tax_rate)
     steps.append(Step(DISCOUNT_LABEL, rate, f"WACC: {formula}", PERCENT))
-    return rate, steps
+    return rate, steps, warnings
 
 
 def read_inputs(financials: pd.DataFrame, fiscal_period: str) -> DcfInputs:

@@ -5,29 +5,39 @@ The method, step by step (names match the code below):
   1. Free cash flow over the last year (trailing twelve months: the latest four reported quarters):
          fcf[0] = operating_cash_flow - capital_expenditures       (each summed over the four quarters)
 
-  2. Project it forward. Growth starts at `growth_rate` and shrinks by `growth_decline` each year:
+  2. Project it forward. Growth starts at `growth_rate` and shrinks by `growth_decline` each year.
+     `growth_rate` left blank is analysts' expected EPS growth for the latest period
+     (services/valuation/base.consensus_growth), else 9%:
          growth_in_year[y] = growth_rate * (1 - growth_decline) ** (y - 1)
          fcf[y]            = fcf[y - 1] * (1 + growth_in_year[y])          for y = 1 .. years
 
   3. Discount each projected year back to today:
          present_value[y] = fcf[y] / (1 + discount_rate) ** y
 
-  4. Terminal value: everything after the last projected year, as a growing perpetuity:
-         terminal_value         = fcf[years] * (1 + terminal_growth) / (discount_rate - terminal_growth)
-         terminal_present_value = terminal_value / (1 + discount_rate) ** years
+  3b. Fade (`fade` years, 0 = none): after the horizon, growth slides in equal steps from the last
+     projected year's rate down to `terminal_growth`, instead of dropping to it at once. With
+     last = years + fade:
+         growth_in_year[years + k] = growth_in_year[years]
+                                     - (growth_in_year[years] - terminal_growth) * k / (fade + 1)   for k = 1 .. fade
+     fcf and present_value as in steps 2 and 3; their present values are shown as one line,
+         post_horizon_present_value = sum(present_value[years + 1 .. last])
+
+  4. Terminal value: everything after the last year (projected or faded), as a growing perpetuity:
+         terminal_value         = fcf[last] * (1 + terminal_growth) / (discount_rate - terminal_growth)
+         terminal_present_value = terminal_value / (1 + discount_rate) ** last
 
   5. Company value and value per share:
          company_value   = sum(present_value) + terminal_present_value + cash - long_term_debt
          value_per_share = company_value / shares_outstanding
 
   6. Alternative ("exit multiple"): replace the terminal value with 12 x the last year's present value:
-         exit_company_value = present_value[years] * 12 + sum(present_value) + cash - long_term_debt
+         exit_company_value = present_value[last] * 12 + sum(present_value) + cash - long_term_debt
 
 Every intermediate amount is rounded to cents, at the same points as listed, so results can be
 reproduced by hand from the step table the model returns.
 
-Cash, debt and shares are as of the period end. Everything starts from reported (trailing) figures,
-not forecasts; the growth rates are the forward-looking assumptions.
+Cash, debt and shares are as of the period end. Everything starts from reported (trailing) figures;
+the growth rates are the forward-looking inputs.
 
 Known flaws, kept until the fix pass (see CLAUDE.md):
   CAPEX-TAGS  the capex line items include non-cash and net-of-proceeds concepts.
@@ -42,9 +52,11 @@ import pandas as pd
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
 from draupnir.models.valuation import SHARES_MILLIONS, USD_MILLIONS, Step, ValuationResult
-from draupnir.services.valuation.base import PriceLookup, ValuationModel, cents, millions as m, parse_data_date, period_end
+from draupnir.services.valuation.base import (ConsensusLookup, PriceLookup, ValuationModel, cents, consensus_growth,
+                                             growth_step, millions as m, parse_data_date, period_end)
 
 EXIT_MULTIPLE = 12
+FALLBACK_GROWTH = 0.09       # year-1 growth when none is given and analysts give none
 QUARTERS_PER_YEAR = 4
 MAX_YEAR_SPAN_DAYS = 300   # first to last end date of four consecutive quarters is ~273 days
 
@@ -105,13 +117,14 @@ class DcfModel(ValuationModel):
     name = "dcf"
     label = "Discounted Cash Flow"
 
-    def default_params(self) -> dict[str, float]:
+    def default_params(self) -> dict[str, float | None]:
         return {
             "years": 5,               # projection horizon
-            "growth": 0.09,           # free cash flow growth in year 1
+            "growth": None,           # free cash flow growth in year 1; None = analysts' consensus, else 9%
             "decline": 0.05,          # each later year's growth is this fraction lower than the year before
             "discount": 0.09,         # required annual return
             "terminal_growth": 0.025, # growth forever after the horizon; must be below `discount`
+            "fade": 0,                # years after the horizon over which growth slides to terminal_growth
         }
 
     def calculate(
@@ -120,19 +133,27 @@ class DcfModel(ValuationModel):
         fiscal_period: str,
         financials: pd.DataFrame,
         price: PriceLookup,
-        params: Mapping[str, float],
+        params: Mapping[str, float | None],
+        consensus: ConsensusLookup | None = None,
     ) -> ValuationResult:
         years = int(params["years"])
-        growth_rate = params["growth"]
         growth_decline = params["decline"]
         discount_rate = params["discount"]
         terminal_growth = params["terminal_growth"]
+        fade = int(params["fade"])
         if years < 1:
             raise AnalysisError("Project at least one year.")
+        if fade < 0:
+            raise AnalysisError("Fade years cannot be negative.")
         if discount_rate <= terminal_growth:
             raise AnalysisError("The discount rate must exceed the terminal growth rate.")
 
         inputs = read_inputs(financials, fiscal_period)
+        growth_rate, how = params["growth"], "given"
+        if growth_rate is None:
+            growth_rate, how = consensus_growth(ticker, financials, inputs.period_end, consensus)
+            if growth_rate is None:
+                growth_rate, how = FALLBACK_GROWTH, f"{FALLBACK_GROWTH} (default): {how}"
         price_date = parse_data_date(inputs.period_end)
         current_price = cents(price(ticker, price_date))
         steps = [
@@ -141,6 +162,7 @@ class DcfModel(ValuationModel):
             Step("Operating cash flow, last 12 months", inputs.operating_cash_flow, inputs.ttm_formulas[0], USD_MILLIONS),
             Step("Capital expenditures, last 12 months", inputs.capital_expenditures, inputs.ttm_formulas[1], USD_MILLIONS),
             Step("Shares outstanding", inputs.shares_outstanding, unit=SHARES_MILLIONS),
+            growth_step(growth_rate, how),
         ]
 
         # Step 1: trailing-twelve-month free cash flow.
@@ -149,6 +171,7 @@ class DcfModel(ValuationModel):
 
         # Steps 2 and 3: grow, then discount, each projected year.
         present_values = []
+        growth_in_year = growth_rate
         for year in range(1, years + 1):
             growth_in_year = growth_rate * (1 - growth_decline) ** (year - 1)
             previous_fcf = fcf
@@ -161,15 +184,33 @@ class DcfModel(ValuationModel):
             ))
             steps.append(Step(f"Year {year} present value", present_value, f"{m(fcf)} / (1 + {discount_rate})^{year}", USD_MILLIONS))
 
+        # Step 3b: fade years, growth sliding to the terminal rate; one line for their present values.
+        last = years + fade
+        last_growth = growth_in_year
+        fade_rates, fade_values = [], []
+        for k in range(1, fade + 1):
+            growth_in_year = round(last_growth - (last_growth - terminal_growth) * k / (fade + 1), 6)
+            fcf = cents(fcf * (1 + growth_in_year))
+            fade_rates.append(growth_in_year)
+            fade_values.append(cents(fcf / (1 + discount_rate) ** (years + k)))
+        if fade:
+            present_values.extend(fade_values)
+            steps.append(Step(
+                f"Post year {years} present value", cents(sum(fade_values)),
+                f"{' + '.join(m(v) for v in fade_values)} (years {years + 1}-{last}: growth "
+                f"{', '.join(f'{r:.2%}' for r in fade_rates)}, sliding from {last_growth:.2%} to {terminal_growth:.2%}; "
+                f"year {last} free cash flow {m(fcf)})", USD_MILLIONS,
+            ))
+
         # Step 4: terminal value.
         terminal_value = cents(fcf * (1 + terminal_growth) / (discount_rate - terminal_growth))
-        # Discounted over `years` periods, like the last projected year it grows from.
-        terminal_present_value = cents(terminal_value / (1 + discount_rate) ** years)
+        # Discounted over `last` periods, like the last year it grows from.
+        terminal_present_value = cents(terminal_value / (1 + discount_rate) ** last)
         steps.append(Step(
             "Terminal value", terminal_value,
             f"{m(fcf)} * (1 + {terminal_growth}) / ({discount_rate} - {terminal_growth})", USD_MILLIONS,
         ))
-        steps.append(Step("Terminal present value", terminal_present_value, f"{m(terminal_value)} / (1 + {discount_rate})^{years}", USD_MILLIONS))
+        steps.append(Step("Terminal present value", terminal_present_value, f"{m(terminal_value)} / (1 + {discount_rate})^{last}", USD_MILLIONS))
 
         # Step 5: company value and value per share.
         sum_present_values = cents(sum(present_values) + terminal_present_value)
@@ -190,7 +231,7 @@ class DcfModel(ValuationModel):
         )
         steps.append(Step(
             "Company value, exit multiple", exit_company_value,
-            f"{m(exit_terminal_value)} (year {years} present value x {EXIT_MULTIPLE}) + {m(sum_projected_present_values)}"
+            f"{m(exit_terminal_value)} (year {last} present value x {EXIT_MULTIPLE}) + {m(sum_projected_present_values)}"
             f" (present values) + {m(inputs.cash)} (cash) - {m(inputs.long_term_debt)} (debt)", USD_MILLIONS,
         ))
         steps.append(Step(

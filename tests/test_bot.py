@@ -132,3 +132,59 @@ def test_compare_two_chosen_tickers():
     assert "KEURIG DR PEPPER INC" in reply and "chosen for comparison" in reply and "PEPSICO INC" not in reply
     assert "Usage" in respond(compare_sources(), "!compare")[0].description
     assert "ZZZ" in respond(compare_sources(), "!compare zzz")[0].description
+
+
+def test_email_sends_every_report_card():
+    from dataclasses import replace
+
+    sent = []
+    reply = text(respond(replace(compare_sources(), send_email=lambda *message: sent.append(message)), "!email ko"))
+    assert "sent by email" in reply
+    (subject, plain, html, to), = sent
+    assert to is None
+    assert subject == "Draupnir report: COCA COLA CO (KO)"
+    for part in (plain, html):
+        assert all(title in part for title in ("Discounted Cash Flow", "Graham rating", "Key ratios", "PEPSICO INC"))
+    assert "**" not in plain and "```" not in plain
+    assert "<pre" in html and "<b>" in html and "**" not in html and "```" not in html
+
+
+def test_email_failures_are_messages():
+    from dataclasses import replace
+
+    assert "not set up" in respond(sources(), "!email abc")[0].description
+    def refuse(*message):
+        raise AnalysisError("Email is not set up: add DRAUPNIR_EMAIL_TO to .env (see .env.example).")
+    assert "DRAUPNIR_EMAIL_TO" in respond(replace(sources(), send_email=refuse), "!email abc")[0].description
+    sent = []
+    assert "ZZZ" in respond(replace(sources(), send_email=lambda *m: sent.append(m)), "!email zzz")[0].description
+    assert not sent
+    assert "one address" in respond(replace(sources(), send_email=lambda *m: sent.append(m)),
+                                    "!email ko someone@x.com\nBcc: other@y.com")[0].description
+    assert "not an email address" in respond(replace(sources(), send_email=lambda *m: sent.append(m)),
+                                             "!email ko nobody")[0].description
+    assert "one address" in respond(replace(sources(), send_email=lambda *m: sent.append(m)),
+                                    "!email ko a@x.com b@y.com")[0].description
+    assert not sent
+
+
+def test_email_to_given_address():
+    from dataclasses import replace
+
+    sent = []
+    reply = text(respond(replace(compare_sources(), send_email=lambda *message: sent.append(message)),
+                         "!email ko friend@example.com"))
+    assert "sent by email to friend@example.com" in reply
+    assert sent[0][3] == "friend@example.com"
+
+
+def test_summary_and_ratios_show_analysts_consensus():
+    from dataclasses import replace
+
+    from draupnir.models.valuation import EpsConsensus
+    with_estimates = replace(sources(), consensus=lambda t: EpsConsensus(2.00, 2.42, 12, this_year_eps=2.20))
+    for command in ("!summary abc", "!ratios abc", "!ratios abc graham"):
+        reply = text(respond(with_estimates, command))
+        assert "Analysts' consensus · 12 analysts" in reply and "**$2.20** this FY · **$2.42** next FY" in reply
+        assert "**10.0%** (a year, last FY to next FY)" in reply and "forward P/E **" in reply
+    assert "no analyst estimates on this bot" in text(respond(sources(), "!summary abc"))

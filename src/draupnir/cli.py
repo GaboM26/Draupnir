@@ -68,16 +68,33 @@ def _web_app(services: _Services):
 
     return create_app(services.store, price=yahoo.closing_price, quote=yahoo.latest_price,
                       listing=yahoo.listing_history, tickers=services.sec.tickers, industry=services.industry,
-                      warrant_price=yahoo.warrant_price, industry_companies=yahoo.industry_companies)
+                      warrant_price=yahoo.warrant_price, industry_companies=yahoo.industry_companies,
+                      consensus=yahoo.eps_consensus)
 
 
-def _bot_client(services: _Services, users: frozenset[int]):
+def _mailer(settings: Settings):
+    """`!email`'s sender; when email is not set up, one that says which settings are missing."""
+    from draupnir.clients import mail
+
+    try:
+        email = settings.require_email()
+    except RuntimeError as exc:
+        reason = str(exc)
+
+        def not_set_up(subject: str, text: str, html: str, to: str | None) -> None:
+            raise AnalysisError(reason)
+        return not_set_up
+    return lambda subject, text, html, to: mail.send(email, subject, text, html, to)
+
+
+def _bot_client(services: _Services, settings: Settings, users: frozenset[int]):
     from draupnir import bot
     from draupnir.clients import yahoo
 
     sources = bot.Sources(services.store, price=yahoo.closing_price, quote=yahoo.latest_price,
                           listing=yahoo.listing_history, industry=services.industry,
-                          warrant_price=yahoo.warrant_price, industry_companies=yahoo.industry_companies)
+                          warrant_price=yahoo.warrant_price, industry_companies=yahoo.industry_companies,
+                          consensus=yahoo.eps_consensus, send_email=_mailer(settings))
     return bot.create_client(sources, users)
 
 
@@ -89,7 +106,7 @@ def _serve(args: argparse.Namespace) -> int:
 def _discord(args: argparse.Namespace) -> int:
     settings = load_settings()
     token, users = settings.require_discord()
-    _bot_client(_services(settings), users).run(token, log_handler=None)   # logging is set up in main()
+    _bot_client(_services(settings), settings, users).run(token, log_handler=None)   # logging is set up in main()
     return 0
 
 
@@ -102,7 +119,7 @@ def _all(args: argparse.Namespace) -> int:
     app = _web_app(services)
     threading.Thread(target=app.run, kwargs={"host": "127.0.0.1", "port": args.port, "use_reloader": False},
                      name="web", daemon=True).start()
-    _bot_client(services, users).run(token, log_handler=None)
+    _bot_client(services, settings, users).run(token, log_handler=None)
     return 0
 
 
@@ -115,7 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--debug", action="store_true")
     serve.set_defaults(handler=_serve)
 
-    discord = commands.add_parser("discord", help="run the Discord bot (!summary, !compare, !dcf, !pe, !ratios, !graham, !help)")
+    discord = commands.add_parser("discord", help="run the Discord bot (!summary, !compare, !dcf, !pe, !ratios, !graham, !email, !help)")
     discord.set_defaults(handler=_discord)
 
     both = commands.add_parser("all", help="run the web UI and the Discord bot together, sharing one cache")

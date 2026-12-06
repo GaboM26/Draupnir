@@ -50,6 +50,7 @@ practitioner conventions; <strong>Graham evaluation</strong> against Benjamin Gr
     {%- elif ind.state == 'loading' %}{{ ind.message }}… this page refreshes itself until the medians are in.
     {%- else %}No industry comparison: {{ ind.message }}{% endif %}</dd>{% endif %}
 </dl>
+{% include "_consensus.html" %}
 {% for group in report.groups %}
 <h3>{{ group.name }}</h3>
 <div class="scroll"><table>

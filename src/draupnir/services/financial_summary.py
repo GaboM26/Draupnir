@@ -42,10 +42,12 @@ from datetime import date
 import pandas as pd
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.financial_summary import (COUNT, GROWTH, GROWTH_SECTION, MULTIPLE, PERCENT, PRICE, RATIOS,
+from draupnir.models.financial_summary import (CONSENSUS_SECTION, COUNT, GROWTH, GROWTH_SECTION, MULTIPLE, PERCENT, PRICE, RATIOS,
                                                USD, YEAR, Comparison, FinancialSummary, Figure)
 from draupnir.models.graham import ListingHistory
+from draupnir.models.valuation import EpsConsensus
 from draupnir.services import graham, ratios
+from draupnir.services.valuation.base import expected_eps_growth
 
 PREFERRED = ("Preferred Stock (Outstanding)", "Preferred Stock")                         # BS
 PREFERRED_DIVIDENDS = ("Preferred Dividends", "Preferred Dividends Declared",
@@ -59,7 +61,10 @@ NONE_REPORTED = "none reported"
 
 def summarize(ticker: str, company_name: str, financials: pd.DataFrame, price: float, price_date: date,
               listing: ListingHistory | None = None,
-              warrant_price: graham.WarrantLookup | None = None) -> FinancialSummary:
+              warrant_price: graham.WarrantLookup | None = None,
+              consensus: EpsConsensus | str | None = None) -> FinancialSummary:
+    """Graham's chapter 18 figures. `consensus` (analysts' estimates, or why there are none) adds their
+    section; None leaves it out."""
     annual = graham.AnnualFigures(financials)
     t = annual.latest_year
     notes: list[str] = []
@@ -164,7 +169,33 @@ def summarize(ticker: str, company_name: str, financials: pd.DataFrame, price: f
         *(Figure(f"growth_{back}", f"FY{t} versus FY{t - back}", _growth(eps.get(t), eps.get(t - back)), GROWTH,
                  GROWTH_SECTION, note=_growth_note(eps.get(t), eps.get(t - back))) for back in GROWTH_YEARS),
     ]
+    if consensus is not None:
+        figures += consensus_figures(consensus, price)
     return FinancialSummary(ticker, company_name, t, price_date, tuple(figures), tuple(notes))
+
+
+def consensus_figures(consensus: EpsConsensus | str, price: float | None) -> list[Figure]:
+    """Analysts' EPS estimates, their expected growth and the forward P/E at `price`; every row empty,
+    noting why, when `consensus` is the reason there are no estimates."""
+    if isinstance(consensus, str):
+        why = consensus
+        return [Figure(key, label, None, kind, CONSENSUS_SECTION, note=why) for key, label, kind in CONSENSUS_ROWS]
+    growth, how = expected_eps_growth(consensus)
+    values = {
+        "eps_this_year": (consensus.this_year_eps, "current FY"),
+        "eps_next_year": (consensus.next_year_eps, f"next FY, {consensus.analysts} analysts"),
+        "expected_growth": (growth, "a year, five-year rate" if consensus.long_term_growth is not None
+                            else "a year, last FY to next FY" if growth is not None else "a loss"),
+        "forward_pe": (_positive_base(price, consensus.next_year_eps), "on next FY"),
+    }
+    return [Figure(key, label, values[key][0], kind, CONSENSUS_SECTION, note=values[key][1])
+            for key, label, kind in CONSENSUS_ROWS]
+
+
+CONSENSUS_ROWS = (("eps_this_year", "EPS estimate, current year", PRICE),
+                  ("eps_next_year", "EPS estimate, next year", PRICE),
+                  ("expected_growth", "Expected EPS growth", PERCENT),
+                  ("forward_pe", "Forward P/E", MULTIPLE))
 
 
 def rows(summaries: list[FinancialSummary]) -> list[tuple[Figure, list[Figure]]]:

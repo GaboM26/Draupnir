@@ -4,12 +4,13 @@
 Graham rating's price tests use it); `splits` lets ingest restate SEC per-share figures to today's share basis; `listing_history` gives the Graham rating its dividend record and first trading day;
 `industry_peers` gives the ratios page its industry and peers, `industry_companies` the financial
 summary its related company; `warrant_price` prices a listed warrant
-for Graham's warrant adjustment. Services
+for Graham's warrant adjustment; `eps_consensus` gives the valuation models analysts' expected growth. Services
 never import this module; the CLI wires these functions in.
 """
 
 import functools
 import logging
+import math
 import time
 from datetime import date, timedelta
 
@@ -17,6 +18,7 @@ import yfinance as yf
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.graham import ListingHistory
+from draupnir.models.valuation import EpsConsensus
 
 log = logging.getLogger(__name__)
 
@@ -159,3 +161,35 @@ def _warrant_price(ticker: str, _time_bucket: int) -> tuple[str, float, date]:
 def _name(symbol: str) -> str | None:
     info = yf.Ticker(symbol).info
     return info.get("longName") or info.get("shortName")
+
+
+ESTIMATE_CACHE_SECONDS = 60 * 60
+
+
+def eps_consensus(ticker: str) -> EpsConsensus:
+    """Analysts' average EPS estimates for `ticker`. Cached for an hour."""
+    return _eps_consensus(ticker.upper(), int(time.time() // ESTIMATE_CACHE_SECONDS))
+
+
+@functools.lru_cache(maxsize=256)
+def _eps_consensus(ticker: str, _time_bucket: int) -> EpsConsensus:
+    try:
+        record = yf.Ticker(_symbol(ticker))
+        estimates, growth = record.earnings_estimate, record.growth_estimates
+    except Exception as exc:  # yfinance raises many types for network and parsing failures
+        raise AnalysisError(f"Yahoo Finance analyst estimates for {ticker} are unavailable: {exc}") from exc
+    try:
+        this_year, next_year = estimates.loc["0y"], estimates.loc["+1y"]
+        last_eps, next_eps = float(this_year["yearAgoEps"]), float(next_year["avg"])
+        analysts = int(next_year["numberOfAnalysts"])
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise AnalysisError(f"Yahoo Finance has no analyst EPS estimates for {ticker}.") from None
+    if math.isnan(last_eps) or math.isnan(next_eps):
+        raise AnalysisError(f"Yahoo Finance has no analyst EPS estimates for {ticker}.")
+    try:
+        long_term = float(growth.loc["LTG", "stockTrend"])
+    except (AttributeError, KeyError, TypeError, ValueError):
+        long_term = math.nan
+    this_eps = float(this_year["avg"])
+    return EpsConsensus(last_eps, next_eps, analysts, None if math.isnan(long_term) else long_term,
+                        None if math.isnan(this_eps) else this_eps)

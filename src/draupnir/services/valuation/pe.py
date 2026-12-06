@@ -17,9 +17,12 @@ code below):
      on the same number of years as step 1. Quarters whose average EPS is zero or less, or without
      enough consecutive quarters behind them, are skipped.
 
-  3. EPS growth. Given as a parameter, or, when left blank, from the company's history as Graham
-     measured it: annual (10-K) diluted EPS, three-year averages at both ends of ten fiscal years,
-     t being the latest fiscal year ending by the period end:
+  3. EPS growth. Given as a parameter, or, when left blank, analysts' expected EPS growth for the
+     latest period (services/valuation/base.consensus_growth: their five-year rate, else next fiscal
+     year's estimate against the last reported year, annualized), held between 0% and 20%. For a past
+     period, or with no usable estimate, from the company's history as Graham measured it: annual
+     (10-K) diluted EPS, three-year averages at both ends of ten fiscal years, t being the latest
+     fiscal year ending by the period end:
          growth_rate = (average EPS FY t-2..t / average EPS FY t-9..t-7) ** (1/7) - 1
      (the two windows are centred seven years apart), held between 0% and 20%: past growth rarely
      lasts, and Graham warned against projecting high rates. When it cannot be measured (a fiscal
@@ -36,8 +39,8 @@ code below):
 Every intermediate amount is rounded to cents (the growth rate to 0.01%), at the same points as
 listed, so results can be reproduced by hand from the step table the model returns.
 
-Earnings are reported figures from SEC filings, restated for stock splits (services/ingest.py), not
-analysts' forward estimates; the growth rate is the forward-looking assumption.
+Earnings and the P/E history are reported figures from SEC filings, restated for stock splits
+(services/ingest.py); the growth rate is the forward-looking input.
 """
 
 from collections.abc import Mapping
@@ -48,13 +51,13 @@ import pandas as pd
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
 from draupnir.models.valuation import Step, ValuationResult
-from draupnir.services.valuation.base import PriceLookup, ValuationModel, cents, parse_data_date, period_end
+from draupnir.services.valuation.base import (ConsensusLookup, PriceLookup, ValuationModel, cents, consensus_growth,
+                                             growth_step, held, parse_data_date, period_end)
 
 EPS_DILUTED = "EPS (Diluted)"   # income statement line, by display name (services/tag_map.csv)
 AVERAGE_YEARS = 3               # Graham's average earnings
 HISTORY_YEARS = 5               # how far back step 2 looks
 GROWTH_SPAN_YEARS = 7           # centres of the three-year windows ten years apart
-GROWTH_LIMITS = (0.0, 0.20)
 FALLBACK_GROWTH = 0.09
 QUARTERS_PER_YEAR = 4
 MAX_YEAR_SPAN_DAYS = 300        # first to last end date of four consecutive quarters is ~273 days
@@ -68,7 +71,7 @@ class PeModel(ValuationModel):
     def default_params(self) -> dict[str, float | None]:
         return {
             "years": 5,         # projection horizon
-            "growth": None,     # annual EPS growth; None = from the company's history (step 3)
+            "growth": None,     # annual EPS growth; None = analysts' consensus, else history (step 3)
             "discount": 0.09,   # required annual return
         }
 
@@ -79,6 +82,7 @@ class PeModel(ValuationModel):
         financials: pd.DataFrame,
         price: PriceLookup,
         params: Mapping[str, float | None],
+        consensus: ConsensusLookup | None = None,
     ) -> ValuationResult:
         years = int(params["years"])
         discount_rate = params["discount"]
@@ -123,8 +127,11 @@ class PeModel(ValuationModel):
 
         # Step 3: growth rate.
         if params["growth"] is None:
-            growth_rate, growth_step = historical_growth(financials, end)
-            steps.append(growth_step)
+            growth_rate, how = consensus_growth(ticker, financials, end, consensus)
+            if growth_rate is None:
+                growth_rate, history = historical_growth(financials, end)
+                how = f"{history.formula} (history used: {how})"
+            steps.append(growth_step(growth_rate, how))
         else:
             growth_rate = params["growth"]
 
@@ -209,17 +216,13 @@ def measured_growth(financials: pd.DataFrame, end: str) -> tuple[float | None, s
 
 
 def historical_growth(financials: pd.DataFrame, end: str) -> tuple[float, Step]:
-    """Step 3's growth rate and the step showing it: the measured rate held to GROWTH_LIMITS, or
+    """Step 3's historical growth rate and the step showing it: the measured rate held to GROWTH_LIMITS, or
     FALLBACK_GROWTH when it cannot be measured."""
-    label = "EPS growth rate"
     measured, how = measured_growth(financials, end)
     if measured is None:
-        return FALLBACK_GROWTH, Step(label, FALLBACK_GROWTH, f"{FALLBACK_GROWTH} (default): {how}")
-    low, high = GROWTH_LIMITS
-    rate = min(max(measured, low), high)
-    if rate != measured:
-        how += f" = {measured}, held to {low}-{high}"
-    return rate, Step(label, rate, how)
+        return FALLBACK_GROWTH, growth_step(FALLBACK_GROWTH, f"{FALLBACK_GROWTH} (default): {how}")
+    rate, how = held(measured, how)
+    return rate, growth_step(rate, how)
 
 
 def _years(n: int) -> str:

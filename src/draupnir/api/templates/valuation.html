@@ -7,15 +7,19 @@
   <label>Fiscal period <input name="period" value="{{ form.period }}" pattern="\d{4}Q[1-4]" placeholder="latest"></label>
   {% for key in params %}
     {% if params[key] is none %}
-    <label>{{ key|replace('_', ' ')|capitalize }} <input name="{{ key }}" value="{{ form[key] }}" inputmode="decimal" placeholder="from history"></label>
+    <label>{{ key|replace('_', ' ')|capitalize }} <input name="{{ key }}" value="{{ form[key] }}" inputmode="decimal" placeholder="{{ 'analysts\' consensus' if key == 'growth' else 'from history' }}"></label>
     {% else %}
     <label>{{ key|replace('_', ' ')|capitalize }} <input name="{{ key }}" value="{{ form[key] }}" inputmode="decimal" required></label>
     {% endif %}
   {% endfor %}
   <button type="submit">Value</button>
 </form>
-<p class="hint">Rates are fractions (0.09 = 9%). Years is the projection horizon. A field left blank
-("from history") is worked out from the company's own past figures, shown in the steps.</p>
+<p class="hint">Rates are fractions (0.09 = 9%). Years is the projection horizon. Growth left blank is
+analysts' expected EPS growth (Yahoo Finance consensus, held to 0-20%) when valuing the latest period;
+for a past period, or a company analysts do not cover, it comes from the company's own history (P/E) or
+is 9% (DCF). The steps show which was used. Type a rate to override it.
+{% if model.name == "dcf" %}Fade (DCF) is how many years after the horizon growth takes to slide down to the terminal rate;
+0 drops it there at once.{% endif %}</p>
 {% if result %}
 <h2>{{ company.name }} ({{ result.ticker|upper }}), {{ result.fiscal_period }}</h2>
 {% include "_industry.html" %}
@@ -33,13 +37,13 @@
   <thead><tr><th>Step</th><th class="num">Value</th><th>Unit</th><th>Calculation</th></tr></thead>
   <tbody>
   {% for step in result.steps %}
-    <tr><td>{{ step.label }}</td><td class="num">{{ ('{:,.1f}' if step.unit else '{:,.2f}').format(step.shown_value) }}</td>
+    <tr><td>{{ step.label }}</td><td class="num">{{ ('{:,.1f}' if step.in_millions else '{:,.2f}').format(step.shown_value) }}</td>
       <td>{{ step.unit or '' }}</td><td class="formula">{{ step.formula }}</td></tr>
   {% endfor %}
   </tbody>
 </table></div>
-<p class="hint">Based on <strong>reported</strong> figures from SEC filings, not analysts' forward estimates.
-The growth rate is the only forward-looking input. Per-share figures are restated for stock splits, so
+<p class="hint">Based on <strong>reported</strong> figures from SEC filings; the growth rate (analysts'
+consensus by default) is the only forward-looking input. Per-share figures are restated for stock splits, so
 they match the (split-adjusted) market prices.</p>
 {% endif %}
 {% endblock %}

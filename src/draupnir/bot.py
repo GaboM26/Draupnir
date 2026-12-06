@@ -7,6 +7,7 @@
     !graham TICKER
     !summary TICKER
     !compare TICKER [TICKER]                The Intelligent Investor's chapter 18 table, side by side
+    !email TICKER [ADDRESS]                 all of the above for TICKER as one email (default: DRAUPNIR_EMAIL_TO)
     !help
 
 Answers only the Discord user IDs it is given. Commands run the same services as the web UI, in
@@ -15,7 +16,9 @@ this process, on a worker thread (the first command for a company waits ~2-3 s f
 """
 
 import asyncio
+import html
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date
@@ -27,9 +30,9 @@ from draupnir.models.errors import AnalysisError
 from draupnir.models.ratios import LOADING, PERCENT, READY, USD, IndustryComparison
 from draupnir.models import financial_summary as fs
 from draupnir.models.graham import Criterion, GrahamCategory, GrahamRating, Outcome, WarrantAdjustment
-from draupnir.models.valuation import Step, ValuationResult, verdict
+from draupnir.models.valuation import PERCENT, EpsConsensus, Step, ValuationResult, verdict
 from draupnir.services import financial_summary, graham, peers, ratios, storage
-from draupnir.services.valuation import MODELS, PriceLookup, QuoteLookup, ValuationModel
+from draupnir.services.valuation import ConsensusLookup, MODELS, PriceLookup, QuoteLookup, ValuationModel
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +62,8 @@ class Sources:
     industry: peers.IndustryMedians | None = None
     warrant_price: graham.WarrantLookup | None = None
     industry_companies: IndustryCompanies | None = None
+    consensus: ConsensusLookup | None = None   # analysts' estimates: the models' default growth
+    send_email: Callable[[str, str, str, str | None], None] | None = None   # (subject, text, html, to or None = default); AnalysisError on failure
 
 
 @dataclass(frozen=True)
@@ -104,7 +109,8 @@ def _valuation(model: ValuationModel, sources: Sources, args: list[str]) -> tupl
         given[key.lower()] = value
     params = model.parse_params(given)
     data = _company(sources, ticker)
-    result = model.calculate(ticker, period or data.latest_period, data.financials, sources.price, params)
+    result = model.calculate(ticker, period or data.latest_period, data.financials, sources.price, params,
+                             sources.consensus)
     return result, data.company
 
 
@@ -122,7 +128,8 @@ def _valuation_embed(model: ValuationModel) -> Callable[[Sources, list[str]], di
         embed.add_field(name="Price at period end",
                         value=f"${result.current_price:,.2f} · {result.price_date}\n{_mark(result.intrinsic_value, result.current_price)} {result.verdict}")
         _add_table(embed, "Calculation", result.steps)
-        embed.set_footer(text=f"{FOOTER} · reported figures; m = millions · per-share figures on today's share basis")
+        embed.set_footer(text=f"{FOOTER} · reported figures; growth: analysts' consensus unless given · m = millions "
+                              "· per-share figures on today's share basis")
         return _fit(embed)
     return build
 
@@ -144,7 +151,9 @@ def _add_table(embed: discord.Embed, name: str, steps: tuple[Step, ...]) -> None
 
 
 def _amount(step: Step) -> str:
-    if step.unit:   # company-wide amount, shown in millions
+    if step.unit == PERCENT:
+        return f"{step.shown_value:.2f}%"
+    if step.in_millions:   # company-wide amount, shown in millions
         prefix = "$" if step.unit.startswith("USD") else ""
         return f"{prefix}{step.shown_value:,.0f}m"
     return f"{step.shown_value:,.2f}"
@@ -250,6 +259,7 @@ def ratios_embed(sources: Sources, args: list[str]) -> discord.Embed:
                           for name, text, median, mark, benchmark in rows)
         header = f"{'':<{width}} {'value':>8} {'industry':>8}\n" if medians else ""
         embed.add_field(name=f"{GROUP_MARK.get(group.name, '')} {group.name}", value=f"```\n{header}{table}\n```", inline=False)
+    _add_consensus(embed, sources, ticker, price)
     missing = [f"{r.name}: {r.missing}" for g in report.groups for r in g.ratios if r.value is None]
     if missing or report.notes:
         _add_lines(embed, "Notes", [f"-# {line}" for line in [*report.notes, *missing]])
@@ -384,6 +394,7 @@ def summary_embed(sources: Sources, args: list[str]) -> discord.Embed:
                      + (f" · {r.benchmark}" if r.benchmark else "")
                      for name in SUMMARY_RATIOS if (r := by_name.get(name))]
             embed.add_field(name="Key ratios", value="\n".join(lines), inline=False)
+    _add_consensus(embed, sources, ticker, quote.price)
     try:
         rating, _, _ = _graham(sources, ticker)
     except AnalysisError as exc:
@@ -401,6 +412,8 @@ def summary_embed(sources: Sources, args: list[str]) -> discord.Embed:
 COMPARE_LABEL_WIDTH = 26
 COMPARE_VALUE_WIDTH = 11
 SHORT_LABELS = {  # labels too long for a phone-width table
+    "eps_this_year": "EPS est., current year",
+    "eps_next_year": "EPS est., next year",
     "shares_converted": "Shares if pref. converted",
     "warrants": "Market value of warrants",
     "common_and_warrants": "Common + warrants",
@@ -446,7 +459,32 @@ def _financial_summary(sources: Sources, ticker: str) -> fs.FinancialSummary:
     except AnalysisError:
         listing = None          # "dividends since" falls back to SEC's fiscal years
     return financial_summary.summarize(ticker, data.company["name"], data.financials, price, day, listing,
-                                       sources.warrant_price)
+                                       sources.warrant_price, _consensus(sources, ticker))
+
+
+def _consensus(sources: Sources, ticker: str) -> EpsConsensus | str:
+    """Analysts' EPS estimates for `ticker`, or why there are none."""
+    if sources.consensus is None:
+        return "no analyst estimates on this bot"
+    try:
+        return sources.consensus(ticker)
+    except AnalysisError as exc:
+        return str(exc)
+
+
+def _add_consensus(embed: discord.Embed, sources: Sources, ticker: str, price: float | None) -> None:
+    """An "Analysts' consensus" field: EPS estimates, expected growth (unheld) and forward P/E."""
+    estimate = _consensus(sources, ticker)
+    if isinstance(estimate, str):
+        embed.add_field(name="Analysts' consensus", value=f"❔ {estimate}", inline=False)
+        return
+    f = {figure.key: figure for figure in financial_summary.consensus_figures(estimate, price)}
+    growth = f["expected_growth"]
+    embed.add_field(name=f"🔭 Analysts' consensus · {estimate.analysts} analysts", inline=False, value=(
+        f"EPS est. **{_figure_text(f['eps_this_year'])}** this FY · **{_figure_text(f['eps_next_year'])}** next FY\n"
+        f"Expected EPS growth **{_figure_text(growth)}** ({growth.note}) · "
+        f"forward P/E **{_figure_text(f['forward_pe'])}**\n"
+        "-# Yahoo Finance; analysts count EPS before one-off items"))
 
 
 def _compare_table(columns: tuple[fs.FinancialSummary, ...]) -> str:
@@ -486,6 +524,98 @@ def _figure_text(figure: fs.Figure) -> str:
     return f"{value:g}"
 
 
+# ---- !email ------------------------------------------------------------------------------------
+
+EMAIL_COMMANDS = ("!summary", "!dcf", "!pe", "!graham", "!ratios", "!compare")
+EMAIL_ADDRESS = re.compile(r"[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[^@\s,;<>\".]+")   # one plain address, no display name
+
+
+def email_embed(sources: Sources, args: list[str]) -> discord.Embed:
+    """Every report card for TICKER, sent as one email (HTML with a plain-text part) to ADDRESS or the default."""
+    ticker = _ticker(args, "!email TICKER [ADDRESS]")
+    if len(args) > 2:
+        raise AnalysisError("Usage: `!email TICKER [ADDRESS]` (one address)")
+    to = args[1] if len(args) == 2 else None
+    if to is not None and not EMAIL_ADDRESS.fullmatch(to):
+        raise AnalysisError(f"`{to}` is not an email address.")
+    if sources.send_email is None:
+        raise AnalysisError("Email is not set up on this bot.")
+    company = _company(sources, ticker).company     # unknown ticker: fail before anything else
+    if sources.industry is not None:                # an email cannot be edited later: wait for the medians
+        sources.industry.wait(ticker, INDUSTRY_WAIT_SECONDS)
+    sections = [(command, respond(sources, f"{command} {ticker}") or []) for command in EMAIL_COMMANDS]
+    subject = f"Draupnir report: {company['name']} ({ticker.upper()})"
+    sources.send_email(subject, _email_text(subject, sections), _email_html(subject, sections), to)
+    where = f" to {to}" if to else ""
+    return discord.Embed(description=f"📧 Report for {ticker.upper()} sent by email{where}.", colour=discord.Colour.green())
+
+
+def _email_text(subject: str, sections: list[tuple[str, list[discord.Embed]]]) -> str:
+    parts = [subject, "=" * len(subject)]
+    for _, cards in sections:
+        for card in cards:
+            parts.append(_markdown_text("\n".join(_card_lines(card))))
+    return "\n\n".join(parts) + f"\n\n-- \n{FOOTER}\n"
+
+
+def _card_lines(card: discord.Embed) -> list[str]:
+    lines = [part for part in (card.author.name, card.title, card.description) if part]
+    if lines:
+        lines.append("-" * 40)
+    for f in card.fields:
+        lines += [f"{f.name}:" if f.name.strip("\u200b") else "", f.value]
+    if card.footer.text:
+        lines.append(f"({card.footer.text})")
+    return lines
+
+
+def _markdown_text(text: str) -> str:
+    """Discord markdown dropped for the plain-text part: ``` fence lines, **, `, and "-# " prefixes."""
+    text = re.sub(r"^```[a-z]*$\n?", "", text, flags=re.M)
+    text = re.sub(r"^-# ", "", text, flags=re.M)
+    return text.replace("**", "").replace("`", "")
+
+
+def _email_html(subject: str, sections: list[tuple[str, list[discord.Embed]]]) -> str:
+    cards = "".join(_card_html(card) for _, cs in sections for card in cs)
+    return (f'<!DOCTYPE html><html><body style="font-family:Arial,sans-serif;max-width:760px;margin:auto">'
+            f"<h1 style=\"font-size:20px\">{html.escape(subject)}</h1>{cards}"
+            f'<p style="color:#888;font-size:12px">{html.escape(FOOTER)}</p></body></html>')
+
+
+def _card_html(card: discord.Embed) -> str:
+    colour = f"#{card.colour.value:06x}" if card.colour else "#ccc"
+    out = [f'<div style="border-left:4px solid {colour};padding:8px 12px;margin:16px 0;background:#f8f8f8">']
+    if card.author.name:
+        out.append(f'<div style="color:#666;font-size:13px">{html.escape(card.author.name)}</div>')
+    if card.title:
+        out.append(f'<h2 style="font-size:17px;margin:4px 0">{html.escape(card.title)}</h2>')
+    if card.description:
+        out.append(f"<div>{_markdown_html(card.description)}</div>")
+    for f in card.fields:
+        name = f.name.strip("\u200b")
+        out.append(f'<div style="margin-top:8px">{f"<b>{html.escape(name)}</b><br>" if name else ""}'
+                   f"{_markdown_html(f.value)}</div>")
+    if card.footer.text:
+        out.append(f'<div style="color:#888;font-size:12px;margin-top:8px">{html.escape(card.footer.text)}</div>')
+    return "".join(out) + "</div>"
+
+
+def _markdown_html(text: str) -> str:
+    """The Discord markdown the cards use: ``` blocks, **bold**, `code`, "-# " small lines."""
+    out = []
+    for i, part in enumerate(text.split("```")):
+        if i % 2:   # inside a code block; drop a language tag on the first line
+            out.append(f'<pre style="font-size:12px">{html.escape(re.sub(r"^[a-z]*\n", "", part))}</pre>')
+            continue
+        part = html.escape(part)
+        part = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", part)
+        part = re.sub(r"`(.+?)`", r"<code>\1</code>", part)
+        part = re.sub(r"^-# (.*)$", r'<small style="color:#666">\1</small>', part, flags=re.M)
+        out.append(part.strip("\n").replace("\n", "<br>"))
+    return "".join(out)
+
+
 # ---- !help --------------------------------------------------------------------------------------
 
 def help_embed(sources: Sources, args: list[str]) -> discord.Embed:
@@ -499,7 +629,7 @@ def help_embed(sources: Sources, args: list[str]) -> discord.Embed:
 
 
 def _params_help(model: ValuationModel) -> str:
-    return " ".join(f"`{key}={'history' if value is None else f'{value:g}'}`" for key, value in model.default_params().items())
+    return " ".join(f"`{key}={('consensus' if key == 'growth' else 'history') if value is None else f'{value:g}'}`" for key, value in model.default_params().items())
 
 
 COMMANDS: dict[str, tuple[Callable[[Sources, list[str]], discord.Embed | list[discord.Embed]], str]] = {
@@ -517,6 +647,8 @@ COMMANDS: dict[str, tuple[Callable[[Sources, list[str]], discord.Embed | list[di
     "!explain": (explain_embed, "`!explain TICKER RATIO [graham]`\nOne ratio in full: benchmark, what the literature "
                                 "says, how it is computed. e.g. `!explain ko peg`, `!explain aapl ev/ebitda graham`"),
     "!graham": (graham_embed, "`!graham TICKER`\nBenjamin Graham's defensive and enterprising criteria, and the grade."),
+    "!email": (email_embed, "`!email TICKER [ADDRESS]`\nThe full report (summary, DCF, P/E, Graham, ratios, chapter 18 "
+                            "comparison) for TICKER, sent as one email to ADDRESS, or to the bot's default address."),
     "!help": (help_embed, "This list."),
 }
 

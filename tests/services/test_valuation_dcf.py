@@ -25,7 +25,7 @@ FINANCIALS = pd.DataFrame([
     _row("CF", "Capital Expenditures", 5.0, "20090930", fy="2009", fq="Q3"),
     _row("CF", "Cash From Operating Activities", 500.0, "20090630", fy="2009", fq="Q2"),  # older than a year
 ])
-PARAMS = {"years": 2, "growth": 0.1, "decline": 0.5, "discount": 0.1, "terminal_growth": 0.0}
+PARAMS = {"years": 2, "growth": 0.1, "decline": 0.5, "discount": 0.1, "terminal_growth": 0.0, "fade": 0}
 
 
 def test_worked_example():
@@ -72,3 +72,33 @@ def test_missing_line_item_and_period():
         MODELS["dcf"].calculate("abc", "2010Q3", FINANCIALS, lambda t, d: 1.0, PARAMS)
     with pytest.raises(AnalysisError, match="discount rate"):
         MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 1.0, {**PARAMS, "terminal_growth": 0.1})
+
+
+def test_growth_defaults_to_analysts_consensus_else_nine_percent():
+    from draupnir.models.valuation import EpsConsensus
+
+    params = {**PARAMS, "growth": None}
+    consensus = lambda ticker: EpsConsensus(last_year_eps=4.0, next_year_eps=4.84, analysts=12)
+    steps = {s.label: s for s in MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 1.0, params, consensus).steps}
+    assert steps["Growth rate"].value == 0.1 and "12 analysts" in steps["Growth rate"].formula
+    assert steps["Year 1 free cash flow"].value == 88.0                     # 80 * 1.1, as in the worked example
+    steps = {s.label: s for s in MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 1.0, params).steps}
+    assert steps["Growth rate"].value == 0.09 and "default" in steps["Growth rate"].formula
+    assert MODELS["dcf"].default_params()["growth"] is None
+
+
+def test_fade_slides_growth_to_the_terminal_rate():
+    no_fade = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, PARAMS)   # fade 0: the worked example
+    assert not any(s.label.startswith("Post year") for s in no_fade.steps)
+
+    result = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, {**PARAMS, "fade": 1})
+    steps = {s.label: s for s in result.steps}
+    # year 2 grew 5%; year 3 halfway to the terminal 0%: 92.4 x 1.025 = 94.71, / 1.1^3 = 71.16
+    assert steps["Post year 2 present value"].value == 71.16
+    assert "years 3-3: growth 2.50%" in steps["Post year 2 present value"].formula
+    # terminal from year 3: 947.1 / 1.1^3 = 711.57
+    assert steps["Terminal present value"].value == 711.57
+    assert steps["Company value"].value == 959.09   # 80.0 + 76.36 + 71.16 + 711.57 + 50 - 30
+    assert steps["Value per share, exit multiple"].value == 110.14  # (71.16 x 12 + 227.52 + 20) / 10
+    with pytest.raises(AnalysisError, match="Fade years cannot be negative"):
+        MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, {**PARAMS, "fade": -1})

@@ -129,8 +129,7 @@ def _valuation_embed(model: ValuationModel) -> Callable[[Sources, list[str]], di
         embed.add_field(name="Price at period end",
                         value=f"${result.current_price:,.2f} · {result.price_date}\n{_mark(result.intrinsic_value, result.current_price)} {result.verdict}")
         _add_table(embed, "Calculation", result.steps)
-        discount = " · discount: CAPM unless given" if model.name == "dcf" else ""
-        embed.set_footer(text=f"{FOOTER} · reported figures; growth: analysts' consensus unless given{discount} · m = millions "
+        embed.set_footer(text=f"{FOOTER} · reported figures; growth: analysts' consensus, discount: CAPM, unless given · m = millions "
                               "· per-share figures on today's share basis")
         return _fit(embed)
     return build

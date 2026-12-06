@@ -35,6 +35,8 @@ code below):
   5. Price in `years` years if the stock trades at its typical P/E, discounted back to today:
          future_value    = eps[years] * typical_pe
          value_per_share = future_value / (1 + discount_rate) ** years
+     `discount_rate` left blank is the CAPM cost of equity as of the period end, as in the DCF
+     (services/valuation/base.capm_discount); 9% when there are not enough prices.
 
 Every intermediate amount is rounded to cents (the growth rate to 0.01%), at the same points as
 listed, so results can be reproduced by hand from the step table the model returns.
@@ -51,8 +53,8 @@ import pandas as pd
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
 from draupnir.models.valuation import Step, ValuationResult
-from draupnir.services.valuation.base import (CapmLookup, ConsensusLookup, PriceLookup, ValuationModel, cents, consensus_growth,
-                                             growth_step, held, parse_data_date, period_end, whole_number)
+from draupnir.services.valuation.base import (EQUITY_RISK_PREMIUM, CapmLookup, ConsensusLookup, PriceLookup, ValuationModel,
+                                             capm_discount, cents, consensus_growth, growth_step, held, parse_data_date, period_end, whole_number)
 
 EPS_DILUTED = "EPS (Diluted)"   # income statement line, by display name (services/tag_map.csv)
 AVERAGE_YEARS = 3               # Graham's average earnings
@@ -72,7 +74,8 @@ class PeModel(ValuationModel):
         return {
             "years": 5,         # projection horizon
             "growth": None,     # annual EPS growth; None = analysts' consensus, else history (step 3)
-            "discount": 0.09,   # required annual return
+            "discount": None,   # required annual return; None = CAPM cost of equity, else 9%
+            "premium": EQUITY_RISK_PREMIUM,  # equity risk premium for CAPM
         }
 
     def calculate(
@@ -83,16 +86,16 @@ class PeModel(ValuationModel):
         price: PriceLookup,
         params: Mapping[str, float | None],
         consensus: ConsensusLookup | None = None,
-        capm: CapmLookup | None = None,    # unused: the P/E model's discount rate is a fixed default
+        capm: CapmLookup | None = None,
     ) -> ValuationResult:
         years = whole_number(params, "years")
-        discount_rate = params["discount"]
         if years < 1:
             raise AnalysisError("Project at least one year.")
 
         quarters, found_period, end = read_eps_history(financials, fiscal_period)
         price_date = parse_data_date(end)
         current_price = cents(price(ticker, price_date))
+        discount_rate, discount_steps = capm_discount(ticker, price_date, params, capm)
         steps = []
 
         # Step 1: average annual EPS over the last three years (or the longest available).
@@ -152,6 +155,7 @@ class PeModel(ValuationModel):
         # Step 5: future price at the median P/E, discounted to today.
         future_value = cents(eps * typical_pe)
         value_per_share = cents(future_value / (1 + discount_rate) ** years)
+        steps.extend(discount_steps)
         steps.append(Step(f"Value in {years} years", future_value, f"{eps} (EPS) * {typical_pe} (median P/E)"))
         steps.append(Step("Present value", value_per_share, f"{future_value} / (1 + {discount_rate})^{years}"))
 

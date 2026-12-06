@@ -49,7 +49,7 @@ page and `!ratios` show it in a "Market risk" group (beta, adjusted beta, CAPM c
 The DCF's `discount` now defaults to CAPM as of the period end: 10-year Treasury yield (^TNX) + adjusted beta
 x `premium` (default 5%, Kroll's recommended US ERP); 9% when there are under 36 months of prices. This
 lowers values for high-beta companies (NVDA $158 -> $88) and raises them for low-beta ones. The P/E model
-keeps its fixed 9%. Not done: WACC (the DCF subtracts net debt, so strictly it wants WACC, not cost of equity).
+uses the same CAPM rate for its `discount` (services/valuation/base.capm_discount). Not done: WACC (the DCF subtracts net debt, so strictly it wants WACC, not cost of equity).
 
 Companies with several classes of common stock (since 2026-12-03): companyfacts drops per-class cover
 counts, so when the latest filing's cover page (SEC's rendered R1.htm) lists two or more classes, every

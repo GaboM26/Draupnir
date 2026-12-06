@@ -18,6 +18,7 @@ import pandas as pd
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.valuation import PERCENT, CapmInputs, EpsConsensus, Step, ValuationResult
+from draupnir.services import market
 
 PriceLookup = Callable[[str, date], float]
 """(ticker, date) -> closing price on that date or the next trading day."""
@@ -32,6 +33,8 @@ CapmLookup = Callable[[str, date], CapmInputs]
 """(ticker, day) -> beta over the five years up to `day` and the risk-free rate on it (services/market.py);
 AnalysisError when there are not enough prices."""
 
+FALLBACK_DISCOUNT = 0.09       # discount rate when none is given and CAPM has no prices
+EQUITY_RISK_PREMIUM = market.EQUITY_RISK_PREMIUM
 GROWTH_LIMITS = (0.0, 0.20)     # a growth rate is held between these: high rates rarely last
 GROWTH_LABEL = "Growth rate"
 
@@ -130,6 +133,38 @@ def expected_eps_growth(estimate: EpsConsensus) -> tuple[float | None, str]:
     rate = round((estimate.next_year_eps / estimate.last_year_eps) ** (1 / 2) - 1, 4)
     return rate, (f"({estimate.next_year_eps} (next fiscal year, estimate) / {estimate.last_year_eps} "
                   f"(last fiscal year))^(1/2) - 1 ({source})")
+
+
+DISCOUNT_LABEL = "Discount rate"
+
+
+def capm_discount(ticker: str, day, params: Mapping[str, float | None],
+                   capm: CapmLookup | None) -> tuple[float, list[Step]]:
+    """A model's discount rate and the steps that show where it came from: params["discount"] when given,
+    else the CAPM cost of equity as of `day` with params["premium"], else FALLBACK_DISCOUNT when CAPM
+    has no prices."""
+    if params["discount"] is not None:
+        return params["discount"], [Step(DISCOUNT_LABEL, params["discount"], "given", PERCENT)]
+    if capm is None:
+        reason = "no market prices on this server"
+    else:
+        try:
+            inputs = capm(ticker, day)
+        except AnalysisError as exc:
+            reason = str(exc)
+        else:
+            beta, premium = inputs.beta, params["premium"]
+            rate, formula = market.cost_of_equity(inputs, premium)
+            return rate, [
+                Step("Risk-free rate", inputs.risk_free, f"10-year US Treasury yield on {inputs.day}", PERCENT),
+                Step("Beta (adjusted)", beta.adjusted,
+                     f"2/3 x {beta.raw} (raw: {beta.months} monthly returns vs {beta.market}, "
+                     f"{beta.first} to {beta.last}) + 1/3"),
+                Step("Equity risk premium", premium, "given" if premium != market.EQUITY_RISK_PREMIUM
+                     else "Kroll's recommended US premium", PERCENT),
+                Step(DISCOUNT_LABEL, rate, f"{formula}; CAPM cost of equity", PERCENT),
+            ]
+    return FALLBACK_DISCOUNT, [Step(DISCOUNT_LABEL, FALLBACK_DISCOUNT, f"{FALLBACK_DISCOUNT} (default): {reason}", PERCENT)]
 
 
 def growth_step(rate: float, how: str) -> Step:

@@ -3,7 +3,7 @@
 Fundamental stock analysis on SEC EDGAR data: pull a company's financial statements,
 normalize them into quarterly figures, and estimate intrinsic value (DCF and P/E models).
 Served to the owner through a small localhost web UI (enter a ticker, see statements, valuations,
-the Graham rating and key ratios with benchmarks) and a Discord bot (`!summary`, `!dcf`, `!pe`, `!ratios`, `!explain`, `!graham`, `!help`).
+the Graham rating, key ratios with benchmarks, and Graham's chapter-18 financial summary table) and a Discord bot (`!summary`, `!compare`, `!dcf`, `!pe`, `!ratios`, `!explain`, `!graham`, `!help`).
 
 ## Known bugs
 
@@ -35,6 +35,23 @@ since 2026-12-01) on average annual EPS over the last three years, the median hi
 same average, and EPS growth measured from 10-K EPS (three-year averages ten years apart, held to
 0-20%, 9% when not measurable) unless the user gives one. No analyst forward estimates.
 
+Companies with several classes of common stock (since 2026-12-03): companyfacts drops per-class cover
+counts, so when the latest filing's cover page (SEC's rendered R1.htm) lists two or more classes, every
+filing's share count comes from its own cover page, summed in units of the ticker's class (weights from
+today's prices of the listed classes: BRK.A = 1,500 BRK.B; ratios under 1.5 count as equal), and EPS is
+net income / those shares where none is filed or the filed EPS is per another class
+(services/share_classes.py). Checked on BRK.B, GOOGL, META, F, NWSA, FOXA, BF.B, LEN, UA, CMCSA, Z, HEI.A,
+MOG.A: counts match Yahoo within 0.2% (FOXA: Yahoo's own figure is off).
+
+Debt stated only per segment (since 2026-12-03): companyfacts also drops segment values, and Berkshire
+states "Notes payable and other borrowings" only per segment (Insurance and Other; Railroad, Utilities
+and Energy), so it had no debt at all. When the latest filing has no mapped debt line, its rendered
+balance sheet (R2.htm, else the one FilingSummary.xml names) is read and the members of one axis are
+summed (co-registrant members never); if that yields debt, every filing without a debt line is read
+the same way (services/rendered_reports.py). BRK: $130.8B at 2026Q3, history 2011-2026. Ingest also
+drops values in other currencies (Berkshire's EUR/GBP/JPY notes had been read as USD totals). Files of
+a filing are fetched 8 at a time.
+
 Per-share figures and share counts are restated to today's share basis at ingest from Yahoo's split
 history (each value divided/multiplied by the splits after the date it was filed), so they match
 Yahoo's split-adjusted prices (PRICE-SPLIT fixed 2026-12-01). A value missing from its own filing is
@@ -59,7 +76,8 @@ many stocks via SEC's frames API, as the first filter.
 2. **CAPEX-TAGS and TAG-OR.** Drop the non-cash/net capex concepts and make every name in a lookup list
    respect the statement. Small; changes some DCF results.
 3. **DCF refuses companies with no long-term debt line.** Graham already counts a filed balance sheet
-   without a debt line as zero debt; decide whether the DCF does the same.
+   without a debt line as zero debt; decide whether the DCF does the same. (Debt stated only per
+   segment is now read from the rendered balance sheet, so this is left for genuinely debt-free filers.)
 4. **Tests for display units.** Statement and valuation pages show millions (USD m / shares m); add an
    assertion that a USD row renders in millions and an EPS row does not.
 5. **Tag map coverage.** Check a few sectors (banks, insurers, REITs, utilities) for model inputs missing
@@ -84,6 +102,10 @@ GrahamValue's ladder. The module docstring is the spec; "Choice:" comments mark 
 Not implemented: NCAV grade, utility/financial substitute tests (flagged by SIC), interest-rate
 adjustment. SEC structured data starts in 2009, so criterion 4 (20-year dividend record) uses Yahoo's
 dividend history by calendar year, falling back to SEC fiscal years when Yahoo has none.
+Warrants (since 2026-12-02): when the latest balance sheet reports warrants outstanding, the price tests
+and the ratios page's Graham view use Graham's adjusted price (quoted + warrants' market value / shares;
+Intelligent Investor ch. 16). Value = listed warrant's Yahoo price x count, else the filed fair value,
+else no adjustment (said on the page). The modern view and industry medians keep the quoted price.
 
 ### Known weaknesses in what exists (risk)
 
@@ -93,6 +115,12 @@ dividend history by calendar year, falling back to SEC fiscal years when Yahoo h
   its period end would be misread. Not seen yet.
 - **Quarterly derivation is filing to filing.** A missing 10-Q (e.g. no Q3) leaves Q4 flows underived,
   as before; `to_quarterly` is tested on synthetic rows plus one worked companyfacts example.
+- **Segment-only debt costs one request per filing** (BRK: first load ~30 s with its cover pages).
+  Only mapped debt tags are summed: BRK's 2011 Q2-Q3 balance sheets use NotesPayable (unmapped) and
+  have no debt; filings before ~2011 have no R pages.
+- **Several share classes cost one request per filing** (cover pages, ~10 s on first load). Unlisted classes
+  count as one share each, so V (class B/C convert into more A shares) is ~4% short; filings before ~2011
+  (no R1.htm) and, for BRK, cover pages that do not name their classes (before 2015) have no share count.
 - **Restarting the server forgets every company**; the first page per company then waits ~2-3 s for SEC.
 - **Yahoo first trading day is not always the IPO**: Yahoo's records start 1962-01-02, so older listings
   show "before 1962". Dividends are by calendar year, the SEC figures by fiscal year.
@@ -113,6 +141,7 @@ src/draupnir/
     errors.py            #   AnalysisError: expected "no answer" failures shown to the user
     graham.py            #   Criterion, GrahamCategory, GrahamRating, Outcome (Pass / Fail / Not enough data)
     ratios.py            #   Ratio, RatioGroup, RatioReport
+    financial_summary.py #   Figure, FinancialSummary (chapter 18 table rows)
   bot.py                 # Discord bot: chat commands over the same services; answers DRAUPNIR_DISCORD_USERS only
   api/                   # localhost Flask UI + HTTP API: app factory (create_app) + blueprint
     routes.py            #   thin handlers: parse request, call services, render/serialize
@@ -124,12 +153,15 @@ src/draupnir/
     storage.py           #   in-memory company store (fetch on demand, 12 h freshness, LRU); no disk
     graham.py            #   Graham defensive/enterprising criteria and grade (pure; page /graham)
     industry.py          #   SIC code -> GICS-style sector name (pure)
+    share_classes.py     #   several classes of common stock: cover-page counts per class, ticker-class equivalents (pure)
+    rendered_reports.py  #   SEC's rendered XBRL pages (R*.htm, FilingSummary.xml): rows, scales, segment sums (pure)
     ratios.py            #   key ratios + market-wide benchmarks (Graham, practice) at today's price (pure; page /ratios, bot !ratios)
+    financial_summary.py #   Intelligent Investor ch. 18 comparison table, one column per ticker (pure; page /financial_summary)
     valuation/           #   the valuation calculator. Pure: no DB, no network.
       base.py            #     ValuationModel ABC, PriceLookup
       dcf.py, pe.py      #     concrete models; register new ones in MODELS (valuation/__init__.py)
   clients/               # external services. The only package that does network I/O.
-    sec.py               #   SEC EDGAR: ticker list, submissions + companyfacts JSON, rate limit, User-Agent
+    sec.py               #   SEC EDGAR: ticker list, submissions + companyfacts JSON, filing files (R pages), rate limit, User-Agent
     yahoo.py             #   Yahoo Finance (yfinance): closes, today's price, dividend history, first trade date
   utils/
     helpers.py           # generic helpers with no domain knowledge; only when shared by 2+ modules
@@ -154,6 +186,7 @@ it gets a page at `/valuation/<name>` automatically.
 uv sync                    # install (Python >=3.11 managed by uv)
 uv run --env-file .env draupnir serve   # http://127.0.0.1:5000; companies are fetched on demand
 uv run --env-file .env draupnir discord # Discord bot (needs DRAUPNIR_DISCORD_TOKEN and _USERS; Message Content intent on)
+uv run --env-file .env draupnir all     # both in one process, sharing the company cache
 uv run pytest
 ```
 

@@ -17,6 +17,8 @@ BS,AccruedLiabilitiesCurrent,Accrued Liabilities (Current),no
 BS,LongTermDebtCurrent,Long-Term Debt (Current),no
 BS,ShortTermBorrowings,Short-Term Borrowings,no
 BS,CommercialPaper,Commercial Paper,no
+BS,DebtCurrent,Debt (Current),no
+BS,LongTermDebtAndCapitalLeaseObligationsCurrent,Long Term Debt And Capital Lease Obligations (Current),no
 BS,LiabilitiesCurrent,Total Current Liabilities,yes
 BS,LongTermDebtNoncurrent,Long-Term Debt (Non-current),no
 BS,OtherLiabilitiesNoncurrent,Other Liabilities (Non-current),no
@@ -29,10 +31,18 @@ BS,LiabilitiesAndStockholdersEquity,Total Liabilities And Equity,yes
 BS,LongTermDebt,Long Term Debt,no
 BS,UnsecuredLongTermDebt,Unsecured Long Term Debt,no
 BS,LongTermDebtAndCapitalLeaseObligations,Long Term Debt And Capital Lease Obligations,no
+BS,SeniorNotes,Senior Notes,no
+BS,PreferredStockValue,Preferred Stock,no
+BS,PreferredStockValueOutstanding,Preferred Stock (Outstanding),no
+BS,ClassOfWarrantOrRightOutstanding,Warrants Outstanding,no
+BS,WarrantsAndRightsOutstanding,Warrants (Fair Value),no
 BS,LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities,Long Term Debt And Capital Lease Obligations Including Current Maturities,no
+BS,DebtAndCapitalLeaseObligations,Debt And Capital Lease Obligations,no
 BS,StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest,Stockholders Equity Including Portion Attributable To Noncontrolling Interest,yes
 IS,Revenues,Total Revenue,yes
 IS,SalesRevenueNet,Net Sales,yes
+IS,RealEstateRevenueNet,Real Estate Revenue,yes
+IS,HomeBuildingRevenue,Homebuilding Revenue,no
 IS,CostOfRevenue,Cost Of Revenue,no
 IS,CostOfGoodsSold,Cost Of Goods Sold,no
 IS,GrossProfit,Gross Profit,yes
@@ -41,6 +51,12 @@ IS,SellingGeneralAndAdministrativeExpense,"Selling, General And Administrative",
 IS,OperatingExpenses,Total Operating Expenses,yes
 IS,OperatingIncomeLoss,Operating Income,yes
 IS,InterestExpense,Interest Expense,no
+IS,PreferredStockDividendsIncomeStatementImpact,Preferred Dividends,no
+IS,DividendsPreferredStock,Preferred Dividends Declared,no
+IS,PreferredStockDividendsAndOtherAdjustments,Preferred Dividends And Other Adjustments,no
+IS,IncrementalCommonSharesAttributableToConversionOfPreferredStock,Shares From Conversion Of Preferred,no
+IS,InterestExpenseNonoperating,Interest Expense (Nonoperating),no
+IS,InterestExpenseOperating,Interest Expense (Operating),no
 IS,IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,Income Before Taxes,yes
 IS,IncomeTaxExpenseBenefit,Income Tax Expense,no
 IS,NetIncomeLoss,Net Income,yes
@@ -59,6 +75,8 @@ IS,NetIncomeLossAvailableToCommonStockholdersBasic,Net Income Loss Available To 
 IS,CommonStockDividendsPerShareCashPaid,Common Stock Dividends Per Share Cash Paid,no
 CF,NetIncomeLoss,Net Income,no
 CF,DepreciationDepletionAndAmortization,Depreciation And Amortization,no
+CF,DepreciationAndAmortization,Depreciation And Amortization (Without Depletion),no
+CF,DepreciationAmortizationAndAccretionNet,Depreciation Amortization And Accretion,no
 CF,ShareBasedCompensation,Stock-Based Compensation,no
 CF,NetCashProvidedByUsedInOperatingActivities,Cash From Operating Activities,yes
 CF,PaymentsToAcquirePropertyPlantAndEquipment,Capital Expenditures,no

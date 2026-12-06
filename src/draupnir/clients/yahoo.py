@@ -1,11 +1,15 @@
 """Yahoo Finance client (via yfinance).
 
-`closing_price` is the PriceLookup passed to valuation models and the Graham rating; `splits`
-lets ingest restate SEC per-share figures to today's share basis; `listing_history` gives the Graham rating its dividend record and first trading day. Services
+`closing_price` is the PriceLookup passed to valuation models; `latest_price` is today's price (the
+Graham rating's price tests use it); `splits` lets ingest restate SEC per-share figures to today's share basis; `listing_history` gives the Graham rating its dividend record and first trading day;
+`industry_peers` gives the ratios page its industry and peers, `industry_companies` the financial
+summary its related company; `warrant_price` prices a listed warrant
+for Graham's warrant adjustment. Services
 never import this module; the CLI wires these functions in.
 """
 
 import functools
+import logging
 import time
 from datetime import date, timedelta
 
@@ -13,6 +17,8 @@ import yfinance as yf
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.graham import ListingHistory
+
+log = logging.getLogger(__name__)
 
 LOOKAHEAD = timedelta(days=4)  # the date may fall on a weekend or holiday
 
@@ -96,3 +102,60 @@ def _latest_price(ticker: str, _time_bucket: int) -> tuple[float, date]:
     if history.empty:
         raise AnalysisError(f"Yahoo Finance has no recent price for {ticker}.")
     return float(history["Close"].iloc[-1]), history.index[-1].date()
+
+
+def industry_peers(ticker: str) -> tuple[str, tuple[str, ...]]:
+    """Yahoo's industry for `ticker` and that industry's largest companies (Yahoo symbols, largest first)."""
+    name, companies = industry_companies(ticker)
+    return name, tuple(symbol for symbol, _ in companies)
+
+
+@functools.lru_cache(maxsize=1024)
+def industry_companies(ticker: str) -> tuple[str, tuple[tuple[str, float], ...]]:
+    """Yahoo's industry for `ticker` and that industry's largest companies as (Yahoo symbol, market
+    weight in the industry), largest first."""
+    try:
+        info = yf.Ticker(_symbol(ticker)).info
+        key, name = info.get("industryKey"), info.get("industry")
+        top = yf.Industry(key).top_companies if key else None
+    except Exception as exc:  # yfinance raises many types for network and parsing failures
+        raise AnalysisError(f"Yahoo Finance industry for {ticker.upper()} is unavailable: {exc}") from exc
+    if not key or not name:
+        raise AnalysisError(f"Yahoo Finance lists no industry for {ticker.upper()}.")
+    if top is None or top.empty:
+        raise AnalysisError(f"Yahoo Finance lists no companies in {name}.")
+    weights = top["market weight"] if "market weight" in top else [None] * len(top)
+    return name, tuple((str(symbol).lower(), float(weight) if weight is not None else 0.0)
+                       for symbol, weight in zip(top.index, weights))
+
+
+WARRANT_SUFFIXES = ("W", "WW", "-WT", "-WS")    # Nasdaq (fifth letter W; HTZ -> HTZWW) and NYSE forms on Yahoo
+
+
+def warrant_price(ticker: str) -> tuple[str, float, date]:
+    """(Yahoo symbol, latest price, its date) of `ticker`'s listed warrant. A candidate symbol counts
+    only when Yahoo names the same company as for `ticker`, so an unrelated XYZW is never taken.
+    Cached for 15 minutes."""
+    return _warrant_price(ticker.upper(), int(time.time() // QUOTE_CACHE_SECONDS))
+
+
+@functools.lru_cache(maxsize=256)
+def _warrant_price(ticker: str, _time_bucket: int) -> tuple[str, float, date]:
+    try:
+        company = _name(_symbol(ticker))
+    except Exception as exc:  # yfinance raises many types for network and parsing failures
+        raise AnalysisError(f"Yahoo Finance has no listing for {ticker}: {exc}") from exc
+    for suffix in WARRANT_SUFFIXES:
+        symbol = _symbol(ticker) + suffix
+        try:
+            if company and _name(symbol) == company:
+                price, day = _latest_price(symbol, _time_bucket)
+                return symbol, price, day
+        except Exception:  # noqa: BLE001 - a missing candidate symbol is expected; try the next
+            log.debug("no warrant listed as %s", symbol, exc_info=True)
+    raise AnalysisError(f"No listed warrant for {ticker} on Yahoo Finance")
+
+
+def _name(symbol: str) -> str | None:
+    info = yf.Ticker(symbol).info
+    return info.get("longName") or info.get("shortName")

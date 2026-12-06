@@ -86,3 +86,49 @@ def test_explain_one_ratio():
 def test_summary_has_key_ratios():
     reply = text(respond(sources(), "!summary abc"))
     assert "Key ratios" in reply and "EV/EBITDA" in reply and "PEG" in reply
+
+
+def test_ratios_show_industry_medians():
+    from dataclasses import replace
+
+    from draupnir.models.ratios import IndustryComparison, READY
+    from tests.api.test_app import FakeIndustry
+    comparison = IndustryComparison(READY, "Widgets", ("DEF", "GHI", "JKL"), {"FCF yield": (0.05, 3)})
+    with_industry = replace(sources(), industry=FakeIndustry(comparison))
+    reply = text(respond(with_industry, "!ratios abc"))
+    assert "Widgets" in reply and "industry" in reply and "5.0%" in reply
+    assert "Widgets median: **5.0%** across 3 peers" in text(respond(with_industry, "!explain abc fcf yield"))
+
+
+def compare_sources() -> Sources:
+    import pandas as pd
+    from dataclasses import replace
+
+    from draupnir.models.financial import FINANCIAL_COLUMNS
+
+    annual = pd.DataFrame([{"stmt": s, "tag_renamed": n, "value": v, "fy": "2010", "fq": "FY",
+                            "qtrs": "0" if s == "BS" else "4", "data_date": "20101231"}
+                           for s, n, v in (("IS", "EPS (Diluted)", 2.0), ("BS", "Shares Outstanding", 10e6))])
+    rows = pd.concat([FINANCIALS, annual]).reindex(columns=list(FINANCIAL_COLUMNS))
+    names = {"ko": "COCA COLA CO", "pep": "PEPSICO INC", "kdp": "KEURIG DR PEPPER INC"}
+    def fetch(ticker):
+        if ticker not in names:
+            raise AnalysisError(f"{ticker.upper()} is not in SEC's ticker list.")
+        return {**COMPANY, "ticker": ticker, "name": names[ticker]}, rows
+
+    return replace(sources(), companies=storage.CompanyStore(fetch),
+                   industry_companies=lambda t: ("Beverages", (("ko", 0.5), ("pep", 0.25), ("kdp", 0.1))))
+
+
+def test_compare_sets_a_ticker_beside_its_related_company():
+    reply = text(respond(compare_sources(), "!compare KO"))
+    assert "COCA COLA CO" in reply and "PEPSICO INC" in reply and "closest in size to KO in Beverages" in reply
+    assert "Total capitalization" in reply and "Ratios:" in reply and "30.0x" in reply    # P/E = 60 / 2
+    assert "10.0m" in reply                                                                # shares in millions
+
+
+def test_compare_two_chosen_tickers():
+    reply = text(respond(compare_sources(), "!compare ko kdp"))
+    assert "KEURIG DR PEPPER INC" in reply and "chosen for comparison" in reply and "PEPSICO INC" not in reply
+    assert "Usage" in respond(compare_sources(), "!compare")[0].description
+    assert "ZZZ" in respond(compare_sources(), "!compare zzz")[0].description

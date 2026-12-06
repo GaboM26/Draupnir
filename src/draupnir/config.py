@@ -12,7 +12,7 @@ class Settings:
     smtp_host: str = "smtp.gmail.com"
     smtp_port: int = 587
     smtp_user: str | None = None
-    smtp_password: str | None = None
+    smtp_password: str | None = field(default=None, repr=False)
     email_to: str | None = None
 
     def require_sec_user_agent(self) -> str:

@@ -102,3 +102,16 @@ def test_fade_slides_growth_to_the_terminal_rate():
     assert steps["Value per share, exit multiple"].value == 110.14  # (71.16 x 12 + 227.52 + 20) / 10
     with pytest.raises(AnalysisError, match="Fade years cannot be negative"):
         MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, {**PARAMS, "fade": -1})
+
+
+@pytest.mark.parametrize("given, message", [
+    ({"fade": "1.9"}, "fade must be a whole number"),
+    ({"years": "2.5"}, "years must be a whole number"),
+    ({"fade": "nan"}, "fade must be a finite number"),
+    ({"years": "inf"}, "years must be a finite number"),
+    ({"discount": "nan"}, "discount must be a finite number"),
+])
+def test_fractional_or_non_finite_params_are_refused(given, message):
+    model = MODELS["dcf"]
+    with pytest.raises(AnalysisError, match=message):
+        model.calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, model.parse_params(given))

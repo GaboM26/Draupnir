@@ -52,7 +52,7 @@ from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
 from draupnir.models.valuation import Step, ValuationResult
 from draupnir.services.valuation.base import (ConsensusLookup, PriceLookup, ValuationModel, cents, consensus_growth,
-                                             growth_step, held, parse_data_date, period_end)
+                                             growth_step, held, parse_data_date, period_end, whole_number)
 
 EPS_DILUTED = "EPS (Diluted)"   # income statement line, by display name (services/tag_map.csv)
 AVERAGE_YEARS = 3               # Graham's average earnings
@@ -84,7 +84,7 @@ class PeModel(ValuationModel):
         params: Mapping[str, float | None],
         consensus: ConsensusLookup | None = None,
     ) -> ValuationResult:
-        years = int(params["years"])
+        years = whole_number(params, "years")
         discount_rate = params["discount"]
         if years < 1:
             raise AnalysisError("Project at least one year.")

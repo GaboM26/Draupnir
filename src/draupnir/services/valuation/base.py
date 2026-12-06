@@ -8,6 +8,7 @@ Models are pure: they receive the company's statement rows and a price lookup, a
 return a ValuationResult. They never touch the database or the network themselves.
 """
 
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from datetime import date, datetime
@@ -68,10 +69,21 @@ class ValuationModel(ABC):
             if not text.strip():
                 continue
             try:
-                params[key] = float(text)
+                value = float(text)
             except ValueError:
                 raise AnalysisError(f"{key} must be a number, got {text!r}.") from None
+            if not math.isfinite(value):
+                raise AnalysisError(f"{key} must be a finite number, got {text!r}.")
+            params[key] = value
         return params
+
+
+def whole_number(params: Mapping[str, float | None], key: str) -> int:
+    """params[key] as an int; a fractional or non-finite value is an AnalysisError, never truncated."""
+    value = params[key]
+    if not math.isfinite(value) or value != int(value):
+        raise AnalysisError(f"{key} must be a whole number, got {value}.")
+    return int(value)
 
 
 def held(rate: float, how: str) -> tuple[float, str]:

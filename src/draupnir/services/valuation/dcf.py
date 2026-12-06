@@ -53,7 +53,7 @@ from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
 from draupnir.models.valuation import SHARES_MILLIONS, USD_MILLIONS, Step, ValuationResult
 from draupnir.services.valuation.base import (ConsensusLookup, PriceLookup, ValuationModel, cents, consensus_growth,
-                                             growth_step, millions as m, parse_data_date, period_end)
+                                             growth_step, millions as m, parse_data_date, period_end, whole_number)
 
 EXIT_MULTIPLE = 12
 FALLBACK_GROWTH = 0.09       # year-1 growth when none is given and analysts give none
@@ -136,11 +136,11 @@ class DcfModel(ValuationModel):
         params: Mapping[str, float | None],
         consensus: ConsensusLookup | None = None,
     ) -> ValuationResult:
-        years = int(params["years"])
+        years = whole_number(params, "years")
         growth_decline = params["decline"]
         discount_rate = params["discount"]
         terminal_growth = params["terminal_growth"]
-        fade = int(params["fade"])
+        fade = whole_number(params, "fade")
         if years < 1:
             raise AnalysisError("Project at least one year.")
         if fade < 0:

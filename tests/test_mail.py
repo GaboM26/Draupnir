@@ -52,6 +52,7 @@ def test_require_email_names_missing_settings():
     with pytest.raises(RuntimeError, match="DRAUPNIR_SMTP_PASSWORD, DRAUPNIR_EMAIL_TO"):
         Settings(sec_user_agent=None, smtp_user="me@example.com").require_email()
     assert "secret" not in repr(SETTINGS)
+    assert "secret" not in repr(Settings(sec_user_agent=None, smtp_password="secret"))
 
 
 def test_send_to_given_address(monkeypatch):

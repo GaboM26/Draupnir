@@ -175,9 +175,14 @@ def eps_consensus(ticker: str) -> EpsConsensus:
 def _eps_consensus(ticker: str, _time_bucket: int) -> EpsConsensus:
     try:
         record = yf.Ticker(_symbol(ticker))
-        estimates, growth = record.earnings_estimate, record.growth_estimates
+        estimates = record.earnings_estimate
     except Exception as exc:  # yfinance raises many types for network and parsing failures
         raise AnalysisError(f"Yahoo Finance analyst estimates for {ticker} are unavailable: {exc}") from exc
+    try:  # optional: without it, growth is derived from the EPS estimates
+        growth = record.growth_estimates
+    except Exception as exc:
+        log.warning("Yahoo Finance growth estimates for %s are unavailable: %s", ticker, exc)
+        growth = None
     try:
         this_year, next_year = estimates.loc["0y"], estimates.loc["+1y"]
         last_eps, next_eps = float(this_year["yearAgoEps"]), float(next_year["avg"])

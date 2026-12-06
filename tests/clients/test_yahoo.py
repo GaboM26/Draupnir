@@ -1,0 +1,49 @@
+import pandas as pd
+import pytest
+
+from draupnir.clients import yahoo
+from draupnir.models.errors import AnalysisError
+
+ESTIMATES = pd.DataFrame(
+    {"avg": [6.0, 7.0], "yearAgoEps": [5.0, 6.0], "numberOfAnalysts": [30, 28]},
+    index=["0y", "+1y"],
+)
+
+
+class _Ticker:
+    def __init__(self, estimates=ESTIMATES, growth=None, growth_error=None):
+        self._estimates, self._growth, self._growth_error = estimates, growth, growth_error
+
+    @property
+    def earnings_estimate(self):
+        if isinstance(self._estimates, Exception):
+            raise self._estimates
+        return self._estimates
+
+    @property
+    def growth_estimates(self):
+        if self._growth_error:
+            raise self._growth_error
+        return self._growth
+
+
+def _consensus(monkeypatch, ticker):
+    monkeypatch.setattr(yahoo.yf, "Ticker", lambda symbol: ticker)
+    yahoo._eps_consensus.cache_clear()
+    return yahoo.eps_consensus("TEST")
+
+
+def test_growth_estimates_failure_keeps_eps_estimates(monkeypatch):
+    consensus = _consensus(monkeypatch, _Ticker(growth_error=ConnectionError("timeout")))
+    assert (consensus.last_year_eps, consensus.next_year_eps, consensus.analysts) == (5.0, 7.0, 28)
+    assert consensus.long_term_growth is None
+
+
+def test_long_term_growth_read_when_available(monkeypatch):
+    growth = pd.DataFrame({"stockTrend": [0.12]}, index=["LTG"])
+    assert _consensus(monkeypatch, _Ticker(growth=growth)).long_term_growth == 0.12
+
+
+def test_earnings_estimate_failure_is_an_analysis_error(monkeypatch):
+    with pytest.raises(AnalysisError, match="unavailable"):
+        _consensus(monkeypatch, _Ticker(estimates=ConnectionError("timeout")))

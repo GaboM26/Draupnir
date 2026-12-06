@@ -8,6 +8,7 @@ Models are pure: they receive the company's statement rows and a price lookup, a
 return a ValuationResult. They never touch the database or the network themselves.
 """
 
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from datetime import date, datetime
@@ -16,13 +17,19 @@ from typing import ClassVar
 import pandas as pd
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.valuation import ValuationResult
+from draupnir.models.valuation import PERCENT, EpsConsensus, Step, ValuationResult
 
 PriceLookup = Callable[[str, date], float]
 """(ticker, date) -> closing price on that date or the next trading day."""
 
 QuoteLookup = Callable[[str], tuple[float, date]]
 """ticker -> (latest price, its date); AnalysisError when there is none."""
+
+ConsensusLookup = Callable[[str], EpsConsensus]
+"""ticker -> analysts' EPS estimates today; AnalysisError when there are none."""
+
+GROWTH_LIMITS = (0.0, 0.20)     # a growth rate is held between these: high rates rarely last
+GROWTH_LABEL = "Growth rate"
 
 
 class ValuationModel(ABC):
@@ -44,8 +51,10 @@ class ValuationModel(ABC):
         financials: pd.DataFrame,
         price: PriceLookup,
         params: Mapping[str, float | None],
+        consensus: ConsensusLookup | None = None,
     ) -> ValuationResult:
-        """Value `ticker` as of `fiscal_period` (e.g. '2019Q3') from its statement rows.
+        """Value `ticker` as of `fiscal_period` (e.g. '2019Q3') from its statement rows. A growth rate
+        left as None comes from `consensus` (analysts' estimates) when valuing the latest period.
 
         Raises AnalysisError when the rows lack what the model needs.
         """
@@ -60,10 +69,65 @@ class ValuationModel(ABC):
             if not text.strip():
                 continue
             try:
-                params[key] = float(text)
+                value = float(text)
             except ValueError:
                 raise AnalysisError(f"{key} must be a number, got {text!r}.") from None
+            if not math.isfinite(value):
+                raise AnalysisError(f"{key} must be a finite number, got {text!r}.")
+            params[key] = value
         return params
+
+
+def whole_number(params: Mapping[str, float | None], key: str) -> int:
+    """params[key] as an int; a fractional or non-finite value is an AnalysisError, never truncated."""
+    value = params[key]
+    if not math.isfinite(value) or value != int(value):
+        raise AnalysisError(f"{key} must be a whole number, got {value}.")
+    return int(value)
+
+
+def held(rate: float, how: str) -> tuple[float, str]:
+    """`rate` held to GROWTH_LIMITS, and `how` saying so when it was."""
+    low, high = GROWTH_LIMITS
+    kept = min(max(rate, low), high)
+    return kept, how if kept == rate else f"{how} = {rate}, held to {low}-{high}"
+
+
+def consensus_growth(ticker: str, financials: pd.DataFrame, end: str,
+                     consensus: ConsensusLookup | None) -> tuple[float | None, str]:
+    """Analysts' expected annual EPS growth for a valuation as of `end` (YYYYMMDD): their five-year rate
+    when they give one, else their EPS estimate for next fiscal year against the last reported year,
+    annualized over the two years; held to GROWTH_LIMITS. (rate, how it was found); rate None, with
+    the reason, when there is no usable estimate. Only the latest loaded period uses today's estimates."""
+    if consensus is None:
+        return None, "no analyst estimates on this server"
+    if end < financials["data_date"].max():
+        return None, "analysts' estimates are today's; this is a past period"
+    try:
+        estimate = consensus(ticker)
+    except AnalysisError as exc:
+        return None, str(exc)
+    rate, how = expected_eps_growth(estimate)
+    return (None, how) if rate is None else held(rate, how)
+
+
+def expected_eps_growth(estimate: EpsConsensus) -> tuple[float | None, str]:
+    """Analysts' expected annual EPS growth, not held to any limit: their five-year rate when they give
+    one, else next fiscal year's estimate against the last reported year, annualized over the two years.
+    (rate, how it was found); rate None, with the reason, when a loss makes it meaningless."""
+    source = f"analysts' consensus, {estimate.analysts} analysts (Yahoo Finance)"
+    if estimate.long_term_growth is not None:
+        return round(estimate.long_term_growth, 4), f"{estimate.long_term_growth} (five-year EPS growth, {source})"
+    if estimate.last_year_eps <= 0 or estimate.next_year_eps <= 0:
+        return None, (f"analysts' EPS {estimate.last_year_eps} (last year) -> {estimate.next_year_eps} (next year) "
+                      "includes a loss; no growth rate")
+    rate = round((estimate.next_year_eps / estimate.last_year_eps) ** (1 / 2) - 1, 4)
+    return rate, (f"({estimate.next_year_eps} (next fiscal year, estimate) / {estimate.last_year_eps} "
+                  f"(last fiscal year))^(1/2) - 1 ({source})")
+
+
+def growth_step(rate: float, how: str) -> Step:
+    return Step(GROWTH_LABEL, rate, how, PERCENT)
 
 
 def period_end(rows: pd.DataFrame, year: str, quarter: str) -> str:

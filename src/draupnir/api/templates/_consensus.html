@@ -1,0 +1,12 @@
+{# Analysts' consensus line: `consensus` from routes._consensus_line #}
+{% macro amount(figure, format) %}{% if figure.value is none %}—{% else %}{{ '-' if figure.value < 0 }}{{ format.format(figure.value|abs) }}{% endif %}{% endmacro %}
+{% if consensus.error is defined %}
+<p>Analysts' consensus: not available ({{ consensus.error }}).</p>
+{% else %}{% set f = consensus.figures %}
+<p>Analysts' consensus ({{ consensus.analysts }} analysts, Yahoo Finance):
+EPS estimate <strong>{{ amount(f.eps_this_year, '${:,.2f}') }}</strong> for the current fiscal year and
+<strong>{{ amount(f.eps_next_year, '${:,.2f}') }}</strong> for the next;
+expected EPS growth <strong>{{ amount(f.expected_growth, '{:.2%}') }}</strong> ({{ f.expected_growth.note }});
+forward P/E <strong>{{ amount(f.forward_pe, '{:,.1f}') }}</strong> at today's price.
+<br><small>Analysts count EPS before one-off items, so these can differ from the reported EPS on this page.</small></p>
+{% endif %}

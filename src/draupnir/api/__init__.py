@@ -8,7 +8,7 @@ from draupnir.models.graham import ListingHistory
 from draupnir.services.graham import WarrantLookup
 from draupnir.services.peers import IndustryMedians
 from draupnir.services.storage import CompanyStore
-from draupnir.services.valuation import PriceLookup, QuoteLookup
+from draupnir.services.valuation import ConsensusLookup, PriceLookup, QuoteLookup
 
 ListingLookup = Callable[[str], ListingHistory]
 """ticker -> Yahoo trading record; AnalysisError when Yahoo has none."""
@@ -23,12 +23,14 @@ TickerList = Callable[[], list[dict]]
 def create_app(companies: CompanyStore, price: PriceLookup, quote: QuoteLookup, listing: ListingLookup,
                tickers: TickerList, industry: IndustryMedians | None = None,
                warrant_price: WarrantLookup | None = None,
-               industry_companies: IndustryCompanies | None = None) -> Flask:
+               industry_companies: IndustryCompanies | None = None,
+               consensus: ConsensusLookup | None = None) -> Flask:
     """`companies` holds company data in memory and fetches it from SEC on demand; `price` (close on
     a date), `quote` (latest price) and `listing` (trading record) come from Yahoo; `tickers` lists
     SEC's tickers; `industry` gives the ratios page its industry medians (none when not given);
     `warrant_price` prices listed warrants for Graham's warrant adjustment (no adjustment when not given);
-    `industry_companies` gives the financial summary each ticker's related company (none when not given)."""
+    `industry_companies` gives the financial summary each ticker's related company (none when not given);
+    `consensus` gives the valuation models analysts' expected growth (history / defaults when not given)."""
     app = Flask(__name__)
     app.config["DRAUPNIR_COMPANIES"] = companies
     app.config["DRAUPNIR_PRICE"] = price
@@ -38,6 +40,7 @@ def create_app(companies: CompanyStore, price: PriceLookup, quote: QuoteLookup, 
     app.config["DRAUPNIR_INDUSTRY"] = industry
     app.config["DRAUPNIR_WARRANT_PRICE"] = warrant_price
     app.config["DRAUPNIR_INDUSTRY_COMPANIES"] = industry_companies
+    app.config["DRAUPNIR_CONSENSUS"] = consensus
 
     from draupnir.api.routes import bp
 

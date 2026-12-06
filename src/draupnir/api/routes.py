@@ -2,7 +2,12 @@
 
 AnalysisError (unknown ticker, period not loaded, missing line item, no price) is the expected
 "no answer" case and is shown to the user; anything else is a bug and surfaces as a 500.
+
+The company last shown (and its fiscal period, when one was chosen) is remembered in a cookie, and the
+navigation links carry it, so moving between pages keeps the company loaded.
 """
+
+import re
 
 from flask import Blueprint, Response, abort, current_app, redirect, render_template, request, url_for
 
@@ -14,6 +19,48 @@ from draupnir.services import financial_summary, graham, ratios, storage
 from draupnir.services.valuation import MODELS
 
 bp = Blueprint("main", __name__)
+
+TICKER_COOKIE = "draupnir_ticker"
+PERIOD_COOKIE = "draupnir_period"
+FISCAL_PERIOD = re.compile(r"\d{4}Q[1-4]")
+
+
+def _requested() -> tuple[str, str]:
+    """(ticker, fiscal period) this request asks for, "" where none: query string or path; the
+    financial summary's first ticker."""
+    view = request.view_args or {}
+    summary = _ticker_list(request.args.get("tickers", "").lower())
+    ticker = (request.args.get("ticker", "").strip().lower() or (summary[0] if summary else "")
+              or view.get("ticker", "").lower())
+    period = (request.args.get("period") or view.get("fiscal_period") or "").strip().upper()
+    return ticker, period if FISCAL_PERIOD.fullmatch(period) else ""
+
+
+@bp.app_context_processor
+def _navigation() -> dict:
+    """`nav`: the company (and period) the navigation links carry: this page's, else the remembered one."""
+    ticker, period = _requested()
+    remembered = request.cookies.get(TICKER_COOKIE, "")
+    if not ticker:
+        ticker = remembered
+    if not period and ticker == remembered:
+        period = request.cookies.get(PERIOD_COOKIE, "")
+    return {"nav": {"ticker": ticker or None,
+                    "period": period if FISCAL_PERIOD.fullmatch(period) else None}}
+
+
+@bp.after_app_request
+def _remember_company(response: Response) -> Response:
+    """Remember the company of a page that showed it; a new company without a period forgets the old period."""
+    ticker, period = _requested()
+    if not ticker or response.status_code != 200 or response.mimetype != "text/html":
+        return response
+    if period:
+        response.set_cookie(PERIOD_COOKIE, period, httponly=True, samesite="Lax")
+    elif ticker != request.cookies.get(TICKER_COOKIE):
+        response.delete_cookie(PERIOD_COOKIE)
+    response.set_cookie(TICKER_COOKIE, ticker, httponly=True, samesite="Lax")
+    return response
 
 
 def _company(ticker: str) -> storage.CompanyData:
@@ -31,6 +78,27 @@ def _quote(ticker: str) -> dict:
     except AnalysisError as exc:
         return {"error": str(exc)}
     return {"price": price, "date": day}
+
+
+def _consensus(ticker: str):
+    """Analysts' EPS estimates for `ticker` (models/valuation.EpsConsensus), or why there are none."""
+    lookup = current_app.config["DRAUPNIR_CONSENSUS"]
+    if lookup is None:
+        return "no analyst estimates on this server"
+    try:
+        return lookup(ticker)
+    except AnalysisError as exc:
+        return str(exc)
+
+
+def _consensus_line(ticker: str) -> dict:
+    """The statements page's consensus line: {"figures": [Figure, ...], "analysts"} or {"error"}."""
+    estimate = _consensus(ticker)
+    if isinstance(estimate, str):
+        return {"error": estimate}
+    quote = _quote(ticker)
+    figures = financial_summary.consensus_figures(estimate, quote.get("price"))
+    return {"figures": {f.key: f for f in figures}, "analysts": estimate.analysts}
 
 
 def _period_statements(ticker: str, fiscal_period: str) -> tuple[dict, object]:
@@ -70,6 +138,7 @@ def statements(ticker: str, fiscal_period: str):
         fiscal_period=fiscal_period,
         period_end=f"{period_end[:4]}-{period_end[4:6]}-{period_end[6:]}",
         quote=_quote(ticker),
+        consensus=_consensus_line(ticker),
         tables={stmt: rows[rows["stmt"] == stmt] for stmt in ("BS", "IS", "CF")},
     )
 
@@ -117,7 +186,8 @@ def valuation(name: str):
         params = model.parse_params({key: form[key] for key in defaults})
         data = _company(form["ticker"])
         form["period"] = form["period"] or data.latest_period
-        result = model.calculate(form["ticker"], form["period"], data.financials, current_app.config["DRAUPNIR_PRICE"], params)
+        result = model.calculate(form["ticker"], form["period"], data.financials, current_app.config["DRAUPNIR_PRICE"],
+                                 params, current_app.config["DRAUPNIR_CONSENSUS"])
     except AnalysisError as exc:
         return render_template("valuation.html", message=str(exc), **context), 422
     quote = _quote(form["ticker"])
@@ -161,7 +231,8 @@ def key_ratios():
     industry = current_app.config["DRAUPNIR_INDUSTRY"]
     if industry is not None:
         report = ratios.with_industry(report, industry.lookup(ticker))
-    return render_template("ratios.html", ticker=ticker, standard=standard, company=data.company, report=report)
+    return render_template("ratios.html", ticker=ticker, standard=standard, company=data.company, report=report,
+                           consensus=_consensus_line(ticker))
 
 
 @bp.get("/data_manual")
@@ -208,4 +279,4 @@ def _summary(ticker: str):
     except AnalysisError:
         listing = None          # "dividends since" falls back to SEC's fiscal years
     return financial_summary.summarize(ticker, data.company["name"], data.financials, price, day, listing,
-                                       current_app.config["DRAUPNIR_WARRANT_PRICE"])
+                                       current_app.config["DRAUPNIR_WARRANT_PRICE"], _consensus(ticker))

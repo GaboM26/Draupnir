@@ -3,7 +3,7 @@
 Fundamental stock analysis on SEC EDGAR data: pull a company's financial statements,
 normalize them into quarterly figures, and estimate intrinsic value (DCF and P/E models).
 Served to the owner through a small localhost web UI (enter a ticker, see statements, valuations,
-the Graham rating, key ratios with benchmarks, and Graham's chapter-18 financial summary table) and a Discord bot (`!summary`, `!compare`, `!dcf`, `!pe`, `!ratios`, `!explain`, `!graham`, `!help`).
+the Graham rating, key ratios with benchmarks, and Graham's chapter-18 financial summary table) and a Discord bot (`!summary`, `!compare`, `!dcf`, `!pe`, `!ratios`, `!explain`, `!graham`, `!email`, `!help`).
 
 ## Known bugs
 
@@ -32,8 +32,16 @@ weakness in what exists. Update this list as items land.
 
 Valuations start from reported figures: DCF on the last four quarters' cash flow; P/E (Graham style,
 since 2026-12-01) on average annual EPS over the last three years, the median historical P/E on that
-same average, and EPS growth measured from 10-K EPS (three-year averages ten years apart, held to
-0-20%, 9% when not measurable) unless the user gives one. No analyst forward estimates.
+same average. Growth (since 2026-12-04, owner's decision): unless the user gives one, both models
+default to analysts' expected EPS growth from Yahoo's consensus (their five-year rate when given, else
+next fiscal year's estimate vs the last reported year, annualized; held to 0-20%), only when valuing the
+latest period (services/valuation/base.consensus_growth). Otherwise P/E falls back to growth measured
+from 10-K EPS (three-year averages ten years apart, held to 0-20%, 9% when not measurable) and DCF to 9%.
+The step table says which was used. Graham's rating stays purely historical. DCF fade (since 2026-12-04, owner): `fade=N` slides growth from
+the last projected year's rate down to the terminal rate over N more years, shown as one "Post year 5 present
+value" line before the terminal value; default 0 = the previous model unchanged. The statements and ratios pages (one line), the
+financial summary page, `!compare` (a section) and `!summary` / `!ratios` (a field) show the estimates: EPS for the
+current and next fiscal year, expected EPS growth (unheld) and forward P/E on next year's estimate.
 
 Companies with several classes of common stock (since 2026-12-03): companyfacts drops per-class cover
 counts, so when the latest filing's cover page (SEC's rendered R1.htm) lists two or more classes, every
@@ -64,12 +72,23 @@ thresholds (owner, 2026-12-01: "let's not make everything Graham-centric"). Ever
 company's sector (GICS names, our own SIC-range map in services/industry.py; approximate) and SEC's
 industry title.
 
+Email reports (since 2026-12-03): `!email TICKER [ADDRESS]` in Discord sends the `!summary`, `!dcf`, `!pe`, `!graham`,
+`!ratios` and `!compare` cards as one email to ADDRESS, else `DRAUPNIR_EMAIL_TO` (HTML + plain text; waits for industry medians first) over SMTP
+with STARTTLS (clients/mail.py). Settings `DRAUPNIR_SMTP_USER`, `_PASSWORD` (Gmail: an app password),
+`DRAUPNIR_EMAIL_TO`, optional `_SMTP_HOST`/`_PORT`; when missing, the bot replies naming them. The cards
+keep Discord's size trims (`_fit`).
+
 Roadmap (owner, 2026-12-01): phase 1 = Graham-style evaluation available on demand, modern measures by
 default; later phases = per-industry valuation with comparables (peer benchmarks in place of the
 market-wide ones on the ratios page). Proposed, not decided: an EV/EBITDA (or EV/EBIT) screen across
 many stocks via SEC's frames API, as the first filter.
 
 ### Next steps (in order)
+
+0. **DCF page clarity** (offered 2026-12-04, owner confused NVDA's $3.09T exit-multiple value with the
+   headline): label which value the verdict uses (forever-growth terminal), add a verdict for the
+   exit-multiple value, and a "company value vs market cap" line. Not decided yet. Also offered: whether
+   `fade` should default to 5 (standard practice; raises growth companies' values, NVDA $158 -> $201).
 
 1. **Successor registrants.** XOM's companyfacts under its current CIK holds only 2026; its history is
    under an earlier registrant. Detect and merge a predecessor CIK, or say so on the page.
@@ -115,6 +134,9 @@ else no adjustment (said on the page). The modern view and industry medians keep
   its period end would be misread. Not seen yet.
 - **Quarterly derivation is filing to filing.** A missing 10-Q (e.g. no Q3) leaves Q4 flows underived,
   as before; `to_quarterly` is tested on synthetic rows plus one worked companyfacts example.
+- **Cash stated only per segment is still missing** (BRK: ratios page says "cash not reported", so
+  EV/EBITDA and EV/Sales are n/a; the DCF falls back to the cash-flow statement's end-of-period cash).
+  `rendered_reports.segment_totals` could sum it the same way as debt.
 - **Segment-only debt costs one request per filing** (BRK: first load ~30 s with its cover pages).
   Only mapped debt tags are summed: BRK's 2011 Q2-Q3 balance sheets use NotesPayable (unmapped) and
   have no debt; filings before ~2011 have no R pages.
@@ -158,11 +180,12 @@ src/draupnir/
     ratios.py            #   key ratios + market-wide benchmarks (Graham, practice) at today's price (pure; page /ratios, bot !ratios)
     financial_summary.py #   Intelligent Investor ch. 18 comparison table, one column per ticker (pure; page /financial_summary)
     valuation/           #   the valuation calculator. Pure: no DB, no network.
-      base.py            #     ValuationModel ABC, PriceLookup
+      base.py            #     ValuationModel ABC, PriceLookup, ConsensusLookup, consensus_growth
       dcf.py, pe.py      #     concrete models; register new ones in MODELS (valuation/__init__.py)
   clients/               # external services. The only package that does network I/O.
     sec.py               #   SEC EDGAR: ticker list, submissions + companyfacts JSON, filing files (R pages), rate limit, User-Agent
-    yahoo.py             #   Yahoo Finance (yfinance): closes, today's price, dividend history, first trade date
+    yahoo.py             #   Yahoo Finance (yfinance): closes, today's price, dividend history, first trade date, analysts' EPS consensus
+    mail.py              #   SMTP (STARTTLS) for `!email`
   utils/
     helpers.py           # generic helpers with no domain knowledge; only when shared by 2+ modules
 tests/                   # mirrors src/draupnir/ (tests/api/, tests/services/, tests/models/)
@@ -196,7 +219,7 @@ uv run pytest
 - SEC User-Agent comes from `DRAUPNIR_SEC_USER_AGENT` (e.g. `"Draupnir you@example.com"`); fail loudly if unset.
   Never hardcode anyone's email.
 - Monetary values are floats, never text. Valuation step tables show company-wide amounts in millions
-  of USD (`Step.unit`); per-share figures in plain USD.
+  of USD (`Step.unit`); per-share figures in plain USD; rates with the PERCENT unit as percentages.
 - No local data store: everything is fetched (SEC, Yahoo) and kept in memory.
 - Tests: `pytest`. Valuation functions get worked-example tests.
 

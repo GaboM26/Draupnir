@@ -80,7 +80,7 @@ def test_three_year_average_and_growth_from_history():
     steps = {s.label: s for s in result.steps}
     assert steps["Average EPS, last 3 years (year 0)"].value == 2.0          # (2.2 + 2.0 + 1.8) / 3
     assert steps["2020Q4 P/E"].value == 20.0                                 # 40 / 2.0, not 40 / 2.2
-    assert steps["EPS growth rate"].value == 0.1041                          # (2.0 / 1.0)^(1/7) - 1
+    assert steps["Growth rate"].value == 0.1041                          # (2.0 / 1.0)^(1/7) - 1
     assert steps["EPS, year 1"].value == 2.21                                # 2.0 * 1.1041
 
 
@@ -89,12 +89,12 @@ def test_growth_from_history_is_held_to_limits_and_falls_back():
     tenfold = {y: (1.0 if y <= 2013 else 10.0) for y in range(2011, 2021)}
     steps = {s.label: s for s in MODELS["pe"].calculate(
         "abc", "2020Q4", _years_of_quarters(2011, 2020, tenfold), lambda t, d: 40.0, params).steps}
-    assert steps["EPS growth rate"].value == 0.2
-    assert "held to" in steps["EPS growth rate"].formula
+    assert steps["Growth rate"].value == 0.2
+    assert "held to" in steps["Growth rate"].formula
     short = _years_of_quarters(2016, 2020, tenfold)                          # five years: not measurable
     steps = {s.label: s for s in MODELS["pe"].calculate("abc", "2020Q4", short, lambda t, d: 40.0, params).steps}
-    assert steps["EPS growth rate"].value == 0.09
-    assert "default" in steps["EPS growth rate"].formula
+    assert steps["Growth rate"].value == 0.09
+    assert "default" in steps["Growth rate"].formula
 
 
 def test_one_loss_year_is_averaged_out():
@@ -104,3 +104,32 @@ def test_one_loss_year_is_averaged_out():
     steps = {s.label: s.value for s in result.steps}
     assert steps["Average EPS, last 3 years (year 0)"] == 1.67              # (-1 + 3 + 3) / 3
     assert result.intrinsic_value == round(steps["Median P/E"] * 1.67, 2)   # positive despite the loss year
+
+
+def test_growth_defaults_to_analysts_consensus_for_the_latest_period():
+    from draupnir.models.valuation import EpsConsensus
+
+    eps = {y: 1.0 for y in range(2011, 2021)}
+    rows = _years_of_quarters(2011, 2020, eps)
+    params = {"years": 1, "growth": None, "discount": 0.0}
+    consensus = lambda ticker: EpsConsensus(last_year_eps=4.0, next_year_eps=4.84, analysts=12)
+
+    steps = {s.label: s for s in MODELS["pe"].calculate("abc", "2020Q4", rows, lambda t, d: 40.0, params, consensus).steps}
+    assert steps["Growth rate"].value == 0.1                                 # (4.84 / 4.0)^(1/2) - 1
+    assert "12 analysts" in steps["Growth rate"].formula
+    assert steps["EPS, year 1"].value == 1.1
+
+    five_year = lambda ticker: EpsConsensus(4.0, 4.84, 12, long_term_growth=0.35)
+    steps = {s.label: s for s in MODELS["pe"].calculate("abc", "2020Q4", rows, lambda t, d: 40.0, params, five_year).steps}
+    assert steps["Growth rate"].value == 0.2 and "five-year" in steps["Growth rate"].formula   # held to 20%
+
+    past = {s.label: s for s in MODELS["pe"].calculate("abc", "2019Q4", rows, lambda t, d: 40.0, params, consensus).steps}
+    assert past["Growth rate"].value == 0.09 and "past period" in past["Growth rate"].formula   # history (too short: 9%)
+
+    def none(ticker):
+        raise AnalysisError("Yahoo Finance has no analyst EPS estimates for ABC.")
+    steps = {s.label: s for s in MODELS["pe"].calculate("abc", "2020Q4", rows, lambda t, d: 40.0, params, none).steps}
+    assert steps["Growth rate"].value == 0.0 and "no analyst EPS estimates" in steps["Growth rate"].formula
+    loss = lambda ticker: EpsConsensus(-1.0, 0.5, 3)
+    steps = {s.label: s for s in MODELS["pe"].calculate("abc", "2020Q4", rows, lambda t, d: 40.0, params, loss).steps}
+    assert "includes a loss" in steps["Growth rate"].formula

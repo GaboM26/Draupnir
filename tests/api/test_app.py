@@ -210,3 +210,51 @@ def test_financial_summary_compares_against_a_chosen_company():
     assert "KEURIG DR PEPPER INC" in text and "chosen for comparison" in text
     assert "PEPSICO INC" not in text                              # the chosen company replaces the related one
     assert 'name="compare" value="kdp"' in text
+
+
+def test_navigation_keeps_the_loaded_company(client):
+    assert b'href="/graham"' in client.get("/").data                      # nothing loaded yet
+    client.get("/data_query/abc_2010Q2")
+    page = client.get("/data_manual").data                                  # a page without a company
+    assert b'href="/valuation/dcf?ticker=abc&amp;period=2010Q2"' in page
+    assert b'href="/ratios?ticker=abc"' in page and b'href="/financial_summary?tickers=abc"' in page
+    client.get("/data_query/zzz_2010Q2")                                    # a failed page is not remembered
+    assert b'href="/graham?ticker=abc"' in client.get("/data_manual").data
+
+
+def test_new_company_without_period_forgets_the_old_period(client):
+    client.get("/data_query/abc_2010Q2")
+    client.get("/financial_summary?tickers=")                               # no company: keeps both
+    assert client.get_cookie("draupnir_period").value == "2010Q2"
+    client.set_cookie("draupnir_ticker", "xyz")                              # as if another company was loaded
+    assert client.get("/ratios?ticker=abc").status_code == 200
+    assert client.get_cookie("draupnir_ticker").value == "abc" and client.get_cookie("draupnir_period") is None
+
+
+def test_consensus_on_statements_summary_and_ratios_pages():
+    from draupnir.models.valuation import EpsConsensus
+
+    annual = pd.DataFrame([{"stmt": s, "tag_renamed": n, "value": v, "fy": "2010", "fq": "FY",
+                            "qtrs": "0" if s == "BS" else "4", "data_date": "20101231"}
+                           for s, n, v in (("IS", "EPS (Diluted)", 2.0), ("BS", "Shares Outstanding", 10.0))])
+    rows = pd.concat([FINANCIALS, annual]).reindex(columns=list(FINANCIAL_COLUMNS))
+
+    def fetch(ticker):
+        return COMPANY, rows
+
+    def consensus(ticker):
+        if ticker != "abc":
+            raise AnalysisError("Yahoo Finance has no analyst EPS estimates for ZZZ.")
+        return EpsConsensus(last_year_eps=4.0, next_year_eps=4.84, analysts=12, this_year_eps=4.4)
+
+    app = create_app(storage.CompanyStore(fetch), price=lambda t, d: 50.0, quote=lambda t: (60.0, date(2026, 11, 30)),
+                     listing=lambda t: ListingHistory(date(1990, 3, 1), {}), tickers=lambda: [], consensus=consensus)
+    page = app.test_client().get("/data_query/abc_2010Q2").data.decode()
+    assert "12 analysts" in page and "$4.40" in page and "$4.84" in page
+    assert "10.00%" in page and "12.4" in page                          # (4.84 / 4)^(1/2) - 1; 60 / 4.84
+    page = app.test_client().get("/data_query/zzz_2010Q2").data.decode()
+    assert "not available (Yahoo Finance has no analyst EPS estimates for ZZZ.)" in page
+    page = app.test_client().get("/financial_summary?tickers=abc").data.decode()
+    assert "Analysts&#39; consensus (Yahoo Finance)" in page and "Expected EPS growth" in page and "10.0%" in page
+    page = app.test_client().get("/ratios?ticker=abc").data.decode()
+    assert "12 analysts" in page and "10.00%" in page

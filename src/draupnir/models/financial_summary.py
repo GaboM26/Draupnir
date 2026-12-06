@@ -13,6 +13,7 @@ PERCENT = "percent"     # 6.2%
 GROWTH = "growth"       # +59%; a fall shows as "decrease"
 
 FIGURES, RATIOS, GROWTH_SECTION = "", "Ratios", "Growth in per-share earnings"
+CONSENSUS_SECTION = "Analysts' consensus (Yahoo Finance)"
 
 
 @dataclass(frozen=True)

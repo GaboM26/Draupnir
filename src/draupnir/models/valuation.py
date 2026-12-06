@@ -11,15 +11,35 @@ class Step:
     label: str
     value: float            # exact amount (whole USD, shares, USD per share, or a ratio)
     formula: str = ""
-    unit: str = ""          # USD_MILLIONS / SHARES_MILLIONS: shown divided by a million; "" shown as is
+    unit: str = ""          # USD_MILLIONS / SHARES_MILLIONS: shown divided by a million; PERCENT: a
+                            # fraction shown x 100; "" shown as is
+
+    @property
+    def in_millions(self) -> bool:
+        return self.unit in (USD_MILLIONS, SHARES_MILLIONS)
 
     @property
     def shown_value(self) -> float:
-        return self.value / 1_000_000 if self.unit else self.value
+        if self.in_millions:
+            return self.value / 1_000_000
+        return self.value * 100 if self.unit == PERCENT else self.value
+
+
+@dataclass(frozen=True)
+class EpsConsensus:
+    """Analysts' average EPS estimates for a company (Yahoo Finance). Analysts count EPS on their own
+    "normalized" basis (one-off items left out), so only ratios between these figures are used."""
+
+    last_year_eps: float                    # the last reported fiscal year, on the analysts' basis
+    next_year_eps: float                    # estimate for the fiscal year after the current one
+    analysts: int
+    long_term_growth: float | None = None   # expected annual EPS growth over five years, when given
+    this_year_eps: float | None = None      # estimate for the current fiscal year, when given
 
 
 USD_MILLIONS = "USD m"
 SHARES_MILLIONS = "shares m"
+PERCENT = "%"
 
 
 @dataclass(frozen=True)

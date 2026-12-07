@@ -220,7 +220,8 @@ def graham_rating():
         except AnalysisError as exc:
             listing_note = str(exc)
         rating = graham.rate(ticker, data.company["name"], data.company["sic"], data.financials,
-                             current_app.config["DRAUPNIR_QUOTE"], listing, current_app.config["DRAUPNIR_WARRANT_PRICE"])
+                             current_app.config["DRAUPNIR_QUOTE"], listing, current_app.config["DRAUPNIR_WARRANT_PRICE"],
+                             current_app.config["DRAUPNIR_AAA_YIELD"])
     except AnalysisError as exc:
         return render_template("graham.html", ticker=ticker, message=str(exc)), 404
     return render_template("graham.html", ticker=ticker, company=data.company, rating=rating, listing_note=listing_note)

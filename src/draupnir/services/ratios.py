@@ -9,7 +9,7 @@ Definitions (all TTM flows):
   Valuation
     P/E                  price / diluted EPS
     PEG                  P/E / annual EPS growth in percent; growth measured from 10-K EPS (three-year
-                         averages ten years apart, services/valuation/pe.py), not forecast
+                         medians ten years apart, services/valuation/pe.py), not forecast
     P/E (3-year avg EPS) price / average annual diluted EPS over the last 12 quarters (Graham standard only)
     P/E x P/B            the 3-year-average P/E times P/B (Graham's 22.5 rule; Graham standard only)
     P/B                  price / book value per share;  book value (net asset value) = equity

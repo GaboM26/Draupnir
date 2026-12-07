@@ -36,7 +36,9 @@ same average. Growth (since 2026-12-04, owner's decision): unless the user gives
 default to analysts' expected EPS growth from Yahoo's consensus (their five-year rate when given, else
 next fiscal year's estimate vs the last reported year, annualized; held to 0-20%), only when valuing the
 latest period (services/valuation/base.consensus_growth). Otherwise P/E falls back to growth measured
-from 10-K EPS (three-year averages ten years apart, held to 0-20%, 9% when not measurable) and DCF to 9%.
+from 10-K EPS (three-year medians ten years apart, held to 0-20%, 9% when not measurable) and DCF to 9%.
+Growth windows use the median since 2026-12-06 (owner): one year's one-off charge (2017 tax reform: KO, JNJ)
+no longer moves them; Graham criterion 5 and the growth formula use the same median windows.
 The step table says which was used. Graham's rating stays purely historical. DCF fade (since 2026-12-04, owner): `fade=N` slides growth from
 the last projected year's rate down to the terminal rate over N more years, shown as one "Post year 5 present
 value" line before the terminal value; default 0 = the previous model unchanged. The statements and ratios pages (one line), the
@@ -116,8 +118,7 @@ many stocks via SEC's frames API, as the first filter.
    assertion that a USD row renders in millions and an EPS row does not.
 5. **Tag map coverage.** Check a few sectors (banks, insurers, REITs, utilities) for model inputs missing
    from tag_map.csv; banks and insurers often lack current assets/liabilities and capex lines.
-6. **Graham extras** (only if wanted): NCAV grade, utility/financial substitute tests, interest-rate
-   adjustment.
+6. **Graham extras** (only if wanted): NCAV grade, utility/financial substitute tests.
 7. **Deployment** (later): the math is pure; a Vercel serverless function could proxy SEC/Yahoo (see
    Deployment note).
 
@@ -133,8 +134,12 @@ many stocks via SEC's frames API, as the first filter.
 Follows GrahamValue's quick reference (Intelligent Investor ch. 14-15) on annual (10-K) figures:
 defensive criteria 1-7 + Graham Number, enterprising 1-A..5 + P/E < 10 + Serenity Number, grade per
 GrahamValue's ladder. The module docstring is the spec; "Choice:" comments mark our own decisions.
-Not implemented: NCAV grade, utility/financial substitute tests (flagged by SIC), interest-rate
-adjustment. SEC structured data starts in 2009, so criterion 4 (20-year dividend record) uses Yahoo's
+Growth formula (since 2026-12-06, owner): Graham's 1974 value EPS x (8.5 + 2g) x 4.4 / Y on the
+Graham page, `!graham` and `!summary`. EPS = 3-year average, g = past 10-K EPS growth (criterion 5's
+median windows, held 0-20%; none when not measurable), Y = Moody's Aaa yield (FRED series DAAA, clients/fred.py).
+FRED's API needs a free key, `DRAUPNIR_FRED_API_KEY`; without it the page says so and shows no value
+(FRED's keyless CSV download refuses automated requests). Not implemented: NCAV grade, utility/financial
+substitute tests (flagged by SIC), an interest-rate adjustment of the Graham/Serenity Numbers. SEC structured data starts in 2009, so criterion 4 (20-year dividend record) uses Yahoo's
 dividend history by calendar year, falling back to SEC fiscal years when Yahoo has none.
 Warrants (since 2026-12-02): when the latest balance sheet reports warrants outstanding, the price tests
 and the ratios page's Graham view use Graham's adjusted price (quoted + warrants' market value / shares;
@@ -200,6 +205,7 @@ src/draupnir/
       dcf.py, pe.py      #     concrete models; register new ones in MODELS (valuation/__init__.py)
   clients/               # external services. The only package that does network I/O.
     sec.py               #   SEC EDGAR: ticker list, submissions + companyfacts JSON, filing files (R pages), rate limit, User-Agent
+    fred.py              #   FRED API: Moody's Aaa corporate bond yield (Graham's growth formula)
     yahoo.py             #   Yahoo Finance (yfinance): closes, today's price, dividend history, first trade date, analysts' EPS consensus
     mail.py              #   SMTP (STARTTLS) for `!email`
   utils/

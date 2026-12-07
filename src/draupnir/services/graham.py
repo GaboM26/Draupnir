@@ -11,8 +11,10 @@ DEFENSIVE (chapter 14). Quality criteria, which decide the grade:
   3    Net income > 0 in each of the 10 years t-9 .. t
   4    Dividends paid in each of the 20 years t-19 .. t       (Yahoo Finance's dividend record, by calendar
                                                            year; SEC data, which starts in 2009, if Yahoo has none)
-  5    EPS growth >= 1/3 over ten years, using three-year averages:
-           average(EPS t-2 .. t) >= 4/3 x average(EPS t-9 .. t-7)
+  5    EPS growth >= 1/3 over ten years, using three-year medians:
+           median(EPS t-2 .. t) >= 4/3 x median(EPS t-9 .. t-7)
+       Choice: Graham (and GrahamValue) used three-year averages; the median keeps one year's one-off
+       charge (e.g. the 2017 US tax-reform charges) from moving a window. Same windows for growth below.
   +    Graham Number > 0
 Price criteria:
   6    Price <= 15 x eps3
@@ -33,6 +35,16 @@ Price criteria:
   5    Price < 1.2 x net tangible assets per share
   Serenity Number = sqrt(12 x eps3 x tangible book value per share)   (GrahamValue's derivation)
 
+GROWTH FORMULA (The Intelligent Investor, ch. 11; the 4.4 / Y adjustment is Graham's, 1974):
+  value = eps3 x (8.5 + 2g) x 4.4 / Y
+  g    annual EPS growth in percent, measured as in defensive criterion 5:
+           (median(EPS t-2 .. t) / median(EPS t-9 .. t-7)) ^ (1/7) - 1     (window centres 7 years apart)
+       held to 0-20% (services/valuation/base.GROWTH_LIMITS). Graham meant expected growth over the next
+       7-10 years; choice: past growth, so the page stays historical. Not computed when it cannot be
+       measured (no default rate).
+  Y    Moody's seasoned Aaa corporate bond yield today, in percent (FRED); 4.4 was its level in 1962.
+  Choice: eps3 as the "current (normal) earnings", as in the Graham Number. No value when eps3 is not positive.
+
 Per share: book value = stockholders' equity / shares outstanding; tangible book value = (equity -
 goodwill - other intangibles) / shares outstanding; all from the year-t balance sheet.
 
@@ -50,24 +62,32 @@ sheet; with neither, the quoted price stands and the page says so. Choice: only 
 sheet counts, so warrants reported years ago and since expired are ignored.
 
 Not applied (stated on the page): Graham's substitute tests for utilities and financial companies,
-the interest-rate adjustment of intrinsic value, and GrahamValue's NCAV (net-net) grade.
+an interest-rate adjustment of the Graham and Serenity Numbers (only the growth formula has one), and
+GrahamValue's NCAV (net-net) grade.
 """
 
 import math
+import statistics
 from collections.abc import Callable
 from datetime import date
 
 import pandas as pd
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.graham import (Criterion, GrahamCategory, GrahamRating, ListingHistory, Outcome,
+from draupnir.models.graham import (Criterion, GrahamCategory, GrahamRating, GrowthValue, ListingHistory, Outcome,
                                     WarrantAdjustment)
-from draupnir.services.valuation.base import QuoteLookup, parse_data_date
+from draupnir.services.valuation.base import QuoteLookup, held, parse_data_date
 
 WarrantLookup = Callable[[str], tuple[str, float, date]]
 """ticker -> (listed warrant's symbol, its latest price, that price's date); AnalysisError when none trades."""
 
+AaaYieldLookup = Callable[[], tuple[float, date]]
+"""() -> today's Moody's Aaa corporate bond yield as a fraction (5.3% -> 0.053) and its date; AnalysisError
+when unavailable."""
+
 MIN_SALES = 500_000_000
+GROWTH_SPAN_YEARS = 7    # years between the centres of the two three-year EPS windows
+AAA_YIELD_1962 = 4.4     # percent
 
 # --- Which statement lines are used ---------------------------------------------------------------
 # By display name (services/tag_map.csv, else the SEC tag split into words). For each year the first
@@ -101,10 +121,12 @@ FINANCIAL_SIC = range(6000, 6800)
 
 
 def rate(ticker: str, company_name: str, sic: int | None, financials: pd.DataFrame, quote: QuoteLookup,
-         listing: ListingHistory | None = None, warrant_price: WarrantLookup | None = None) -> GrahamRating:
+         listing: ListingHistory | None = None, warrant_price: WarrantLookup | None = None,
+         aaa_yield: AaaYieldLookup | None = None) -> GrahamRating:
     """`quote` gives today's price, which the price criteria use (adjusted for warrants, see
     `warrant_adjustment`); `listing` is the ticker's Yahoo trading record (dividends, first trading
-    day), when available; `warrant_price` prices a listed warrant (without it the price is not adjusted)."""
+    day), when available; `warrant_price` prices a listed warrant (without it the price is not adjusted);
+    `aaa_yield` gives the growth formula its bond yield (no growth-formula value without it)."""
     annual = AnnualFigures(financials)
     t = annual.latest_year
     notes = []
@@ -190,7 +212,8 @@ def rate(ticker: str, company_name: str, sic: int | None, financials: pd.DataFra
         kind = "a utility" if sic in UTILITY_SIC else "a financial company"
         notes.append(f"SIC {sic} marks this as {kind}; Graham used different size and balance-sheet tests "
                      "for these, which are not applied here.")
-    notes.append("Intrinsic values are not adjusted for current interest rates.")
+    notes.append("The Graham and Serenity Numbers are not adjusted for current interest rates; the growth "
+                 "formula is (4.4 / Aaa yield).")
 
     return GrahamRating(
         ticker=ticker,
@@ -201,6 +224,7 @@ def rate(ticker: str, company_name: str, sic: int | None, financials: pd.DataFra
         current_price=current_price,
         defensive=defensive,
         enterprising=enterprising,
+        growth_value=_growth_formula(eps, t, aaa_yield, judged_price),
         notes=tuple(notes),
         listing=listing,
         warrants=warrants,
@@ -393,16 +417,20 @@ def _years(years: list[int]) -> str:
     return ", ".join(spans)
 
 
+def _eps_windows(eps: dict[int, float], t: int) -> tuple[float | None, float | None]:
+    """Median EPS of FY t-9 .. t-7 and of FY t-2 .. t; None where a year is missing."""
+    return _median([eps.get(y) for y in (t - 9, t - 8, t - 7)]), _median([eps.get(y) for y in (t - 2, t - 1, t)])
+
+
 def _eps_growth(eps: dict[int, float], t: int) -> Criterion:
-    rule = "EPS up at least one-third over 10 years (3-year averages at start and end)"
-    start = _average([eps.get(y) for y in (t - 9, t - 8, t - 7)])
-    end = _average([eps.get(y) for y in (t - 2, t - 1, t)])
-    benchmark = f"FY{t - 2}-{t} average at least 4/3 x FY{t - 9}-{t - 7} average"
+    rule = "EPS up at least one-third over 10 years (3-year medians at start and end)"
+    start, end = _eps_windows(eps, t)
+    benchmark = f"FY{t - 2}-{t} median at least 4/3 x FY{t - 9}-{t - 7} median"
     if start is None or end is None:
         return Criterion("5", rule, benchmark, f"Needs EPS for FY{t - 9}-FY{t - 7} and FY{t - 2}-FY{t}", Outcome.UNKNOWN)
     if start > 0:
         benchmark += f" ({_num(start)}) = {_num(start * 4 / 3)}"
-    observed = f"average EPS {_num(start)} (FY{t - 9}-{t - 7}) -> {_num(end)} (FY{t - 2}-{t})"
+    observed = f"median EPS {_num(start)} (FY{t - 9}-{t - 7}) -> {_num(end)} (FY{t - 2}-{t})"
     if start <= 0:
         return Criterion("5", rule, benchmark, observed + "; growth from a non-positive base is not measurable", Outcome.FAIL)
     return Criterion("5", rule, benchmark, observed, _outcome(end >= start * 4 / 3))
@@ -453,6 +481,40 @@ def _price_at_most_graham_number(price, graham_number, eps3, book_per_share) -> 
     return _price_at_most("6x7", rule, price, graham_number, 1, "Graham Number")
 
 
+def _growth_formula(eps: dict[int, float], t: int, aaa_yield: AaaYieldLookup | None,
+                    price: float | None) -> GrowthValue:
+    """Graham's growth formula (module docstring), or why it cannot be computed."""
+    start, end = _eps_windows(eps, t)
+    eps3 = _average([eps.get(y) for y in (t - 2, t - 1, t)])
+
+    def none(reason: str, growth: str = "") -> GrowthValue:
+        return GrowthValue(None, reason, growth, price)
+
+    if eps3 is None:
+        return none(f"Needs EPS for FY{t - 2}-FY{t}.")
+    if eps3 <= 0:
+        return none(f"3-year average EPS is {_num(eps3)}; the formula needs positive earnings.")
+    if start is None:
+        return none(f"Growth needs EPS for FY{t - 9}-FY{t - 7}.")
+    if start <= 0:
+        return none(f"Growth is not measurable from a non-positive base (median EPS FY{t - 9}-{t - 7} {_num(start)}).")
+    measured = round((max(end, 0) / start) ** (1 / GROWTH_SPAN_YEARS) - 1, 4)
+    rate, how = held(measured, f"({_num(end)} / {_num(start)})^(1/{GROWTH_SPAN_YEARS}) - 1 "
+                               f"(median EPS FY{t - 2}-{t} / FY{t - 9}-{t - 7})")
+    growth = f"{rate:.2%} a year = {how}"
+    if aaa_yield is None:
+        return none("No Aaa bond yield on this server.", growth)
+    try:
+        bond_yield, day = aaa_yield()
+    except AnalysisError as exc:
+        return none(str(exc), growth)
+    g, y = round(rate * 100, 2), round(bond_yield * 100, 2)
+    value = round(eps3 * (8.5 + 2 * g) * AAA_YIELD_1962 / y, 2)
+    formula = (f"{_num(eps3)} (3-year avg EPS) x (8.5 + 2 x {g:g} (growth, %)) x {AAA_YIELD_1962} / "
+               f"{y:g} (Moody's Aaa yield, %, {day})")
+    return GrowthValue(value, formula, growth, price)
+
+
 def _price_test(number, rule, price, base, multiple, base_label, comparison, within) -> Criterion:
     if base is None:
         benchmark = f"{comparison} {'' if multiple == 1 else f'{multiple} x '}{base_label}"
@@ -484,6 +546,13 @@ def _average(values: list[float | None]) -> float | None:
     if any(v is None for v in values):
         return None
     return sum(values) / len(values)
+
+
+def _median(values: list[float | None]) -> float | None:
+    """Median, or None if any value is missing."""
+    if any(v is None for v in values):
+        return None
+    return statistics.median(values)
 
 
 def _sqrt_of_product(constant: float, eps3: float | None, book: float | None) -> float | None:

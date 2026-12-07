@@ -5,14 +5,14 @@ import functools
 import logging
 import threading
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pandas as pd
 
 from draupnir.clients.sec import SecClient
 from draupnir.config import Settings, load_settings
 from draupnir.models.errors import AnalysisError
-from draupnir.services import ingest, market, peers, ratios, storage
+from draupnir.services import graham, ingest, market, peers, ratios, storage
 
 log = logging.getLogger("draupnir")
 
@@ -49,10 +49,11 @@ def peer_ratios(ticker: str, sec: SecClient) -> ratios.RatioReport:
 
 @dataclass(frozen=True)
 class _Services:
-    """What the web UI and the bot share: SEC, the company store and the industry medians."""
+    """What the web UI and the bot share: SEC, the company store, the industry medians and the Aaa yield."""
     sec: SecClient
     store: storage.CompanyStore
     industry: peers.IndustryMedians
+    aaa_yield: graham.AaaYieldLookup
 
 
 def _services(settings: Settings) -> _Services:
@@ -60,7 +61,20 @@ def _services(settings: Settings) -> _Services:
 
     sec = SecClient(settings.require_sec_user_agent())
     return _Services(sec, storage.CompanyStore(lambda ticker: load_company(ticker, sec)),
-                     peers.IndustryMedians(yahoo.industry_peers, lambda ticker: peer_ratios(ticker, sec)))
+                     peers.IndustryMedians(yahoo.industry_peers, lambda ticker: peer_ratios(ticker, sec)),
+                     _aaa_yield(settings))
+
+
+def _aaa_yield(settings: Settings) -> graham.AaaYieldLookup:
+    """Moody's Aaa yield from FRED; without a key, a lookup that says which setting is missing."""
+    from draupnir.clients import fred
+
+    if not settings.fred_api_key:
+        def not_set_up() -> tuple[float, date]:
+            raise AnalysisError("No Aaa bond yield: add DRAUPNIR_FRED_API_KEY to .env (a free FRED API key; "
+                                "see .env.example).")
+        return not_set_up
+    return functools.partial(fred.aaa_yield, settings.fred_api_key)
 
 
 def _web_app(services: _Services):
@@ -70,7 +84,7 @@ def _web_app(services: _Services):
     return create_app(services.store, price=yahoo.closing_price, quote=yahoo.latest_price,
                       listing=yahoo.listing_history, tickers=services.sec.tickers, industry=services.industry,
                       warrant_price=yahoo.warrant_price, industry_companies=yahoo.industry_companies,
-                      consensus=yahoo.eps_consensus, capm=_capm())
+                      consensus=yahoo.eps_consensus, capm=_capm(), aaa_yield=services.aaa_yield)
 
 
 def _capm():
@@ -102,7 +116,8 @@ def _bot_client(services: _Services, settings: Settings, users: frozenset[int]):
     sources = bot.Sources(services.store, price=yahoo.closing_price, quote=yahoo.latest_price,
                           listing=yahoo.listing_history, industry=services.industry,
                           warrant_price=yahoo.warrant_price, industry_companies=yahoo.industry_companies,
-                          consensus=yahoo.eps_consensus, capm=_capm(), send_email=_mailer(settings))
+                          consensus=yahoo.eps_consensus, capm=_capm(), send_email=_mailer(settings),
+                          aaa_yield=services.aaa_yield)
     return bot.create_client(sources, users)
 
 

@@ -197,3 +197,65 @@ def test_rating_judges_price_at_the_warrant_adjusted_price():
     assert rating.defensive.price[0].observed == "price 43.30"
     unadjusted = graham.rate("abc", "ABC CORP", 3571, rows, lambda t: (24.50, date(2026, 12, 2)))
     assert unadjusted.warrants is None and unadjusted.defensive.current_price == 24.50
+
+
+AAA = lambda: (0.05, date(2026, 12, 4))   # noqa: E731  (Moody's Aaa at 5.00%)
+
+
+def test_growth_formula_values_the_steady_company():
+    rating = graham.rate("abc", "ABC CORP", 3571, _company(), lambda t: (30.0, date(2026, 12, 2)), aaa_yield=AAA)
+    value = rating.growth_value
+    # eps3 = 4.6 (FY2008-10), FY2001-03 average 3.2: g = (4.6 / 3.2)^(1/7) - 1 = 5.32%
+    assert value.value == round(4.6 * (8.5 + 2 * 5.32) * 4.4 / 5.0, 2) == 77.48
+    assert value.formula == "4.60 (3-year avg EPS) x (8.5 + 2 x 5.32 (growth, %)) x 4.4 / 5 (Moody's Aaa yield, %, 2026-12-04)"
+    assert value.growth.startswith("5.32% a year = (4.60 / 3.20)^(1/7) - 1")
+    assert value.verdict == "Undervalued by 158.27%."
+
+
+def test_growth_formula_holds_growth_to_its_limits():
+    falling = _company()
+    early = falling["fy"].isin(["2001", "2002", "2003"]) & (falling["tag_renamed"] == "EPS (Diluted)")
+    falling.loc[early, "value"] = 9.0                       # EPS fell from 9 to 4.6: growth held to 0
+    value = graham.rate("abc", "ABC CORP", 3571, falling, lambda t: (30.0, date(2026, 12, 2)), aaa_yield=AAA).growth_value
+    assert value.value == round(4.6 * 8.5 * 4.4 / 5.0, 2)
+    assert "held to 0.0-0.2" in value.growth
+
+
+def test_growth_formula_says_why_there_is_no_value():
+    assert _rate(_company()).growth_value.formula == "No Aaa bond yield on this server."
+    assert _rate(_company()).growth_value.growth                      # growth is still shown
+
+    def down():
+        raise AnalysisError("FRED is unreachable")
+    unreachable = graham.rate("abc", "ABC CORP", 3571, _company(), lambda t: (30.0, date(2026, 12, 2)), aaa_yield=down)
+    assert (unreachable.growth_value.value, unreachable.growth_value.formula) == (None, "FRED is unreachable")
+
+    short = graham.rate("abc", "ABC CORP", 3571, _company(years=range(2005, 2011)), lambda t: (30.0, date(2026, 12, 2)),
+                        aaa_yield=AAA).growth_value
+    assert short.value is None and short.formula == "Growth needs EPS for FY2001-FY2003." and short.verdict is None
+
+    loss = graham.rate("abc", "ABC CORP", 3571, _company(years=range(1991, 2011)).assign(
+        value=lambda f: f["value"].where(f["tag_renamed"] != "EPS (Diluted)", -1.0)),
+        lambda t: (30.0, date(2026, 12, 2)), aaa_yield=AAA).growth_value
+    assert loss.value is None and "needs positive earnings" in loss.formula
+
+
+def test_one_off_charge_does_not_move_the_growth_windows():
+    """FY2001 hit by a one-off charge (EPS 0.3): the FY2001-03 median stays 3.2, so criterion 5 and the
+    growth formula are as for the steady company (with averages the start would be 2.3 and g 10.2%)."""
+    charged = _company()
+    charged.loc[(charged["fy"] == "2001") & (charged["tag_renamed"] == "EPS (Diluted)"), "value"] = 0.3
+    rating = graham.rate("abc", "ABC CORP", 3571, charged, lambda t: (30.0, date(2026, 12, 2)), aaa_yield=AAA)
+    five = next(c for c in rating.defensive.quality if c.number == "5")
+    assert five.observed == "median EPS 3.20 (FY2001-2003) -> 4.60 (FY2008-2010)"
+    assert five.outcome is Outcome.PASS
+    assert rating.growth_value.value == 77.48 and "(median EPS FY2008-2010 / FY2001-2003)" in rating.growth_value.growth
+
+
+def test_criterion_five_compares_medians():
+    flat = _company()
+    eps = flat["tag_renamed"] == "EPS (Diluted)"
+    flat.loc[eps, "value"] = 2.0
+    flat.loc[eps & flat["fy"].isin(["2009"]), "value"] = 9.0       # one boom year does not pass the test
+    five = next(c for c in _rate(flat).defensive.quality if c.number == "5")
+    assert five.outcome is Outcome.FAIL and five.observed == "median EPS 2.00 (FY2001-2003) -> 2.00 (FY2008-2010)"

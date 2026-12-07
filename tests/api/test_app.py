@@ -281,3 +281,13 @@ def test_beta_on_ratios_page_and_capm_discount_in_dcf():
 def test_valuation_page_shows_warnings(client):
     page = client.get("/valuation/dcf?ticker=abc").data.decode()
     assert "Read this value with care" in page and "Cost of equity assumed at 9%" in page
+
+
+def test_graham_page_shows_the_growth_formula():
+    from tests.services.test_graham import AAA, _company
+
+    app = create_app(storage.CompanyStore(lambda ticker: (COMPANY, _company())), price=lambda ticker, day: 50.0,
+                     quote=lambda ticker: (30.0, date(2026, 12, 2)), listing=lambda ticker: ListingHistory(date(1990, 3, 1), {}),
+                     tickers=lambda: [], aaa_yield=AAA)
+    page = app.test_client().get("/graham?ticker=abc").data.decode()
+    assert "Growth formula (1974)" in page and "$77.48" in page and "Undervalued by 158.27%" in page

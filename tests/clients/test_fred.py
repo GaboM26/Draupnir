@@ -41,3 +41,15 @@ def test_failures_never_reveal_the_key(monkeypatch, result):
     with pytest.raises(AnalysisError) as error:
         fred.aaa_yield(KEY)
     assert KEY not in str(error.value) and error.value.__cause__ is None
+
+
+@pytest.mark.parametrize("payload", [{"observations": [{"date": "2026-12-04", "value": "n/a"}]},
+                                     {"observations": [{"value": "5.31"}]},
+                                     {"observations": [{"date": "Dec 4", "value": "5.31"}]},
+                                     {"observations": [None, "5.31"]},
+                                     {"observations": {"value": "5.31"}},
+                                     ["not", "an", "object"]])
+def test_malformed_answers_are_analysis_errors(monkeypatch, payload):
+    _get(monkeypatch, _Response(payload=payload))
+    with pytest.raises(AnalysisError, match="no Aaa bond yield|no recent"):
+        fred.aaa_yield(KEY)

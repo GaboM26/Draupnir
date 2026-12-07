@@ -37,9 +37,16 @@ def _aaa_yield(api_key: str, _time_bucket: int) -> tuple[float, date]:
                             "check DRAUPNIR_FRED_API_KEY.")
     try:
         observations = response.json()["observations"]
-    except (ValueError, KeyError):
+    except (ValueError, KeyError, TypeError):
         raise AnalysisError("FRED's answer had no observations; no Aaa bond yield.") from None
+    if not isinstance(observations, list):
+        raise AnalysisError("FRED's answer had no observations; no Aaa bond yield.")
     for observation in observations:      # newest first; holidays are "."
-        if observation.get("value") not in (None, "", "."):
-            return round(float(observation["value"]) / 100, 4), date.fromisoformat(observation["date"])
+        value = observation.get("value") if isinstance(observation, dict) else None
+        if value in (None, "", "."):
+            continue
+        try:
+            return round(float(value) / 100, 4), date.fromisoformat(observation["date"])
+        except (ValueError, TypeError, KeyError):
+            raise AnalysisError("FRED's answer had a malformed Aaa yield observation; no Aaa bond yield.") from None
     raise AnalysisError("FRED has no recent Moody's Aaa yield.")

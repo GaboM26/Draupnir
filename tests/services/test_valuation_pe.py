@@ -1,7 +1,10 @@
+from datetime import date
+
 import pandas as pd
 import pytest
 
 from draupnir.models.errors import AnalysisError
+from draupnir.models.valuation import Beta, CapmInputs
 from draupnir.services.valuation import MODELS
 
 
@@ -133,3 +136,27 @@ def test_growth_defaults_to_analysts_consensus_for_the_latest_period():
     loss = lambda ticker: EpsConsensus(-1.0, 0.5, 3)
     steps = {s.label: s for s in MODELS["pe"].calculate("abc", "2020Q4", rows, lambda t, d: 40.0, params, loss).steps}
     assert "includes a loss" in steps["Growth rate"].formula
+
+
+def test_blank_discount_is_the_capm_cost_of_equity():
+    capm = CapmInputs(Beta(1.3, 1.2, 60, date(2005, 12, 31), date(2010, 12, 31), "SPY"), 0.04, date(2010, 12, 31))
+    days = []
+    result = MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 20.0,
+                                    {"years": 2, "growth": 0.1, "discount": None, "premium": 0.05},
+                                    capm=lambda t, day: days.append(day) or capm)
+    steps = {s.label: s for s in result.steps}
+    assert days == [date(2010, 12, 31)]                     # as of the period end
+    assert steps["Discount rate"].value == 0.1              # 0.04 + 1.2 x 0.05
+    assert result.intrinsic_value == 26.67                  # same as test_worked_example at 10%
+    no_prices = MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 20.0,
+                                       {**MODELS["pe"].default_params(), "years": 2, "growth": 0.1})
+    assert no_prices.intrinsic_value == 27.16              # 32.27 / 1.09^2
+    assert next(s for s in no_prices.steps if s.label == "Discount rate").value == 0.09
+
+
+def test_warning_when_cost_of_equity_is_assumed():
+    result = MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 20.0,
+                                    {"years": 2, "growth": 0.1, "discount": None, "premium": 0.05})
+    assert result.warnings == ("Cost of equity assumed at 9%, not measured from the market: no market prices on this server.",)
+    given = MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 20.0, {"years": 2, "growth": 0.1, "discount": 0.1})
+    assert given.warnings == ()

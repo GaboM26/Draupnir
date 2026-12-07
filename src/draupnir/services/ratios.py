@@ -30,6 +30,10 @@ Definitions (all TTM flows):
     Debt / equity        total debt / equity
     Net debt / EBITDA    (total debt - cash) / EBITDA
     Interest coverage    operating income / interest expense
+  Market risk (when market prices are given; services/market.py)
+    Beta                 covariance / variance of monthly total returns vs SPY, five years to today
+    Adjusted beta        2/3 x beta + 1/3
+    Cost of equity       risk-free (10-year Treasury) + adjusted beta x equity risk premium (CAPM)
 
 Total debt = non-current long-term debt + its current portion + short-term borrowings and commercial
 paper. Choice (as in the Graham rating): a filed balance sheet with no debt line counts as no debt.
@@ -51,8 +55,9 @@ import pandas as pd
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
-from draupnir.models.ratios import MULTIPLE, PERCENT, USD, IndustryComparison, Ratio, RatioGroup, RatioReport
-from draupnir.services import graham
+from draupnir.models.ratios import MULTIPLE, NUMBER, PERCENT, USD, IndustryComparison, Ratio, RatioGroup, RatioReport
+from draupnir.models.valuation import CapmInputs
+from draupnir.services import graham, market
 from draupnir.services.valuation.base import parse_data_date, period_end
 from draupnir.services.valuation.pe import annual_eps, average, measured_growth, read_eps_history
 
@@ -106,6 +111,8 @@ GRAHAM_ONLY = ("P/E (3-year avg EPS)", "P/E x P/B")   # Graham's own measures, s
 NOT_GRAHAM = Benchmark("", "Not a Graham measure: he did not use it (EBITDA and EV-based multiples came "
                            "into use after him). See the modern standard.")
 PEERS = "Industry-dependent; no general benchmark. Compare with peers."
+NOT_GRAHAM_RISK = Benchmark("", "Not a Graham measure: he judged risk by the business (stable earnings, little "
+                                "debt, the price paid), not by how much the price moves. See the modern standard.")
 
 # Benchmarks by standard, then ratio name. A benchmark with no bound is a reference only (no pass/fail).
 BENCHMARKS = {
@@ -149,6 +156,15 @@ BENCHMARKS = {
                                    "lenders' measure.", at_most=1.0),
         "Net debt / EBITDA": Benchmark("at most 3x", "Credit-analysis convention: under about 3x is typical of "
                                        "investment-grade borrowers.", at_most=3.0),
+        "Beta": Benchmark("", "Reference: 1.0 moves with the market; above 1 swings more (NVDA about 2), below 1 "
+                          "less (staples and utilities often 0.3-0.6). It measures only market-wide risk (Sharpe, "
+                          "1964), not risks of the company's own."),
+        "Adjusted beta": Benchmark("", "Measured betas drift toward 1 over time (Blume, 1971); Bloomberg reports "
+                                   "2/3 x raw + 1/3. This is the beta the DCF's discount rate uses."),
+        "Cost of equity (CAPM)": Benchmark("", "The return shareholders require: risk-free rate + adjusted beta x "
+                                           "equity risk premium (5%, Kroll's recommendation; Damodaran's implied "
+                                           "premium ran about 4.2% in 2026, surveys of practitioners about 5.5%). "
+                                           "The DCF's default discount rate."),
         "Interest coverage": Benchmark("at least 3x", "Damodaran's synthetic-rating tables put large companies "
                                        "covering interest less than about 3 times below investment grade; above "
                                        "about 8x rates AAA-like.", at_least=3.0),
@@ -187,6 +203,9 @@ BENCHMARKS = {
         "Debt / equity": Benchmark("", "Graham's test is long-term debt at most net current assets (see the "
                                    "Graham rating), not debt / equity."),
         "Net debt / EBITDA": NOT_GRAHAM,
+        "Beta": NOT_GRAHAM_RISK,
+        "Adjusted beta": NOT_GRAHAM_RISK,
+        "Cost of equity (CAPM)": NOT_GRAHAM_RISK,
         "Interest coverage": Benchmark("at least 7x", "Graham's minimum for industrial companies' bonds: earnings "
                                        "before interest and taxes at least 7 times interest, on a 7-year average "
                                        "(4x for utilities, 5x for railroads and retailers; ch. 11).", at_least=7.0),
@@ -194,11 +213,13 @@ BENCHMARKS = {
 }
 
 def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: float, price_date: date,
-            standard: str = MODERN, warrant_price: graham.WarrantLookup | None = None) -> RatioReport:
+            standard: str = MODERN, warrant_price: graham.WarrantLookup | None = None,
+            capm: CapmInputs | str | None = None) -> RatioReport:
     """Ratios for `ticker` from the filing for `fiscal_period` (e.g. '2026Q3') and `price` on `price_date`,
     judged against `standard`'s benchmarks (MODERN or GRAHAM). Under GRAHAM and given `warrant_price`, a
     company with warrants outstanding is priced at Graham's warrant-adjusted price (services/graham.py,
-    `warrant_adjustment`)."""
+    `warrant_adjustment`). `capm` adds the market-risk group (beta and cost of equity), or says why
+    there is none when it is a reason; None leaves the group out."""
     if standard not in BENCHMARKS:
         raise AnalysisError(f"Unknown standard {standard!r}; use {' or '.join(BENCHMARKS)}.")
     year, quarter = split_fiscal_period(fiscal_period)
@@ -292,9 +313,25 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
     groups = tuple(
         RatioGroup(g.name, tuple(_judged(r, benchmarks.get(r.name)) for r in g.ratios
                                  if standard == GRAHAM or r.name not in GRAHAM_ONLY))
-        for g in (valuation, profitability, health))
+        for g in (valuation, profitability, health, *_market_risk(capm)))
     return RatioReport(ticker, f"{found['fy']}{found['fq']}", parse_data_date(end), quoted_price, price_date,
                        groups, tuple(notes), standard, warrants=warrants)
+
+
+def _market_risk(capm: CapmInputs | str | None) -> tuple[RatioGroup, ...]:
+    names = (("Beta", NUMBER), ("Adjusted beta", NUMBER), ("Cost of equity (CAPM)", PERCENT))
+    if capm is None:
+        return ()
+    if isinstance(capm, str):
+        return (RatioGroup("Market risk", tuple(Ratio(name, None, kind, "", missing=capm) for name, kind in names)),)
+    beta = capm.beta
+    rate, formula = market.cost_of_equity(capm, market.EQUITY_RISK_PREMIUM)
+    window = f"{beta.months} monthly total returns vs {beta.market} (S&P 500), {beta.first} to {beta.last}"
+    return (RatioGroup("Market risk", (
+        Ratio("Beta", beta.raw, NUMBER, f"covariance with the market / the market's variance; {window}"),
+        Ratio("Adjusted beta", beta.adjusted, NUMBER, f"2/3 x {beta.raw} + 1/3"),
+        Ratio("Cost of equity (CAPM)", rate, PERCENT, f"{formula}; 10-year Treasury yield on {capm.day}"),
+    )),)
 
 
 def with_industry(report: RatioReport, comparison: IndustryComparison) -> RatioReport:

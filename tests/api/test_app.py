@@ -258,3 +258,26 @@ def test_consensus_on_statements_summary_and_ratios_pages():
     assert "Analysts&#39; consensus (Yahoo Finance)" in page and "Expected EPS growth" in page and "10.0%" in page
     page = app.test_client().get("/ratios?ticker=abc").data.decode()
     assert "12 analysts" in page and "10.00%" in page
+
+
+def test_beta_on_ratios_page_and_capm_discount_in_dcf():
+    from draupnir.models.valuation import Beta, CapmInputs
+    days = []
+
+    def capm(ticker, day):
+        days.append(day)
+        return CapmInputs(Beta(1.3, 1.2, 60, date(2005, 7, 31), day, "SPY"), 0.04, day)
+
+    app = create_app(storage.CompanyStore(lambda t: (COMPANY, FINANCIALS)), price=lambda ticker, day: 50.0,
+                     quote=lambda t: (60.0, date(2026, 11, 30)), listing=lambda t: None, tickers=lambda: [], capm=capm)
+    client = app.test_client()
+    page = client.get("/ratios?ticker=abc").data.decode()
+    assert "Market risk" in page and "Adjusted beta" in page and "1.20" in page and "10.0%" in page   # 0.04 + 1.2 x 0.05
+    page = client.get("/valuation/dcf?ticker=abc").data.decode()
+    assert "Beta (adjusted)" in page and "CAPM cost of equity" in page and 'placeholder="CAPM"' in page
+    assert days == [date(2026, 11, 30), date(2010, 6, 30)]     # ratios: today; DCF: the period end
+
+
+def test_valuation_page_shows_warnings(client):
+    page = client.get("/valuation/dcf?ticker=abc").data.decode()
+    assert "Read this value with care" in page and "Cost of equity assumed at 9%" in page

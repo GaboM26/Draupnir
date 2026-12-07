@@ -43,6 +43,21 @@ value" line before the terminal value; default 0 = the previous model unchanged.
 financial summary page, `!compare` (a section) and `!summary` / `!ratios` (a field) show the estimates: EPS for the
 current and next fiscal year, expected EPS growth (unheld) and forward P/E on next year's estimate.
 
+Beta and CAPM discount rate (since 2026-12-06, owner): beta = covariance / variance of five years of monthly
+total returns (Yahoo adjusted closes) against SPY, adjusted 2/3 raw + 1/3 (services/market.py). The ratios
+page and `!ratios` show it in a "Market risk" group (beta, adjusted beta, CAPM cost of equity) as of today.
+Cost of equity = 10-year Treasury yield (^TNX) + adjusted beta x `premium` (default 5%, Kroll's recommended
+US ERP), as of the period end; 9% when there are under 36 months of prices. The P/E model discounts at it
+(services/valuation/base.capm_discount). The DCF (owner, 2026-12-06: "the standard way according to the
+literature") is a free-cash-flow-to-the-firm model: cash flow = operating cash flow + interest x
+(1 - tax rate) minus capex, discounted at WACC (equity at price x shares, debt = long-term debt, cost of debt = interest / debt,
+else risk-free + 1.5%; tax = income tax / pretax income, else 21%), debt subtracted once at the end. A typed
+`discount` is used as the WACC. High-beta companies come out lower than at the old fixed 9% (NVDA $158 -> ~$88).
+Valuation warnings (owner, 2026-12-06): `ValuationResult.warnings`, shown in an alert box on the valuation
+page, a field on `!dcf` / `!pe` cards and a count on `!summary`: assumed inputs (cost of equity 9%, cost of
+debt, tax rate when it matters), interest not reported with debt, negative free cash flow, and a terminal
+value over 80% of the DCF's present values (typical range 60-80%).
+
 Companies with several classes of common stock (since 2026-12-03): companyfacts drops per-class cover
 counts, so when the latest filing's cover page (SEC's rendered R1.htm) lists two or more classes, every
 filing's share count comes from its own cover page, summed in units of the ticker's class (weights from
@@ -177,6 +192,7 @@ src/draupnir/
     industry.py          #   SIC code -> GICS-style sector name (pure)
     share_classes.py     #   several classes of common stock: cover-page counts per class, ticker-class equivalents (pure)
     rendered_reports.py  #   SEC's rendered XBRL pages (R*.htm, FilingSummary.xml): rows, scales, segment sums (pure)
+    market.py            #   beta vs SPY and the CAPM cost of equity (pure; prices come in as callables)
     ratios.py            #   key ratios + market-wide benchmarks (Graham, practice) at today's price (pure; page /ratios, bot !ratios)
     financial_summary.py #   Intelligent Investor ch. 18 comparison table, one column per ticker (pure; page /financial_summary)
     valuation/           #   the valuation calculator. Pure: no DB, no network.

@@ -80,6 +80,17 @@ def _quote(ticker: str) -> dict:
     return {"price": price, "date": day}
 
 
+def _capm(ticker: str, day):
+    """Beta and the risk-free rate for `ticker` as of `day` (models/valuation.CapmInputs), or why there are none."""
+    lookup = current_app.config["DRAUPNIR_CAPM"]
+    if lookup is None:
+        return "no market prices on this server"
+    try:
+        return lookup(ticker, day)
+    except AnalysisError as exc:
+        return str(exc)
+
+
 def _consensus(ticker: str):
     """Analysts' EPS estimates for `ticker` (models/valuation.EpsConsensus), or why there are none."""
     lookup = current_app.config["DRAUPNIR_CONSENSUS"]
@@ -187,7 +198,7 @@ def valuation(name: str):
         data = _company(form["ticker"])
         form["period"] = form["period"] or data.latest_period
         result = model.calculate(form["ticker"], form["period"], data.financials, current_app.config["DRAUPNIR_PRICE"],
-                                 params, current_app.config["DRAUPNIR_CONSENSUS"])
+                                 params, current_app.config["DRAUPNIR_CONSENSUS"], current_app.config["DRAUPNIR_CAPM"])
     except AnalysisError as exc:
         return render_template("valuation.html", message=str(exc), **context), 422
     quote = _quote(form["ticker"])
@@ -225,7 +236,7 @@ def key_ratios():
         data = _company(ticker)
         price, day = current_app.config["DRAUPNIR_QUOTE"](ticker)
         report = ratios.compute(ticker, data.latest_period, data.financials, price, day, standard,
-                                current_app.config["DRAUPNIR_WARRANT_PRICE"])
+                                current_app.config["DRAUPNIR_WARRANT_PRICE"], _capm(ticker, day))
     except AnalysisError as exc:
         return render_template("ratios.html", ticker=ticker, standard=standard, message=str(exc)), 404
     industry = current_app.config["DRAUPNIR_INDUSTRY"]

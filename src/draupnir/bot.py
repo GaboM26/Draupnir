@@ -27,12 +27,12 @@ import discord
 
 from draupnir.api import IndustryCompanies, ListingLookup
 from draupnir.models.errors import AnalysisError
-from draupnir.models.ratios import LOADING, PERCENT, READY, USD, IndustryComparison
+from draupnir.models.ratios import LOADING, NUMBER, PERCENT, READY, USD, IndustryComparison
 from draupnir.models import financial_summary as fs
 from draupnir.models.graham import Criterion, GrahamCategory, GrahamRating, Outcome, WarrantAdjustment
-from draupnir.models.valuation import PERCENT, EpsConsensus, Step, ValuationResult, verdict
+from draupnir.models.valuation import PERCENT, CapmInputs, EpsConsensus, Step, ValuationResult, verdict
 from draupnir.services import financial_summary, graham, peers, ratios, storage
-from draupnir.services.valuation import ConsensusLookup, MODELS, PriceLookup, QuoteLookup, ValuationModel
+from draupnir.services.valuation import CapmLookup, ConsensusLookup, MODELS, PriceLookup, QuoteLookup, ValuationModel
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +63,7 @@ class Sources:
     warrant_price: graham.WarrantLookup | None = None
     industry_companies: IndustryCompanies | None = None
     consensus: ConsensusLookup | None = None   # analysts' estimates: the models' default growth
+    capm: CapmLookup | None = None             # beta and risk-free rate: the DCF's default discount rate
     send_email: Callable[[str, str, str, str | None], None] | None = None   # (subject, text, html, to or None = default); AnalysisError on failure
 
 
@@ -110,7 +111,7 @@ def _valuation(model: ValuationModel, sources: Sources, args: list[str]) -> tupl
     params = model.parse_params(given)
     data = _company(sources, ticker)
     result = model.calculate(ticker, period or data.latest_period, data.financials, sources.price, params,
-                             sources.consensus)
+                             sources.consensus, sources.capm)
     return result, data.company
 
 
@@ -127,8 +128,11 @@ def _valuation_embed(model: ValuationModel) -> Callable[[Sources, list[str]], di
         embed.add_field(name="Price today", value=quote.text)
         embed.add_field(name="Price at period end",
                         value=f"${result.current_price:,.2f} · {result.price_date}\n{_mark(result.intrinsic_value, result.current_price)} {result.verdict}")
+        if result.warnings:   # before the calculation table, so size trims drop the table first
+            embed.add_field(name="⚠️ Read this value with care", inline=False,
+                            value=_clip("\n".join(f"• {w}" for w in result.warnings), FIELD_LIMIT))
         _add_table(embed, "Calculation", result.steps)
-        embed.set_footer(text=f"{FOOTER} · reported figures; growth: analysts' consensus unless given · m = millions "
+        embed.set_footer(text=f"{FOOTER} · reported figures; growth: analysts' consensus, discount: CAPM, unless given · m = millions "
                               "· per-share figures on today's share basis")
         return _fit(embed)
     return build
@@ -242,7 +246,7 @@ def ratios_embed(sources: Sources, args: list[str]) -> discord.Embed:
     data = _company(sources, ticker)
     price, day = sources.quote(ticker)
     report = _with_industry(sources, ticker, ratios.compute(ticker, data.latest_period, data.financials, price, day, standard,
-                                                            sources.warrant_price))
+                                                            sources.warrant_price, _capm(sources, ticker, day)))
     title = "Graham evaluation" if report.standard == ratios.GRAHAM else "Key ratios"
     embed = _embed(data.company, ticker, f"{title} · {report.fiscal_period}",
                    f"Price today **${price:,.2f}** · {day}\n-# Balance sheet at {report.period_end}; "
@@ -317,7 +321,7 @@ def explain_embed(sources: Sources, args: list[str]) -> discord.Embed:
     data = _company(sources, ticker)
     price, day = sources.quote(ticker)
     report = _with_industry(sources, ticker, ratios.compute(ticker, data.latest_period, data.financials, price, day, standard,
-                                                            sources.warrant_price))
+                                                            sources.warrant_price, _capm(sources, ticker, day)))
     found = {_key(r.name): r for g in report.groups for r in g.ratios}
     ratio = found.get(wanted) or found.get(_key(RATIO_ALIASES.get(wanted, "")))
     if ratio is None:
@@ -358,6 +362,8 @@ def _ratio_text(ratio) -> str:
         return f"{ratio.value * 100:,.1f}%"
     if ratio.kind == USD:
         return f"${ratio.value:,.2f}"
+    if ratio.kind == NUMBER:
+        return f"{ratio.value:,.2f}"
     return f"{ratio.value:,.1f}x"
 
 
@@ -379,8 +385,10 @@ def summary_embed(sources: Sources, args: list[str]) -> discord.Embed:
             embed.add_field(name=model.label, value=f"❔ {exc}")
             continue
         price = quote.price or result.current_price
+        caution = (f"\n⚠️ {len(result.warnings)} warning{'s' if len(result.warnings) > 1 else ''}: "
+                   f"`!{model.name} {ticker}`" if result.warnings else "")
         embed.add_field(name=model.label, value=f"**${result.intrinsic_value:,.2f}** / share\n"
-                                                f"{_verdict_line(result.intrinsic_value, price)}")
+                                                f"{_verdict_line(result.intrinsic_value, price)}{caution}")
     if quote.price is not None:
         try:
             report = _with_industry(sources, ticker, ratios.compute(ticker, data.latest_period, data.financials,
@@ -460,6 +468,16 @@ def _financial_summary(sources: Sources, ticker: str) -> fs.FinancialSummary:
         listing = None          # "dividends since" falls back to SEC's fiscal years
     return financial_summary.summarize(ticker, data.company["name"], data.financials, price, day, listing,
                                        sources.warrant_price, _consensus(sources, ticker))
+
+
+def _capm(sources: Sources, ticker: str, day: date) -> CapmInputs | str:
+    """Beta and the risk-free rate for `ticker` as of `day`, or why there are none."""
+    if sources.capm is None:
+        return "no market prices on this bot"
+    try:
+        return sources.capm(ticker, day)
+    except AnalysisError as exc:
+        return str(exc)
 
 
 def _consensus(sources: Sources, ticker: str) -> EpsConsensus | str:
@@ -629,7 +647,9 @@ def help_embed(sources: Sources, args: list[str]) -> discord.Embed:
 
 
 def _params_help(model: ValuationModel) -> str:
-    return " ".join(f"`{key}={('consensus' if key == 'growth' else 'history') if value is None else f'{value:g}'}`" for key, value in model.default_params().items())
+    derived = {"growth": "consensus", "discount": "CAPM"}
+    return " ".join(f"`{key}={derived.get(key, 'history') if value is None else f'{value:g}'}`"
+                    for key, value in model.default_params().items())
 
 
 COMMANDS: dict[str, tuple[Callable[[Sources, list[str]], discord.Embed | list[discord.Embed]], str]] = {

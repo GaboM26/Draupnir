@@ -1,7 +1,10 @@
+from datetime import date
+
 import pandas as pd
 import pytest
 
 from draupnir.models.errors import AnalysisError
+from draupnir.models.valuation import Beta, CapmInputs
 from draupnir.services.valuation import MODELS
 
 
@@ -115,3 +118,107 @@ def test_fractional_or_non_finite_params_are_refused(given, message):
     model = MODELS["dcf"]
     with pytest.raises(AnalysisError, match=message):
         model.calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, model.parse_params(given))
+
+
+
+CAPM = CapmInputs(Beta(1.3, 1.2, 60, date(2005, 7, 31), date(2010, 6, 30), "SPY"), 0.04, date(2010, 6, 30))
+QUARTER_ENDS = (("20100630", "2010", "Q2"), ("20100331", "2010", "Q1"), ("20091231", "2009", "Q4"), ("20090930", "2009", "Q3"))
+WITH_INTEREST_AND_TAX = pd.concat([FINANCIALS, pd.DataFrame(
+    [_row("IS", name, value, d, fy, fq) for d, fy, fq in QUARTER_ENDS
+     for name, value in (("Interest Expense", 1.0), ("Income Tax Expense", 5.0), ("Income Before Taxes", 25.0))])])
+BLANK_DISCOUNT = {**PARAMS, "discount": None, "premium": 0.05}
+
+
+def test_wacc_worked_example():
+    days = []
+    result = MODELS["dcf"].calculate("abc", "2010Q2", WITH_INTEREST_AND_TAX, lambda t, d: 50.0, BLANK_DISCOUNT,
+                                     capm=lambda t, day: days.append((t, day)) or CAPM)
+    steps = {s.label: s for s in result.steps}
+    assert days == [("abc", date(2010, 6, 30))]                     # as of the period end
+    assert steps["Interest expense, last 12 months"].value == 4.0   # 1 x 4 quarters
+    assert steps["Tax rate"].value == 0.2                           # 20 / 100
+    assert steps["Cost of equity"].value == 0.1                     # 0.04 + 1.2 x 0.05
+    assert steps["Equity at market value"].value == 500.0           # 50 x 10 shares
+    assert steps["Cost of debt"].value == 0.1333                    # 4 / 30
+    # 500 / 530 = 0.9434, 30 / 530 = 0.0566: 0.9434 x 0.1 + 0.0566 x 0.1333 x 0.8 = 0.1004
+    assert steps["Discount rate"].value == 0.1004
+    assert steps["Discount rate"].formula.startswith("WACC: 0.9434 (equity weight) x 0.1 + 0.0566 (debt weight)")
+    assert steps["Year 0 free cash flow"].value == 83.2             # 100 + 4 x (1 - 0.2) - 20
+
+
+def test_no_interest_or_tax_lines_fall_back():
+    # no interest line: none added back; no tax lines: 21%; cost of debt = risk-free + 1.5%
+    result = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, BLANK_DISCOUNT, capm=lambda t, day: CAPM)
+    steps = {s.label: s for s in result.steps}
+    assert steps["Year 0 free cash flow"].value == 80.0
+    assert steps["Tax rate"].value == 0.21 and "US federal rate" in steps["Tax rate"].formula
+    assert steps["Cost of debt"].value == 0.055 and "(spread)" in steps["Cost of debt"].formula
+    assert steps["Discount rate"].value == 0.0968    # 0.9434 x 0.1 + 0.0566 x 0.055 x 0.79
+
+
+def test_no_debt_is_the_cost_of_equity():
+    rows = FINANCIALS.assign(value=FINANCIALS["value"].where(FINANCIALS["tag_renamed"] != "Long-Term Debt (Non-current)", 0.0))
+    result = MODELS["dcf"].calculate("abc", "2010Q2", rows, lambda t, d: 50.0, BLANK_DISCOUNT, capm=lambda t, day: CAPM)
+    step = next(s for s in result.steps if s.label == "Discount rate")
+    assert step.value == 0.1 and step.formula == "no debt: WACC = cost of equity"
+
+
+def test_cost_of_equity_falls_back_to_nine_percent_without_prices():
+    def no_prices(ticker, day):
+        raise AnalysisError("ABC has 20 months of prices; beta needs at least 36.")
+    for capm in (None, no_prices):
+        result = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, BLANK_DISCOUNT, capm=capm)
+        steps = {s.label: s for s in result.steps}
+        assert steps["Cost of equity"].value == 0.09 and steps["Cost of equity"].formula.startswith("0.09 (default)")
+        assert steps["Cost of debt"].value == 0.09                  # no risk-free rate either
+    assert "beta needs at least 36" in steps["Cost of equity"].formula
+
+
+def test_given_discount_is_the_wacc():
+    result = MODELS["dcf"].calculate("abc", "2010Q2", WITH_INTEREST_AND_TAX, lambda t, d: 50.0, PARAMS,
+                                     capm=lambda t, day: pytest.fail("not asked"))
+    steps = {s.label: s for s in result.steps}
+    assert steps["Discount rate"].formula == "given (used as the WACC)"
+    assert steps["Year 0 free cash flow"].value == 83.2              # still the firm's cash flow
+
+
+def test_discount_must_exceed_terminal_growth():
+    with pytest.raises(AnalysisError, match=r"discount rate \(0.1004\) must exceed the terminal growth rate \(0.11\)"):
+        MODELS["dcf"].calculate("abc", "2010Q2", WITH_INTEREST_AND_TAX, lambda t, d: 50.0,
+                                {**BLANK_DISCOUNT, "terminal_growth": 0.11}, capm=lambda t, day: CAPM)
+
+
+def _warnings(financials, params, capm=None):
+    return MODELS["dcf"].calculate("abc", "2010Q2", financials, lambda t, d: 50.0, params, capm=capm).warnings
+
+
+def test_warnings_say_what_was_assumed():
+    found = _warnings(FINANCIALS, BLANK_DISCOUNT, lambda t, day: CAPM)    # debt 30, no interest or tax lines
+    assert any(w.startswith("Interest expense is not reported for each of the four quarters to 2010Q2") for w in found)
+    assert any(w.startswith("Tax rate assumed at the 21% US federal rate") for w in found)
+    assert any(w.startswith("Cost of debt assumed at 5.50%") for w in found)
+    assert not any("Cost of equity" in w for w in found)
+    assert any(w.startswith("Cost of equity assumed at 9%") for w in _warnings(FINANCIALS, BLANK_DISCOUNT))
+    # measured inputs: nothing assumed
+    measured = _warnings(WITH_INTEREST_AND_TAX, BLANK_DISCOUNT, lambda t, day: CAPM)
+    assert not any("assumed" in w or "not reported" in w for w in measured)
+
+
+def test_tax_rate_warning_only_when_it_matters():
+    no_debt = FINANCIALS.assign(value=FINANCIALS["value"].where(FINANCIALS["tag_renamed"] != "Long-Term Debt (Non-current)", 0.0))
+    assert not any("Tax rate" in w for w in _warnings(no_debt, BLANK_DISCOUNT, lambda t, day: CAPM))
+
+
+def test_warning_when_the_terminal_value_dominates():
+    # worked example: terminal 763.64 of 920.0 present values = 83%, discount 10 points above 0% terminal growth
+    found = _warnings(FINANCIALS, PARAMS)
+    assert any(w.startswith("The terminal value is 83% of the present values (typically 60-80%)") and
+               "only 10.00 points above terminal growth" in w for w in found)
+    assert not any("terminal value" in w for w in _warnings(FINANCIALS, {**PARAMS, "years": 10}))   # 69%
+
+
+def test_warning_when_free_cash_flow_is_negative():
+    rows = FINANCIALS.assign(value=FINANCIALS["value"].where(FINANCIALS["tag_renamed"] != "Capital Expenditures", 50.0))
+    found = _warnings(rows, PARAMS)                  # 100 - 200 = -100
+    assert any(w.startswith("Free cash flow over the last 12 months is negative") for w in found)   # -100 USD
+    assert not any("terminal value is" in w for w in found)

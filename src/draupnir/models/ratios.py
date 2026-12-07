@@ -9,6 +9,7 @@ from draupnir.models.graham import WarrantAdjustment
 MULTIPLE = "x"      # shown as 12.3x
 PERCENT = "%"       # stored as a fraction, shown as 12.3%
 USD = "$"           # per-share amount, shown as $12.34
+NUMBER = "#"        # plain number, shown as 1.23 (beta)
 
 
 @dataclass(frozen=True)

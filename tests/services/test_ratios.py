@@ -5,6 +5,7 @@ import pytest
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import FINANCIAL_COLUMNS
+from draupnir.models.valuation import Beta, CapmInputs
 from draupnir.services import ratios
 
 QUARTERS = (("2009", "Q3", "20090930"), ("2009", "Q4", "20091231"), ("2010", "Q1", "20100331"), ("2010", "Q2", "20100630"))
@@ -141,3 +142,17 @@ def test_debt_due_within_a_year_is_the_filed_total_or_its_parts_whichever_is_lar
 def test_ebitda_uses_depreciation_without_depletion_only_when_dda_is_not_filed():
     assert ratios.DEPRECIATION.index("Depreciation And Amortization") < ratios.DEPRECIATION.index(
         "Depreciation And Amortization (Without Depletion)")
+
+
+def test_market_risk_group():
+    capm = CapmInputs(Beta(1.3, 1.2, 60, date(2021, 12, 31), date(2026, 11, 30), "SPY"), 0.045, date(2026, 11, 30))
+    report = ratios.compute("abc", "2010Q2", financials(), 40.0, date(2026, 11, 30), capm=capm)
+    group = report.groups[-1]
+    assert group.name == "Market risk"
+    assert {r.name: r.value for r in group.ratios} == {"Beta": 1.3, "Adjusted beta": 1.2, "Cost of equity (CAPM)": 0.105}
+    assert "60 monthly total returns vs SPY" in group.ratios[0].formula
+    missing = ratios.compute("abc", "2010Q2", financials(), 40.0, date(2026, 11, 30), capm="no prices").groups[-1]
+    assert [r.missing for r in missing.ratios] == ["no prices"] * 3
+    assert "Market risk" not in [g.name for g in ratios.compute("abc", "2010Q2", financials(), 40.0, date(2026, 11, 30)).groups]
+    graham = ratios.compute("abc", "2010Q2", financials(), 40.0, date(2026, 11, 30), ratios.GRAHAM, capm=capm).groups[-1]
+    assert all("Not a Graham measure" in r.literature for r in graham.ratios)

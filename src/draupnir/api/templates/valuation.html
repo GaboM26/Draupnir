@@ -7,7 +7,7 @@
   <label>Fiscal period <input name="period" value="{{ form.period }}" pattern="\d{4}Q[1-4]" placeholder="latest"></label>
   {% for key in params %}
     {% if params[key] is none %}
-    <label>{{ key|replace('_', ' ')|capitalize }} <input name="{{ key }}" value="{{ form[key] }}" inputmode="decimal" placeholder="{{ 'analysts\' consensus' if key == 'growth' else 'from history' }}"></label>
+    <label>{{ key|replace('_', ' ')|capitalize }} <input name="{{ key }}" value="{{ form[key] }}" inputmode="decimal" placeholder="{{ {'growth': 'analysts\' consensus', 'discount': 'CAPM'}.get(key, 'from history') }}"></label>
     {% else %}
     <label>{{ key|replace('_', ' ')|capitalize }} <input name="{{ key }}" value="{{ form[key] }}" inputmode="decimal" required></label>
     {% endif %}
@@ -18,11 +18,19 @@
 analysts' expected EPS growth (Yahoo Finance consensus, held to 0-20%) when valuing the latest period;
 for a past period, or a company analysts do not cover, it comes from the company's own history (P/E) or
 is 9% (DCF). The steps show which was used. Type a rate to override it.
-{% if model.name == "dcf" %}Fade (DCF) is how many years after the horizon growth takes to slide down to the terminal rate;
+Discount left blank is the CAPM cost of equity at the period end: the 10-year Treasury
+yield + beta (five years of monthly returns against the S&amp;P 500, adjusted toward 1) x the equity risk premium
+(5% by default, Kroll's recommendation); 9% when there are not enough prices.
+{% if model.name == "dcf" %}In the DCF that cost of equity is blended with the after-tax cost of debt (interest / debt), weighted by
+equity at market value and debt, into the WACC; the cash flow adds back after-tax interest so it is the whole
+firm's, and debt is subtracted once at the end. A typed discount is used as the WACC.
+Fade (DCF) is how many years after the horizon growth takes to slide down to the terminal rate;
 0 drops it there at once.{% endif %}</p>
 {% if result %}
 <h2>{{ company.name }} ({{ result.ticker|upper }}), {{ result.fiscal_period }}</h2>
 {% include "_industry.html" %}
+{% if result.warnings %}<div class="message" role="alert"><strong>Read this value with care:</strong>
+<ul>{% for warning in result.warnings %}<li>{{ warning }}</li>{% endfor %}</ul></div>{% endif %}
 <dl class="summary">
   <dt>Price at period end ({{ result.price_date }})</dt><dd>${{ '%.2f'|format(result.current_price) }}</dd>
   <dt>Intrinsic value per share</dt><dd>${{ '%.2f'|format(result.intrinsic_value) }}</dd>

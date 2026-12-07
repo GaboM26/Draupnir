@@ -21,13 +21,13 @@ The method, step by step (names match the code below):
      `discount_rate` is the weighted average cost of capital (WACC). Left blank, it is computed as of the
      period end (services/market.py):
          cost_of_equity = risk_free + adjusted_beta * premium                      (CAPM)
-         cost_of_debt   = interest_expense / long_term_debt
+         cost_of_debt   = interest_expense / debt
          discount_rate  = E/(D+E) * cost_of_equity + D/(D+E) * cost_of_debt * (1 - tax_rate)
      with the 10-year Treasury yield, beta over the five years before the period end, `premium`
-     (default 5%, Kroll's recommended US equity risk premium), E = price x shares and D = long-term
-     debt. The cost of equity is 9% when there are not enough prices; the cost of debt is the
-     risk-free rate + 1.5% when interest / debt is missing or outside 0-20% (the cost of equity when
-     there is no risk-free rate either). A given `discount` is used as the WACC.
+     (default 5%, Kroll's recommended US equity risk premium), E = price x shares and D = debt (step 5).
+     The cost of equity is 9% when there are not enough prices; the cost of debt is the risk-free rate
+     + 1.5% when interest / debt is missing or outside 0-20% (the cost of equity when there is no
+     risk-free rate either). A given `discount` is used as the WACC.
 
   3b. Fade (`fade` years, 0 = none): after the horizon, growth slides in equal steps from the last
      projected year's rate down to `terminal_growth`, instead of dropping to it at once. With
@@ -42,12 +42,14 @@ The method, step by step (names match the code below):
          terminal_present_value = terminal_value / (1 + discount_rate) ** last
 
   5. Company value and value per share:
-         company_value   = sum(present_value) + terminal_present_value + cash - long_term_debt
-     (the cash flows are the whole firm's, so debt is subtracted once, here)
+         company_value   = sum(present_value) + terminal_present_value + cash - debt
+     (the cash flows are the whole firm's, so debt is subtracted once, here). Debt is all of it, short-
+     and long-term: non-current long-term debt + its current portion + short-term borrowings and
+     commercial paper (base.total_debt, as on the ratios page).
          value_per_share = company_value / shares_outstanding
 
   6. Alternative ("exit multiple"): replace the terminal value with 12 x the last year's present value:
-         exit_company_value = present_value[last] * 12 + sum(present_value) + cash - long_term_debt
+         exit_company_value = present_value[last] * 12 + sum(present_value) + cash - debt
 
 Every intermediate amount is rounded to cents, at the same points as listed, so results can be
 reproduced by hand from the step table the model returns.
@@ -71,7 +73,7 @@ from draupnir.models.valuation import PERCENT, SHARES_MILLIONS, USD_MILLIONS, St
 from draupnir.services import market
 from draupnir.services.valuation.base import (EQUITY_RISK_PREMIUM, CapmLookup, ConsensusLookup, PriceLookup, ValuationModel,
                                              DISCOUNT_LABEL, cents, consensus_growth, equity_cost,
-                                             growth_step, millions as m, parse_data_date, period_end, whole_number)
+                                             growth_step, millions as m, parse_data_date, period_end, total_debt, whole_number)
 
 EXIT_MULTIPLE = 12
 FALLBACK_GROWTH = 0.09       # year-1 growth when none is given and analysts give none
@@ -89,16 +91,6 @@ MAX_YEAR_SPAN_DAYS = 300   # first to last end date of four consecutive quarters
 
 CASH = "Cash And Cash Equivalents"                                  # balance sheet
 CASH_END_OF_PERIOD = "Cash And Cash Equivalents (End Of Period)"    # cash flow statement, used if the above is missing
-
-LONG_TERM_DEBT = (                                                  # balance sheet
-    "Long-Term Debt (Non-current)",
-    "Unsecured Long Term Debt",
-    "Long Term Debt And Capital Lease Obligations",
-    "Long Term Debt And Capital Lease Obligations Including Current Maturities",
-    "Long Term Debt",
-    "Long Term Debt And Finance Leases (Non-current)",
-    "Debt And Capital Lease Obligations",                           # all debt, current included: last resort
-)
 
 OPERATING_CASH_FLOW = (                                             # cash flow statement
     "Cash From Operating Activities",
@@ -133,7 +125,7 @@ class DcfInputs:
     fiscal_period: str          # e.g. "2010Q3"
     period_end: str             # YYYYMMDD; the price is taken on this date
     cash: float
-    long_term_debt: float
+    debt: float                 # short- and long-term (base.total_debt)
     operating_cash_flow: float  # trailing twelve months
     capital_expenditures: float # trailing twelve months
     shares_outstanding: float
@@ -182,10 +174,10 @@ class DcfModel(ValuationModel):
         current_price = cents(price(ticker, price_date))
         interest = inputs.interest_expense[0] if inputs.interest_expense else 0.0
         tax_rate, tax_step, tax_warning = _tax_rate(inputs)
-        warnings = [tax_warning] if tax_warning and (interest > 0 or inputs.long_term_debt > 0) else []
-        if inputs.interest_expense is None and inputs.long_term_debt > 0:
+        warnings = [tax_warning] if tax_warning and (interest > 0 or inputs.debt > 0) else []
+        if inputs.interest_expense is None and inputs.debt > 0:
             warnings.append(f"Interest expense is not reported for each of the four quarters to {inputs.fiscal_period}, "
-                            f"though the company has {m(inputs.long_term_debt)} million USD of long-term debt: none is "
+                            f"though the company has {m(inputs.debt)} million USD of debt: none is "
                             "added back, so the free cash flow is understated.")
         if params["discount"] is not None:
             discount_rate = params["discount"]
@@ -204,7 +196,7 @@ class DcfModel(ValuationModel):
                 growth_rate, how = FALLBACK_GROWTH, f"{FALLBACK_GROWTH} (default): {how}"
         steps = [
             Step("Cash and cash equivalents", inputs.cash, unit=USD_MILLIONS),
-            Step("Long-term debt", inputs.long_term_debt, unit=USD_MILLIONS),
+            Step("Debt (short- and long-term)", inputs.debt, unit=USD_MILLIONS),
             Step("Operating cash flow, last 12 months", inputs.operating_cash_flow, inputs.ttm_formulas[0], USD_MILLIONS),
             Step("Capital expenditures, last 12 months", inputs.capital_expenditures, inputs.ttm_formulas[1], USD_MILLIONS),
             Step("Shares outstanding", inputs.shares_outstanding, unit=SHARES_MILLIONS),
@@ -272,19 +264,20 @@ class DcfModel(ValuationModel):
 
         # Step 5: company value and value per share.
         sum_present_values = cents(sum(present_values) + terminal_present_value)
-        terminal_share = round(terminal_present_value / sum_present_values, 2)   # as shown: 0.80 is not above 80%
-        if fcf > 0 and terminal_share > MAX_TERMINAL_SHARE:
+        # No share when the present values sum to zero (zero free cash flow throughout; warned above).
+        terminal_share = terminal_present_value / sum_present_values if sum_present_values else None
+        if fcf > 0 and terminal_share is not None and terminal_share > MAX_TERMINAL_SHARE:
             warnings.append(
-                f"The terminal value is {terminal_share:.0%} of the present values "
+                f"The terminal value is {terminal_share:.1%} of the present values "
                 f"(typically 60-80%): the result rests mostly on growth after year {last}. With the discount rate "
                 f"({discount_rate:.2%}) only {(discount_rate - terminal_growth) * 100:.2f} points above terminal growth "
                 f"({terminal_growth:.2%}), small changes in either move it a lot. Compare the exit-multiple value, "
                 "or let growth slide down gradually with fade.")
-        company_value = cents(sum_present_values + inputs.cash - inputs.long_term_debt)
+        company_value = cents(sum_present_values + inputs.cash - inputs.debt)
         value_per_share = company_value / inputs.shares_outstanding
         steps.append(Step(
             "Company value", company_value,
-            f"{m(sum_present_values)} (present values incl. terminal) + {m(inputs.cash)} (cash) - {m(inputs.long_term_debt)} (debt)",
+            f"{m(sum_present_values)} (present values incl. terminal) + {m(inputs.cash)} (cash) - {m(inputs.debt)} (debt)",
             USD_MILLIONS,
         ))
         steps.append(Step("Value per share", value_per_share, f"{m(company_value)} / {m(inputs.shares_outstanding)} (USD m / shares m)"))
@@ -293,12 +286,12 @@ class DcfModel(ValuationModel):
         exit_terminal_value = present_values[-1] * EXIT_MULTIPLE
         sum_projected_present_values = cents(sum(present_values))
         exit_company_value = cents(
-            exit_terminal_value + sum_projected_present_values + inputs.cash - inputs.long_term_debt
+            exit_terminal_value + sum_projected_present_values + inputs.cash - inputs.debt
         )
         steps.append(Step(
             "Company value, exit multiple", exit_company_value,
             f"{m(exit_terminal_value)} (year {last} present value x {EXIT_MULTIPLE}) + {m(sum_projected_present_values)}"
-            f" (present values) + {m(inputs.cash)} (cash) - {m(inputs.long_term_debt)} (debt)", USD_MILLIONS,
+            f" (present values) + {m(inputs.cash)} (cash) - {m(inputs.debt)} (debt)", USD_MILLIONS,
         ))
         steps.append(Step(
             "Value per share, exit multiple", cents(exit_company_value / inputs.shares_outstanding),
@@ -333,7 +326,7 @@ def _wacc(ticker: str, day, params: Mapping[str, float | None], capm: CapmLookup
     """The weighted average cost of capital as of `day`, the steps that show it and warnings."""
     equity_rate, steps, capm_inputs, warning = equity_cost(ticker, day, params["premium"], capm, "Cost of equity")
     warnings = [warning] if warning else []
-    debt = inputs.long_term_debt
+    debt = inputs.debt
     equity = cents(price * inputs.shares_outstanding)
     steps.append(Step("Equity at market value", equity, f"{price} (price) x {m(inputs.shares_outstanding)} (shares)", USD_MILLIONS))
     if debt <= 0:
@@ -341,7 +334,7 @@ def _wacc(ticker: str, day, params: Mapping[str, float | None], capm: CapmLookup
         return equity_rate, steps, warnings
     measured = round(interest / debt, 4)
     if 0 < measured <= MAX_DEBT_RATE:
-        debt_rate, how = measured, f"{m(interest)} (interest) / {m(debt)} (long-term debt)"
+        debt_rate, how = measured, f"{m(interest)} (interest) / {m(debt)} (debt)"
     else:
         reason = ("interest expense not reported for each of the four quarters" if inputs.interest_expense is None
                   else f"interest / debt = {m(interest)} / {m(debt)} is not between 0% and {MAX_DEBT_RATE:.0%}")
@@ -387,7 +380,7 @@ def read_inputs(financials: pd.DataFrame, fiscal_period: str) -> DcfInputs:
         fiscal_period=found_period,
         period_end=end,
         cash=_first_value(cash_rows, "cash and cash equivalents", found_period),
-        long_term_debt=_first_value(_rows_named(on_end_date, "BS", LONG_TERM_DEBT), "long-term debt", found_period),
+        debt=_debt(on_end_date, found_period),
         operating_cash_flow=operating_cash_flow,
         capital_expenditures=capital_expenditures,
         shares_outstanding=shares,
@@ -436,6 +429,24 @@ def _rows_named(rows: pd.DataFrame, statement: str, names: list[str] | tuple[str
     first_name_on_statement = (rows["stmt"] == statement) & (rows["tag_renamed"] == first_name)
     other_name_anywhere = rows["tag_renamed"].isin(other_names)
     return rows[first_name_on_statement | other_name_anywhere]
+
+
+def _debt(on_end_date: pd.DataFrame, fiscal_period: str) -> float:
+    """All debt on the balance sheet dated on the period end, short- and long-term."""
+    balance_sheet = on_end_date[(on_end_date["stmt"] == "BS") & on_end_date["value"].notna()]
+
+    def value(names: tuple[str, ...]) -> float | None:
+        for name in names:
+            values = balance_sheet.loc[balance_sheet["tag_renamed"] == name, "value"]
+            if len(values):
+                return float(values.iloc[0])
+        return None
+
+    no_debt_line = []
+    debt = total_debt(value, no_debt_line)
+    if no_debt_line:
+        raise AnalysisError(f"No debt reported for {fiscal_period}; the DCF model needs it.")
+    return debt
 
 
 def _first_value(rows: pd.DataFrame, description: str, fiscal_period: str) -> float:

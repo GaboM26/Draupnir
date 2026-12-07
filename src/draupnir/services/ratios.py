@@ -9,7 +9,7 @@ Definitions (all TTM flows):
   Valuation
     P/E                  price / diluted EPS
     PEG                  P/E / annual EPS growth in percent; growth measured from 10-K EPS (three-year
-                         averages ten years apart, services/valuation/pe.py), not forecast
+                         medians ten years apart, services/valuation/pe.py), not forecast
     P/E (3-year avg EPS) price / average annual diluted EPS over the last 12 quarters (Graham standard only)
     P/E x P/B            the 3-year-average P/E times P/B (Graham's 22.5 rule; Graham standard only)
     P/B                  price / book value per share;  book value (net asset value) = equity
@@ -58,7 +58,7 @@ from draupnir.models.financial import split_fiscal_period
 from draupnir.models.ratios import MULTIPLE, NUMBER, PERCENT, USD, IndustryComparison, Ratio, RatioGroup, RatioReport
 from draupnir.models.valuation import CapmInputs
 from draupnir.services import graham, market
-from draupnir.services.valuation.base import parse_data_date, period_end
+from draupnir.services.valuation.base import parse_data_date, period_end, total_debt
 from draupnir.services.valuation.pe import annual_eps, average, measured_growth, read_eps_history
 
 # --- Which statement lines are used (display names, services/tag_map.csv); first found wins -------
@@ -84,14 +84,6 @@ EQUITY = graham.EQUITY                                                          
 GOODWILL = graham.GOODWILL                                                              # BS
 INTANGIBLES = graham.INTANGIBLES                                                        # BS
 SHARES = graham.SHARES                                                                  # BS
-DEBT_NONCURRENT = ("Long-Term Debt (Non-current)", "Long Term Debt And Capital Lease Obligations",
-                   "Unsecured Long Term Debt")                                          # BS
-DEBT_CURRENT = ("Long-Term Debt (Current)", "Long Term Debt And Capital Lease Obligations (Current)")  # BS
-DEBT_CURRENT_TOTAL = ("Debt (Current)",)          # BS: all debt due within a year, borrowings included
-DEBT_INCLUDING_CURRENT = ("Long Term Debt And Capital Lease Obligations Including Current Maturities",
-                          "Long Term Debt", "Senior Notes",
-                          "Debt And Capital Lease Obligations")                         # BS, used when no split is filed
-SHORT_TERM_BORROWINGS = ("Short-Term Borrowings", "Commercial Paper")                   # BS
 
 TTM_QUARTERS = 4
 MAX_YEAR_SPAN_DAYS = 300   # first to last end date of four consecutive quarters is ~273 days
@@ -406,24 +398,6 @@ class _BalanceSheet:
 
     def total_debt(self, notes: list[str]) -> float | None:
         return None if self._rows.empty else total_debt(self.value, notes)
-
-
-def total_debt(value: Callable[[tuple[str, ...]], float | None], notes: list[str]) -> float:
-    """Short- plus long-term debt on a filed balance sheet, `value` reading its lines; a balance sheet
-    with no debt line counts as zero debt (noted). Debt due within a year is the filed total (DebtCurrent)
-    or the sum of its parts, whichever is larger: filers differ on whether the total takes in the
-    borrowings they also show apart, and the larger never counts one debt twice."""
-    short_term = value(SHORT_TERM_BORROWINGS) or 0.0
-    noncurrent = value(DEBT_NONCURRENT)
-    if noncurrent is not None:
-        return noncurrent + max(value(DEBT_CURRENT_TOTAL) or 0.0, (value(DEBT_CURRENT) or 0.0) + short_term)
-    including_current = value(DEBT_INCLUDING_CURRENT)
-    if including_current is not None:
-        return including_current + short_term
-    if short_term:
-        return short_term
-    notes.append("No debt line on the balance sheet; counted as zero debt.")
-    return 0.0
 
 
 class _Trailing:

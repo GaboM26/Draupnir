@@ -205,3 +205,16 @@ def test_valuation_cards_show_warnings():
     assert "Read this value with care" in text(respond(sources(), "!dcf abc"))
     assert "Cost of equity assumed at 9%" in text(respond(sources(), "!dcf abc"))
     assert "warnings: `!dcf abc`" in text(respond(sources(), "!summary abc"))
+
+
+def test_summary_and_graham_show_the_growth_formula():
+    from dataclasses import replace
+
+    from tests.services.test_graham import AAA, _company
+
+    annual = replace(sources(), companies=storage.CompanyStore(lambda ticker: (COMPANY, _company())), aaa_yield=AAA,
+                     quote=lambda ticker: (30.0, date(2026, 12, 2)))
+    assert "Growth formula (1974): **$77.48**" in text(respond(annual, "!summary abc"))
+    card = text(respond(annual, "!graham abc"))
+    assert "= 4.60 (3-year avg EPS) x (8.5 + 2 x 5.32" in card and "growth 5.32% a year" in card
+    assert "Growth formula (1974): not computable" in text(respond(replace(annual, aaa_yield=None), "!summary abc"))

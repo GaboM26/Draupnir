@@ -29,7 +29,7 @@ from draupnir.api import IndustryCompanies, ListingLookup
 from draupnir.models.errors import AnalysisError
 from draupnir.models.ratios import LOADING, NUMBER, PERCENT, READY, USD, IndustryComparison
 from draupnir.models import financial_summary as fs
-from draupnir.models.graham import Criterion, GrahamCategory, GrahamRating, Outcome, WarrantAdjustment
+from draupnir.models.graham import Criterion, GrahamCategory, GrahamRating, GrowthValue, Outcome, WarrantAdjustment
 from draupnir.models.valuation import PERCENT, CapmInputs, EpsConsensus, Step, ValuationResult, verdict
 from draupnir.services import financial_summary, graham, peers, ratios, storage
 from draupnir.services.valuation import CapmLookup, ConsensusLookup, MODELS, PriceLookup, QuoteLookup, ValuationModel
@@ -65,6 +65,7 @@ class Sources:
     consensus: ConsensusLookup | None = None   # analysts' estimates: the models' default growth
     capm: CapmLookup | None = None             # beta and risk-free rate: the DCF's default discount rate
     send_email: Callable[[str, str, str, str | None], None] | None = None   # (subject, text, html, to or None = default); AnalysisError on failure
+    aaa_yield: graham.AaaYieldLookup | None = None   # Moody's Aaa yield: the Graham growth formula's Y
 
 
 @dataclass(frozen=True)
@@ -182,6 +183,7 @@ def graham_embed(sources: Sources, args: list[str]) -> list[discord.Embed]:
         overview.add_field(name="Warrants (Graham's adjustment)", value=_warrant_text(rating.warrants), inline=False)
     if listing_note:
         overview.add_field(name="Trading record", value=listing_note, inline=False)
+    overview.add_field(name=GROWTH_FORMULA, value=_growth_value(rating.growth_value, detail=True), inline=False)
     cards = [overview,
              _category_card(rating.defensive, "🛡️", "Conservative: large, sound, long record of earnings and dividends."),
              _category_card(rating.enterprising, "📈", "Active: looser quality tests, but a much lower price.")]
@@ -210,7 +212,7 @@ def _graham(sources: Sources, ticker: str) -> tuple[GrahamRating, dict, str | No
     except AnalysisError as exc:
         listing_note = str(exc)
     rating = graham.rate(ticker, data.company["name"], data.company["sic"], data.financials, sources.quote, listing,
-                          sources.warrant_price)
+                          sources.warrant_price, sources.aaa_yield)
     return rating, data.company, listing_note
 
 
@@ -227,11 +229,28 @@ def _criteria(criteria: tuple[Criterion, ...]) -> list[str]:
 
 
 def _intrinsic_value(category: GrahamCategory) -> str:
-    if category.intrinsic_value is None:
-        return f"💰 {category.intrinsic_value_name}: not computable"
-    text = f"💰 {category.intrinsic_value_name}: **${category.intrinsic_value:,.2f}**"
-    if category.verdict:
-        text += f"\n{_mark(category.intrinsic_value, category.current_price)} {category.verdict}"
+    return _value_text(category.intrinsic_value_name, category.intrinsic_value, category.verdict, category.current_price)
+
+
+GROWTH_FORMULA = "Growth formula (1974)"
+
+
+def _growth_value(growth: GrowthValue, detail: bool = False) -> str:
+    """Graham's growth formula value; with `detail`, its figures (or why there is none) and the growth rate."""
+    text = _value_text(GROWTH_FORMULA, growth.value, growth.verdict, growth.current_price)
+    if detail:
+        text += f"\n-# {'= ' if growth.value is not None else ''}{growth.formula}"
+        if growth.growth:
+            text += f"\n-# growth {growth.growth}"
+    return text
+
+
+def _value_text(name: str, value: float | None, verdict: str | None, price: float | None) -> str:
+    if value is None:
+        return f"💰 {name}: not computable"
+    text = f"💰 {name}: **${value:,.2f}**"
+    if verdict:
+        text += f"\n{_mark(value, price)} {verdict}"
     return text
 
 
@@ -409,7 +428,8 @@ def summary_embed(sources: Sources, args: list[str]) -> discord.Embed:
         embed.add_field(name="Graham rating", value=f"❔ {exc}")
     else:
         mark, _ = GRADE_STYLE.get(rating.grade, ("", None))
-        values = "\n".join(_intrinsic_value(c) for c in (rating.defensive, rating.enterprising))
+        values = "\n".join([*(_intrinsic_value(c) for c in (rating.defensive, rating.enterprising)),
+                            _growth_value(rating.growth_value)])
         embed.add_field(name=f"Graham rating · FY{rating.fiscal_year}", value=f"{mark} **{rating.grade}**\n{values}")
     embed.set_footer(text=f"{FOOTER} · default parameters, modern benchmarks · details: !dcf  !pe  !ratios  !graham")
     return _fit(embed)
@@ -653,7 +673,7 @@ def _params_help(model: ValuationModel) -> str:
 
 
 COMMANDS: dict[str, tuple[Callable[[Sources, list[str]], discord.Embed | list[discord.Embed]], str]] = {
-    "!summary": (summary_embed, "`!summary TICKER`\nDCF, P/E, key ratios (EV/EBITDA first) and Graham grade at a glance."),
+    "!summary": (summary_embed, "`!summary TICKER`\nDCF, P/E, key ratios (EV/EBITDA first), Graham grade and Graham values at a glance."),
     "!compare": (compare_embed, "`!compare TICKER [TICKER]`\nThe Intelligent Investor's chapter 18 financial summary, "
                                 "side by side: TICKER beside the company closest to it in size in its industry, "
                                 "or beside the second TICKER."),

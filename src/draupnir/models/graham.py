@@ -82,6 +82,29 @@ class GrahamCategory:
 
 
 @dataclass(frozen=True)
+class GrowthValue:
+    """Graham's growth-stock formula (The Intelligent Investor, ch. 11) with his 1974 interest-rate
+    adjustment:
+
+        value = EPS x (8.5 + 2g) x 4.4 / Y
+
+    8.5 is the P/E of a company with no growth, g the annual growth rate in percent, 4.4 the Aaa
+    corporate bond yield (percent) when Graham set the formula, Y today's Aaa yield (percent).
+    """
+
+    value: float | None     # per share; None when it cannot be computed
+    formula: str            # the formula with this company's figures, or why there is no value
+    growth: str             # how g was measured, or "" when it was not
+    current_price: float | None
+
+    @property
+    def verdict(self) -> str | None:
+        if self.value is None or not self.current_price:
+            return None
+        return verdict(self.value, self.current_price)
+
+
+@dataclass(frozen=True)
 class WarrantAdjustment:
     """Graham's price adjustment for outstanding warrants (The Intelligent Investor, ch. 16): warrants
     are part of what the market pays for the common equity, so their market value is added to it.
@@ -123,6 +146,7 @@ class GrahamRating:
     current_price: float | None     # quoted; the price criteria use warrants.price when there are warrants
     defensive: GrahamCategory
     enterprising: GrahamCategory
+    growth_value: GrowthValue
     notes: tuple[str, ...]
     listing: ListingHistory | None = None   # None when Yahoo had no record
     warrants: WarrantAdjustment | None = None   # None when the latest balance sheet shows no warrants

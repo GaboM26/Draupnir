@@ -56,11 +56,28 @@ chapters 14 and 15), applied to the latest fiscal year loaded. Each criterion is
 </section>
 {% endfor %}
 
+{% with gv = rating.growth_value %}
+<section>
+  <h2>Growth formula (1974)</h2>
+  <p>Graham's value for a growing company, adjusted for today's interest rates: EPS × (8.5 + 2g) × 4.4 / Y, where
+    8.5 is the P/E of a company with no growth, g the annual growth rate (%), 4.4 the Aaa corporate bond yield (%)
+    when he set the formula, and Y today's Moody's Aaa yield (%) (<cite>The Intelligent Investor</cite>, ch. 11).
+    Graham meant expected growth over the next 7–10 years; here g is the past ten years' EPS growth, held to 0–20%.</p>
+  <p>
+    <strong>Value:</strong>
+    {% if gv.value is not none %}${{ '%.2f'|format(gv.value) }} <span class="formula">= {{ gv.formula }}</span>
+    {% else %}not computable: {{ gv.formula }}{% endif %}
+    {% if gv.growth %}<br>Growth: <span class="formula">{{ gv.growth }}</span>{% endif %}
+    {% if gv.verdict %}<br>Price ${{ '%.2f'|format(gv.current_price) }}: <strong>{{ gv.verdict }}</strong>{% endif %}
+  </p>
+</section>
+{% endwith %}
+
 <h2>Notes</h2>
 <ul>
   {% for note in rating.notes %}<li>{{ note }}</li>{% endfor %}
   <li>Criteria follow GrahamValue's quick reference: $500 million minimum sales (Graham's $100 million adjusted for
-    inflation), earnings growth over ten years on three-year averages, and enterprising earnings growth compared
+    inflation), earnings growth over ten years on three-year medians (Graham used averages; the median ignores one year's one-off charge), and enterprising earnings growth compared
     with four years earlier. The NCAV (net-net) grade is not computed.</li>
   <li>SEC structured data starts in 2009, so the 20-year dividend record cannot be confirmed from it.</li>
 </ul>

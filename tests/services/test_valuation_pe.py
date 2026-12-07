@@ -6,6 +6,7 @@ import pytest
 from draupnir.models.errors import AnalysisError
 from draupnir.models.valuation import Beta, CapmInputs
 from draupnir.services.valuation import MODELS
+from draupnir.services.valuation.pe import measured_growth
 
 
 def _eps(data_date, fy, fq, value, stmt="IS", qtrs="0"):
@@ -160,3 +161,12 @@ def test_warning_when_cost_of_equity_is_assumed():
     assert result.warnings == ("Cost of equity assumed at 9%, not measured from the market: no market prices on this server.",)
     given = MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 20.0, {"years": 2, "growth": 0.1, "discount": 0.1})
     assert given.warnings == ()
+
+
+def test_one_off_charge_does_not_move_a_growth_window():
+    # As the previous test, but FY2012 hit by a one-off charge (EPS 0.1): the median of 2011-2013 stays 1.0.
+    # With averages the start would be 0.7 and growth 16.18%.
+    eps = {2011: 1.0, 2012: 0.1, 2013: 1.0, 2014: 1.2, 2015: 1.4, 2016: 1.5, 2017: 1.6,
+           2018: 1.8, 2019: 2.0, 2020: 2.2}
+    growth, how = measured_growth(_years_of_quarters(2011, 2020, eps), "20201231")
+    assert growth == 0.1041 and how.startswith("(2.0 / 1.0)^(1/7) - 1 (median 10-K EPS")

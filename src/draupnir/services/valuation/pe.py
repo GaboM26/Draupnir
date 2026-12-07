@@ -21,10 +21,11 @@ code below):
      latest period (services/valuation/base.consensus_growth: their five-year rate, else next fiscal
      year's estimate against the last reported year, annualized), held between 0% and 20%. For a past
      period, or with no usable estimate, from the company's history as Graham measured it: annual
-     (10-K) diluted EPS, three-year averages at both ends of ten fiscal years, t being the latest
+     (10-K) diluted EPS, three-year medians at both ends of ten fiscal years, t being the latest
      fiscal year ending by the period end:
-         growth_rate = (average EPS FY t-2..t / average EPS FY t-9..t-7) ** (1/7) - 1
-     (the two windows are centred seven years apart), held between 0% and 20%: past growth rarely
+         growth_rate = (median EPS FY t-2..t / median EPS FY t-9..t-7) ** (1/7) - 1
+     (the two windows are centred seven years apart; the median, so one year's one-off charge does not
+     move a window), held between 0% and 20%: past growth rarely
      lasts, and Graham warned against projecting high rates. When it cannot be measured (a fiscal
      year missing, or a loss in the earlier window), 9%.
 
@@ -199,7 +200,7 @@ def average(yearly: list[float]) -> float:
 
 
 def measured_growth(financials: pd.DataFrame, end: str) -> tuple[float | None, str]:
-    """Annual EPS growth from 10-K diluted EPS: three-year averages at both ends of the ten fiscal years
+    """Annual EPS growth from 10-K diluted EPS: three-year medians at both ends of the ten fiscal years
     to the latest one ending by `end`. (rate, how it was found); rate None, with the reason, when it
     cannot be measured. A fall in EPS gives a negative rate."""
     annual = financials[(financials["fq"] == "FY") & (financials["qtrs"] == "4") & (financials["stmt"] == "IS")
@@ -213,12 +214,12 @@ def measured_growth(financials: pd.DataFrame, end: str) -> tuple[float | None, s
     missing = [y for y in (*early, *late) if y not in eps]
     if missing:
         return None, f"no 10-K EPS for FY{', FY'.join(map(str, missing))}"
-    start_eps, end_eps = average([eps[y] for y in early]), average([eps[y] for y in late])
+    start_eps, end_eps = (cents(median(eps[y] for y in years)) for years in (early, late))
     if start_eps <= 0:
-        return None, f"average EPS FY{t - 9}-{t - 7} is {start_eps}, not positive"
+        return None, f"median EPS FY{t - 9}-{t - 7} is {start_eps}, not positive"
     rate = round((max(end_eps, 0) / start_eps) ** (1 / GROWTH_SPAN_YEARS) - 1, 4)
     return rate, (f"({end_eps} / {start_eps})^(1/{GROWTH_SPAN_YEARS}) - 1 "
-                  f"(average 10-K EPS FY{t - 2}-{t} / FY{t - 9}-{t - 7})")
+                  f"(median 10-K EPS FY{t - 2}-{t} / FY{t - 9}-{t - 7})")
 
 
 def historical_growth(financials: pd.DataFrame, end: str) -> tuple[float, Step]:

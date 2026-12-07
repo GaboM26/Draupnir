@@ -47,6 +47,8 @@ def test_failures_never_reveal_the_key(monkeypatch, result):
                                      {"observations": [{"value": "5.31"}]},
                                      {"observations": [{"date": "Dec 4", "value": "5.31"}]},
                                      {"observations": [None, "5.31"]},
+                                     *({"observations": [{"date": "2026-12-04", "value": v}]}
+                                       for v in ("0", "-1.2", "NaN", "Infinity", "-inf")),
                                      {"observations": {"value": "5.31"}},
                                      ["not", "an", "object"]])
 def test_malformed_answers_are_analysis_errors(monkeypatch, payload):

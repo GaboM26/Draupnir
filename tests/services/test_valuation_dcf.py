@@ -68,6 +68,10 @@ def test_debt_includes_current_maturities_and_short_term_borrowings():
     only_short_term = pd.concat([FINANCIALS.drop(index=1), pd.DataFrame([_row("BS", "Short-Term Borrowings", 6.0)])])
     steps = {s.label: s.value for s in MODELS["dcf"].calculate("abc", "2010Q2", only_short_term, lambda t, d: 1.0, PARAMS).steps}
     assert steps["Debt (short- and long-term)"] == 6.0
+    finance_leases = pd.concat([FINANCIALS.drop(index=1),
+                                pd.DataFrame([_row("BS", "Long Term Debt And Finance Leases (Non-current)", 30.0)])])
+    steps = {s.label: s.value for s in MODELS["dcf"].calculate("abc", "2010Q2", finance_leases, lambda t, d: 1.0, PARAMS).steps}
+    assert steps["Debt (short- and long-term)"] == 30.0
     with pytest.raises(AnalysisError, match="No debt reported"):
         MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS.drop(index=1), lambda t, d: 1.0, PARAMS)
 

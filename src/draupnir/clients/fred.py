@@ -7,6 +7,7 @@ query string, so error messages here never include the URL or the underlying exc
 """
 
 import functools
+import math
 import time
 from datetime import date
 
@@ -46,7 +47,10 @@ def _aaa_yield(api_key: str, _time_bucket: int) -> tuple[float, date]:
         if value in (None, "", "."):
             continue
         try:
-            return round(float(value) / 100, 4), date.fromisoformat(observation["date"])
+            percent, day = float(value), date.fromisoformat(observation["date"])
         except (ValueError, TypeError, KeyError):
-            raise AnalysisError("FRED's answer had a malformed Aaa yield observation; no Aaa bond yield.") from None
+            percent = day = None
+        if day is None or not math.isfinite(percent) or percent <= 0:   # the growth formula divides by it
+            raise AnalysisError("FRED's answer had a malformed Aaa yield observation; no Aaa bond yield.")
+        return round(percent / 100, 4), day
     raise AnalysisError("FRED has no recent Moody's Aaa yield.")

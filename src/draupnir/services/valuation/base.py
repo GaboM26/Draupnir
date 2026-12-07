@@ -205,7 +205,7 @@ def millions(amount: float) -> str:
 # --- Total debt on a balance sheet (DCF, ratios, financial summary) ----------------------------------
 
 DEBT_NONCURRENT = ("Long-Term Debt (Non-current)", "Long Term Debt And Capital Lease Obligations",
-                   "Unsecured Long Term Debt")                                          # BS
+                   "Unsecured Long Term Debt", "Long Term Debt And Finance Leases (Non-current)")  # BS
 DEBT_CURRENT = ("Long-Term Debt (Current)", "Long Term Debt And Capital Lease Obligations (Current)")  # BS
 DEBT_CURRENT_TOTAL = ("Debt (Current)",)          # BS: all debt due within a year, borrowings included
 DEBT_INCLUDING_CURRENT = ("Long Term Debt And Capital Lease Obligations Including Current Maturities",

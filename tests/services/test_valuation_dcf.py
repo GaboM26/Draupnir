@@ -58,11 +58,18 @@ def test_needs_four_consecutive_quarters_of_cash_flow():
         MODELS["dcf"].calculate("abc", "2010Q2", missing_q4, lambda t, d: 1.0, PARAMS)
 
 
-def test_or_list_ignores_statement_after_first_name():
-    # KNOWN-BUG(TAG-OR): a later name in the debt list matches on any statement
-    rows = pd.concat([FINANCIALS.drop(index=1), pd.DataFrame([_row("IS", "Long Term Debt", 5.0)])])
+def test_debt_includes_current_maturities_and_short_term_borrowings():
+    rows = pd.concat([FINANCIALS, pd.DataFrame([_row("BS", "Long-Term Debt (Current)", 4.0),
+                                                _row("BS", "Short-Term Borrowings", 6.0),
+                                                _row("IS", "Long Term Debt", 5.0)])])     # not a balance-sheet line
     steps = {s.label: s.value for s in MODELS["dcf"].calculate("abc", "2010Q2", rows, lambda t, d: 1.0, PARAMS).steps}
-    assert steps["Long-term debt"] == 5.0
+    assert steps["Debt (short- and long-term)"] == 40.0                                   # 30 + 4 + 6
+    assert steps["Company value"] == 930.0                                                # worked example 940 - 10
+    only_short_term = pd.concat([FINANCIALS.drop(index=1), pd.DataFrame([_row("BS", "Short-Term Borrowings", 6.0)])])
+    steps = {s.label: s.value for s in MODELS["dcf"].calculate("abc", "2010Q2", only_short_term, lambda t, d: 1.0, PARAMS).steps}
+    assert steps["Debt (short- and long-term)"] == 6.0
+    with pytest.raises(AnalysisError, match="No debt reported"):
+        MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS.drop(index=1), lambda t, d: 1.0, PARAMS)
 
 
 def test_missing_line_item_and_period():
@@ -212,7 +219,7 @@ def test_tax_rate_warning_only_when_it_matters():
 def test_warning_when_the_terminal_value_dominates():
     # worked example: terminal 763.64 of 920.0 present values = 83%, discount 10 points above 0% terminal growth
     found = _warnings(FINANCIALS, PARAMS)
-    assert any(w.startswith("The terminal value is 83% of the present values (typically 60-80%)") and
+    assert any(w.startswith("The terminal value is 83.0% of the present values (typically 60-80%)") and
                "only 10.00 points above terminal growth" in w for w in found)
     assert not any("terminal value" in w for w in _warnings(FINANCIALS, {**PARAMS, "years": 10}))   # 69%
 
@@ -222,3 +229,17 @@ def test_warning_when_free_cash_flow_is_negative():
     found = _warnings(rows, PARAMS)                  # 100 - 200 = -100
     assert any(w.startswith("Free cash flow over the last 12 months is negative") for w in found)   # -100 USD
     assert not any("terminal value is" in w for w in found)
+
+
+def test_terminal_share_just_above_the_threshold_warns():
+    # no growth: terminal share = 1 / 1.116^2 = 80.29%, which rounds to 0.80 but is above 80%
+    found = _warnings(FINANCIALS, {**PARAMS, "growth": 0.0, "discount": 0.116})
+    assert any(w.startswith("The terminal value is 80.3% of the present values") for w in found)
+
+
+def test_zero_free_cash_flow_is_a_warning_not_a_crash():
+    rows = FINANCIALS.assign(value=FINANCIALS["value"].where(FINANCIALS["tag_renamed"] != "Capital Expenditures", 25.0))
+    result = MODELS["dcf"].calculate("abc", "2010Q2", rows, lambda t, d: 50.0, PARAMS)   # 100 - 4 x 25 = 0
+    assert any(w.startswith("Free cash flow over the last 12 months is zero") for w in result.warnings)
+    assert not any("terminal value is" in w for w in result.warnings)
+    assert result.intrinsic_value == pytest.approx(2.0)                                   # (0 + 50 cash - 30 debt) / 10

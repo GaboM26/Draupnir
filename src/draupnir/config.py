@@ -15,6 +15,7 @@ class Settings:
     smtp_password: str | None = field(default=None, repr=False)
     email_to: str | None = None
     fred_api_key: str | None = field(default=None, repr=False)
+    openfigi_api_key: str | None = field(default=None, repr=False)
 
     def require_sec_user_agent(self) -> str:
         """SEC fair-access policy requires a contact User-Agent on every request."""
@@ -73,4 +74,5 @@ def load_settings() -> Settings:
         smtp_password=os.environ.get("DRAUPNIR_SMTP_PASSWORD") or None,
         email_to=os.environ.get("DRAUPNIR_EMAIL_TO") or None,
         fred_api_key=os.environ.get("DRAUPNIR_FRED_API_KEY") or None,
+        openfigi_api_key=os.environ.get("DRAUPNIR_OPENFIGI_API_KEY") or None,
     )

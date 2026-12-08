@@ -24,3 +24,27 @@ def test_summary_orders_by_weight_and_mixes_by_type_and_country():
 def test_security_tells_share_classes_apart():
     assert holding("Alphabet Inc", 0.03, cusip="02079K305").security == "CUSIP 02079K305"
     assert holding("Alphabet Inc", 0.03, title="Alphabet Inc Class C").security == "Alphabet Inc Class C"
+
+
+def test_tickers_are_filled_for_the_largest_positions_without_one():
+    def position(name, cusip, isin, ticker, weight):
+        return Holding(name, name, cusip, isin, ticker, 1.0, "NS", weight * 1000, weight, "EC", "US")
+
+    holdings = FundHoldings("Example", date(2026, 9, 30), 1000.0, (
+        position("Small Co", "111111111", None, None, 0.05),
+        position("Apple Inc", "037833100", None, None, 0.50),
+        position("Filed Co", "222222222", None, "FILD", 0.30),
+        position("Foreign Co", None, "GB0000000001", None, 0.10),
+        position("Unknown Co", None, None, None, 0.05),
+    ), "0000-26-1")
+    asked = []
+
+    def lookup(ids):
+        asked.append(ids)
+        return ["AAPL" if value == "037833100" else None if value == "GB0000000001" else "SMAL" for _, value in ids]
+
+    filled = fund.with_tickers(holdings, lookup, largest=4)
+    assert asked == [[("cusip", "037833100"), ("isin", "GB0000000001"), ("cusip", "111111111")]]
+    assert [h.ticker for h in filled.holdings] == ["SMAL", "AAPL", "FILD", None, None]
+    only_filed = FundHoldings("Example", date(2026, 9, 30), 1000.0, holdings.holdings[2:3], "0000-26-1")
+    assert fund.with_tickers(only_filed, lookup) is only_filed and len(asked) == 1     # nothing to look up

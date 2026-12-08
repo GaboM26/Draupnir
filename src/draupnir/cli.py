@@ -8,12 +8,13 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 import pandas as pd
+import requests
 
 from draupnir.clients.sec import SecClient, files_nport
 from draupnir.config import Settings, load_settings
 from draupnir.models.errors import AnalysisError, FundTickerError
 from draupnir.models.fund import FundHoldings
-from draupnir.services import graham, ingest, market, nport, peers, ratios, storage
+from draupnir.services import fund, graham, ingest, market, nport, peers, ratios, storage
 
 log = logging.getLogger("draupnir")
 
@@ -41,14 +42,16 @@ def load_company(ticker: str, sec: SecClient) -> tuple[dict, pd.DataFrame]:
     return company, financials
 
 
-def load_fund(ticker: str, sec: SecClient) -> FundHoldings:
+def load_fund(ticker: str, sec: SecClient, ticker_lookup: fund.TickerLookup | None = None) -> FundHoldings:
     """A fund's (ETF's) holdings from its public N-PORT filing for the latest report period. Filings come
     newest filed first, so an amendment of an older period can precede the newest report: every filing up
-    to the newest original report is read, and the latest period wins (the newest filed among equal ones)."""
-    fund = sec.fund_for(ticker)
-    if fund is None:
+    to the newest original report is read, and the latest period wins (the newest filed among equal ones).
+    Tickers the filer left out are looked up for the largest positions (OpenFIGI); when that fails the
+    holdings are kept without them."""
+    fund_id = sec.fund_for(ticker)
+    if fund_id is None:
         raise AnalysisError(f"{ticker.upper()} is not a fund SEC lists.")
-    filings = sec.nport_filings(fund)
+    filings = sec.nport_filings(fund_id)
     if not filings:
         raise AnalysisError(f"SEC has no N-PORT holdings report for {ticker.upper()}.")
     candidates = []
@@ -60,7 +63,13 @@ def load_fund(ticker: str, sec: SecClient) -> FundHoldings:
         if form == "NPORT-P":
             break
     holdings = max(candidates, key=lambda report: report.report_date)  # max keeps the first (newest filed) of a tie
-    log.info("%s: %d holdings as of %s (N-PORT %s)", ticker, len(holdings.holdings), holdings.report_date, accession)
+    log.info("%s: %d holdings as of %s (N-PORT %s)", ticker, len(holdings.holdings), holdings.report_date,
+             holdings.accession)
+    if ticker_lookup is not None:
+        try:
+            holdings = fund.with_tickers(holdings, ticker_lookup)
+        except requests.RequestException as exc:
+            log.warning("%s: no tickers for the largest holdings (OpenFIGI %s)", ticker, type(exc).__name__)
     return holdings
 
 
@@ -91,9 +100,15 @@ def _services(settings: Settings) -> _Services:
 
     sec = SecClient(settings.require_sec_user_agent())
     return _Services(sec, storage.CompanyStore(lambda ticker: load_company(ticker, sec)),
-                     storage.Store(lambda ticker: load_fund(ticker, sec)),
+                     storage.Store(lambda ticker: load_fund(ticker, sec, _ticker_lookup(settings))),
                      peers.IndustryMedians(yahoo.industry_peers, lambda ticker: peer_ratios(ticker, sec)),
                      _aaa_yield(settings))
+
+
+def _ticker_lookup(settings: Settings) -> fund.TickerLookup:
+    from draupnir.clients import openfigi
+
+    return functools.partial(openfigi.tickers, api_key=settings.openfigi_api_key)
 
 
 def _aaa_yield(settings: Settings) -> graham.AaaYieldLookup:

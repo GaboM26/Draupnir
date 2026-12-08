@@ -116,7 +116,9 @@ stores their inverses; clients/yahoo._multiple), on the fund page and the `!summ
 basis is not published and SPY's P/E (22.2) sits below a trailing look-through estimate (~29-31), so it is
 likely forward-looking; bond funds get none. Not available this way: aggregate earnings/EPS, coverage, EV/EBITDA,
 history (phase 3's P/E model and Bogle return would need it). If those are wanted, the findings: OpenFIGI (key
-`DRAUPNIR_OPENFIGI_API_KEY`, not used yet) maps SPY's stocks CUSIP-first then ISIN to 499 of 503 tickers in ~4 s;
+`DRAUPNIR_OPENFIGI_API_KEY`, optional; since 2026-12-08 it supplies the tickers of the 25 largest holdings
+when the filer gives none, clients/openfigi.py + services/fund.with_tickers, skipped with a log line when
+unreachable) maps SPY's stocks CUSIP-first then ISIN to 499 of 503 tickers in ~4 s;
 SEC frames are unreliable per holding (missing tag variants, one-class or garbled share counts, EPS stale across
 splits); the reliable route is each holding through the company pipeline in the background.
 
@@ -234,6 +236,7 @@ src/draupnir/
   clients/               # external services. The only package that does network I/O.
     sec.py               #   SEC EDGAR: ticker lists (companies, funds), submissions + companyfacts JSON, filing files (R pages, N-PORT), rate limit, User-Agent
     fred.py              #   FRED API: Moody's Aaa corporate bond yield (Graham's growth formula)
+    openfigi.py          #   OpenFIGI: CUSIP/ISIN -> ticker for a fund's largest holdings
     yahoo.py             #   Yahoo Finance (yfinance): closes, today's price, dividend history, first trade date, analysts' EPS consensus, fund profile
     mail.py              #   SMTP (STARTTLS) for `!email`
   utils/

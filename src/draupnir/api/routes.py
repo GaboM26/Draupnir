@@ -210,8 +210,9 @@ def valuation(name: str):
 @bp.get("/graham")
 def graham_rating():
     ticker = request.args.get("ticker", "").strip().lower()
+    margin = {"basis": request.args.get("margin", graham.PAST_10)}
     if not ticker:
-        return render_template("graham.html", ticker="")
+        return render_template("graham.html", ticker="", margin=margin)
     listing, listing_note = None, None
     try:
         data = _company(ticker)
@@ -221,10 +222,12 @@ def graham_rating():
             listing_note = str(exc)
         rating = graham.rate(ticker, data.company["name"], data.company["sic"], data.financials,
                              current_app.config["DRAUPNIR_QUOTE"], listing, current_app.config["DRAUPNIR_WARRANT_PRICE"],
-                             current_app.config["DRAUPNIR_AAA_YIELD"])
+                             current_app.config["DRAUPNIR_AAA_YIELD"], margin["basis"])
     except AnalysisError as exc:
-        return render_template("graham.html", ticker=ticker, message=str(exc)), 404
-    return render_template("graham.html", ticker=ticker, company=data.company, rating=rating, listing_note=listing_note)
+        return render_template("graham.html", ticker=ticker, margin=margin, message=str(exc)), 404
+    return render_template("graham.html", ticker=ticker, company=data.company, rating=rating,
+                           listing_note=listing_note, margin=margin)
+
 
 
 @bp.get("/ratios")

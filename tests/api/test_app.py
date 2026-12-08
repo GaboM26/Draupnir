@@ -291,3 +291,18 @@ def test_graham_page_shows_the_growth_formula():
                      tickers=lambda: [], aaa_yield=AAA)
     page = app.test_client().get("/graham?ticker=abc").data.decode()
     assert "Growth formula (1974)" in page and "$77.48" in page and "Undervalued by 158.27%" in page
+
+
+def test_graham_page_margin_of_safety_options():
+    from tests.services.test_graham import AAA, _company
+
+    app = create_app(storage.CompanyStore(lambda ticker: (COMPANY, _company())), price=lambda ticker, day: 50.0,
+                     quote=lambda ticker: (30.0, date(2026, 12, 2)), listing=lambda ticker: ListingHistory(date(1990, 3, 1), {}),
+                     tickers=lambda: [], aaa_yield=AAA)
+    client = app.test_client()
+    page = client.get("/graham?ticker=abc").data.decode()
+    assert "+8.00 points a year" in page and 'value="past10" checked' in page      # (3.9 / 30 - 5%), Graham's default
+    five = client.get("/graham?ticker=abc&margin=past5").data.decode()
+    assert "+9.67 points a year" in five and 'value="past5" checked' in five        # 4.4 / 30 - 5%
+    other = client.get("/graham?ticker=abc&margin=projected")
+    assert other.status_code == 404 and b"basis must be one of past10, past5" in other.data

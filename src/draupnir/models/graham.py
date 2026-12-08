@@ -105,6 +105,45 @@ class GrowthValue:
 
 
 @dataclass(frozen=True)
+class MarginOfSafety:
+    """Graham's margin of safety (The Intelligent Investor, ch. 20): the earning power on the price paid
+    above the going rate for bonds.
+
+        earnings yield = earning power (by default average EPS over up to ten years) / price
+        margin a year  = earnings yield - Moody's Aaa corporate bond yield
+        over ten years = 10 x the margin a year, as a share of the price paid
+
+    His example: earning power of 9% on the price against a 4% bond rate leaves 5% a year, about 50% of
+    the price over ten years, "sufficient to provide a very real margin of safety".
+    """
+
+    earning_power: float | None     # EPS per share; None when it cannot be measured
+    basis_text: str                 # what it is, e.g. "average EPS, FY2016-FY2025 (10 years)"
+    price: float | None
+    bond_yield: float | None        # fraction (0.05 = 5%)
+    bond_date: date | None
+    reason: str = ""                # why there is no margin; "" when there is one
+    basis: str = "past10"           # services.graham.EARNING_POWER_WINDOWS: past10 or past5
+
+    @property
+    def earnings_yield(self) -> float | None:
+        if self.earning_power is None or not self.price:
+            return None
+        return self.earning_power / self.price
+
+    @property
+    def margin(self) -> float | None:
+        """Earnings yield minus the bond yield, a year; negative when bonds earn more."""
+        if self.earnings_yield is None or self.bond_yield is None:
+            return None
+        return self.earnings_yield - self.bond_yield
+
+    @property
+    def ten_year_margin(self) -> float | None:
+        return None if self.margin is None else 10 * self.margin
+
+
+@dataclass(frozen=True)
 class WarrantAdjustment:
     """Graham's price adjustment for outstanding warrants (The Intelligent Investor, ch. 16): warrants
     are part of what the market pays for the common equity, so their market value is added to it.
@@ -150,6 +189,7 @@ class GrahamRating:
     notes: tuple[str, ...]
     listing: ListingHistory | None = None   # None when Yahoo had no record
     warrants: WarrantAdjustment | None = None   # None when the latest balance sheet shows no warrants
+    margin_of_safety: MarginOfSafety | None = None
 
     @property
     def grade(self) -> str:

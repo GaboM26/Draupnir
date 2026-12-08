@@ -45,6 +45,14 @@ GROWTH FORMULA (The Intelligent Investor, ch. 11; the 4.4 / Y adjustment is Grah
   Y    Moody's seasoned Aaa corporate bond yield today, in percent (FRED); 4.4 was its level in 1962.
   Choice: eps3 as the "current (normal) earnings", as in the Graham Number. No value when eps3 is not positive.
 
+MARGIN OF SAFETY (The Intelligent Investor, ch. 20): earning power on the price paid against the going
+rate for bonds, the same bar for every company (whether or not it has bonds of its own).
+  earning power   by default average EPS of the fiscal years t-9 .. t that report it, at least 7
+                  (Security Analysis judges earning power on 7-10 years; losses count). The web page also
+                  offers the last 5 fiscal years (all 5 reported). Past earnings only: no projection.
+  margin a year   earning power / price - Y   (Y = Moody's Aaa yield, as above)
+  over ten years  10 x the margin a year, a share of the price paid (Graham: 9% vs 4% -> about 50%)
+
 Per share: book value = stockholders' equity / shares outstanding; tangible book value = (equity -
 goodwill - other intangibles) / shares outstanding; all from the year-t balance sheet.
 
@@ -74,8 +82,8 @@ from datetime import date
 import pandas as pd
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.graham import (Criterion, GrahamCategory, GrahamRating, GrowthValue, ListingHistory, Outcome,
-                                    WarrantAdjustment)
+from draupnir.models.graham import (Criterion, GrahamCategory, GrahamRating, GrowthValue, ListingHistory,
+                                    MarginOfSafety, Outcome, WarrantAdjustment)
 from draupnir.services.valuation.base import QuoteLookup, held, parse_data_date
 
 WarrantLookup = Callable[[str], tuple[str, float, date]]
@@ -88,6 +96,8 @@ when unavailable."""
 MIN_SALES = 500_000_000
 GROWTH_SPAN_YEARS = 7    # years between the centres of the two three-year EPS windows
 AAA_YIELD_1962 = 4.4     # percent
+PAST_10, PAST_5 = "past10", "past5"     # margin-of-safety bases (earning power)
+EARNING_POWER_WINDOWS = {PAST_10: (10, 7), PAST_5: (5, 5)}       # basis: (years back, fewest reported)
 
 # --- Which statement lines are used ---------------------------------------------------------------
 # By display name (services/tag_map.csv, else the SEC tag split into words). For each year the first
@@ -122,11 +132,12 @@ FINANCIAL_SIC = range(6000, 6800)
 
 def rate(ticker: str, company_name: str, sic: int | None, financials: pd.DataFrame, quote: QuoteLookup,
          listing: ListingHistory | None = None, warrant_price: WarrantLookup | None = None,
-         aaa_yield: AaaYieldLookup | None = None) -> GrahamRating:
+         aaa_yield: AaaYieldLookup | None = None, margin_basis: str = PAST_10) -> GrahamRating:
     """`quote` gives today's price, which the price criteria use (adjusted for warrants, see
     `warrant_adjustment`); `listing` is the ticker's Yahoo trading record (dividends, first trading
     day), when available; `warrant_price` prices a listed warrant (without it the price is not adjusted);
-    `aaa_yield` gives the growth formula its bond yield (no growth-formula value without it)."""
+    `aaa_yield` gives the growth formula and the margin of safety their bond yield (no value without it);
+    `margin_basis` picks the margin of safety's earning power (PAST_10 or PAST_5)."""
     annual = AnnualFigures(financials)
     t = annual.latest_year
     notes = []
@@ -228,6 +239,7 @@ def rate(ticker: str, company_name: str, sic: int | None, financials: pd.DataFra
         notes=tuple(notes),
         listing=listing,
         warrants=warrants,
+        margin_of_safety=_margin_of_safety(eps, t, aaa_yield, judged_price, margin_basis),
     )
 
 
@@ -484,7 +496,6 @@ def _price_at_most_graham_number(price, graham_number, eps3, book_per_share) -> 
 def _growth_formula(eps: dict[int, float], t: int, aaa_yield: AaaYieldLookup | None,
                     price: float | None) -> GrowthValue:
     """Graham's growth formula (module docstring), or why it cannot be computed."""
-    start, end = _eps_windows(eps, t)
     eps3 = _average([eps.get(y) for y in (t - 2, t - 1, t)])
 
     def none(reason: str, growth: str = "") -> GrowthValue:
@@ -494,13 +505,9 @@ def _growth_formula(eps: dict[int, float], t: int, aaa_yield: AaaYieldLookup | N
         return none(f"Needs EPS for FY{t - 2}-FY{t}.")
     if eps3 <= 0:
         return none(f"3-year average EPS is {_num(eps3)}; the formula needs positive earnings.")
-    if start is None:
-        return none(f"Growth needs EPS for FY{t - 9}-FY{t - 7}.")
-    if start <= 0:
-        return none(f"Growth is not measurable from a non-positive base (median EPS FY{t - 9}-{t - 7} {_num(start)}).")
-    measured = round((max(end, 0) / start) ** (1 / GROWTH_SPAN_YEARS) - 1, 4)
-    rate, how = held(measured, f"({_num(end)} / {_num(start)})^(1/{GROWTH_SPAN_YEARS}) - 1 "
-                               f"(median EPS FY{t - 2}-{t} / FY{t - 9}-{t - 7})")
+    rate, how = _past_growth(eps, t)
+    if rate is None:
+        return none(how)
     growth = f"{rate:.2%} a year = {how}"
     if aaa_yield is None:
         return none("No Aaa bond yield on this server.", growth)
@@ -513,6 +520,46 @@ def _growth_formula(eps: dict[int, float], t: int, aaa_yield: AaaYieldLookup | N
     formula = (f"{_num(eps3)} (3-year avg EPS) x (8.5 + 2 x {g:g} (growth, %)) x {AAA_YIELD_1962} / "
                f"{y:g} (Moody's Aaa yield, %, {day})")
     return GrowthValue(value, formula, growth, price)
+
+
+def _margin_of_safety(eps: dict[int, float], t: int, aaa_yield: AaaYieldLookup | None, price: float | None,
+                      basis: str) -> MarginOfSafety:
+    """Graham's margin of safety (module docstring) on the chosen earning power, or why it cannot be measured."""
+    if basis not in EARNING_POWER_WINDOWS:
+        raise AnalysisError(f"Margin-of-safety basis must be one of {', '.join(EARNING_POWER_WINDOWS)}, got {basis!r}.")
+    span, fewest = EARNING_POWER_WINDOWS[basis]
+    reported = [y for y in range(t - span + 1, t + 1) if y in eps]
+    described = f"average EPS, FY{reported[0]}-FY{reported[-1]} ({len(reported)} years)" if reported else "average EPS"
+    earning_power = _average([eps[y] for y in reported]) if len(reported) >= fewest else None
+    bond_yield, bond_date, reason = None, None, ""
+    if earning_power is None:
+        reason = (f"Earning power needs EPS for at least {fewest} of the fiscal years FY{t - span + 1}-FY{t}; "
+                  f"{len(reported)} reported.")
+    elif not price:
+        reason = "No price today."
+    elif aaa_yield is None:
+        reason = "No Aaa bond yield on this server."
+    else:
+        try:
+            bond_yield, bond_date = aaa_yield()
+        except AnalysisError as exc:
+            reason = str(exc)
+    return MarginOfSafety(earning_power, described, price, bond_yield, bond_date, reason, basis)
+
+
+def _past_growth(eps: dict[int, float], t: int) -> tuple[float | None, str]:
+    """Annual EPS growth over the past ten years, as in criterion 5 (module docstring), held to
+    GROWTH_LIMITS: (rate, how it was measured), or (None, why it cannot be)."""
+    start, end = _eps_windows(eps, t)
+    if start is None:
+        return None, f"Growth needs EPS for FY{t - 9}-FY{t - 7}."
+    if start <= 0:
+        return None, f"Growth is not measurable from a non-positive base (median EPS FY{t - 9}-{t - 7} {_num(start)})."
+    if end is None:
+        return None, f"Growth needs EPS for FY{t - 2}-FY{t}."
+    measured = round((max(end, 0) / start) ** (1 / GROWTH_SPAN_YEARS) - 1, 4)
+    return held(measured, f"({_num(end)} / {_num(start)})^(1/{GROWTH_SPAN_YEARS}) - 1 "
+                          f"(median EPS FY{t - 2}-{t} / FY{t - 9}-{t - 7})")
 
 
 def _price_test(number, rule, price, base, multiple, base_label, comparison, within) -> Criterion:

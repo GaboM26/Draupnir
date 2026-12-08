@@ -29,7 +29,8 @@ from draupnir.api import IndustryCompanies, ListingLookup
 from draupnir.models.errors import AnalysisError
 from draupnir.models.ratios import LOADING, NUMBER, PERCENT, READY, USD, IndustryComparison
 from draupnir.models import financial_summary as fs
-from draupnir.models.graham import Criterion, GrahamCategory, GrahamRating, GrowthValue, Outcome, WarrantAdjustment
+from draupnir.models.graham import (Criterion, GrahamCategory, GrahamRating, GrowthValue, MarginOfSafety, Outcome,
+                                   WarrantAdjustment)
 from draupnir.models.valuation import PERCENT, CapmInputs, EpsConsensus, Step, ValuationResult, verdict
 from draupnir.services import financial_summary, graham, peers, ratios, storage
 from draupnir.services.valuation import CapmLookup, ConsensusLookup, MODELS, PriceLookup, QuoteLookup, ValuationModel
@@ -184,6 +185,8 @@ def graham_embed(sources: Sources, args: list[str]) -> list[discord.Embed]:
     if listing_note:
         overview.add_field(name="Trading record", value=listing_note, inline=False)
     overview.add_field(name=GROWTH_FORMULA, value=_growth_value(rating.growth_value, detail=True), inline=False)
+    if rating.margin_of_safety:
+        overview.add_field(name=MARGIN_OF_SAFETY, value=_margin_text(rating.margin_of_safety, detail=True), inline=False)
     cards = [overview,
              _category_card(rating.defensive, "🛡️", "Conservative: large, sound, long record of earnings and dividends."),
              _category_card(rating.enterprising, "📈", "Active: looser quality tests, but a much lower price.")]
@@ -242,6 +245,22 @@ def _growth_value(growth: GrowthValue, detail: bool = False) -> str:
         text += f"\n-# {'= ' if growth.value is not None else ''}{growth.formula}"
         if growth.growth:
             text += f"\n-# growth {growth.growth}"
+    return text
+
+
+MARGIN_OF_SAFETY = "Margin of safety (ch. 20)"
+
+
+def _margin_text(margin: MarginOfSafety, detail: bool = False) -> str:
+    """Earning power on the price above the Aaa bond yield; with `detail`, its figures."""
+    if margin.margin is None:
+        return "🛟 Margin of safety: not measurable" + (f"\n-# {margin.reason}" if detail else "")
+    text = (f"{'✅' if margin.margin > 0 else '❌'} 🛟 Margin of safety: **{margin.margin:+.2%}** a year, "
+            f"**{margin.ten_year_margin:+.0%}** of the price over ten years")
+    if detail:
+        text += (f"\n-# {margin.earnings_yield:.2%} earnings yield ({margin.earning_power:.2f} {margin.basis_text}, "
+                 f"/ ${margin.price:,.2f}) − {margin.bond_yield:.2%} Moody's Aaa ({margin.bond_date})"
+                 "\n-# Graham: 9% vs 4% on bonds, about 50% over ten years, is \"a very real margin of safety\"")
     return text
 
 
@@ -429,7 +448,8 @@ def summary_embed(sources: Sources, args: list[str]) -> discord.Embed:
     else:
         mark, _ = GRADE_STYLE.get(rating.grade, ("", None))
         values = "\n".join([*(_intrinsic_value(c) for c in (rating.defensive, rating.enterprising)),
-                            _growth_value(rating.growth_value)])
+                            _growth_value(rating.growth_value),
+                            *([_margin_text(rating.margin_of_safety)] if rating.margin_of_safety else [])])
         embed.add_field(name=f"Graham rating · FY{rating.fiscal_year}", value=f"{mark} **{rating.grade}**\n{values}")
     embed.set_footer(text=f"{FOOTER} · default parameters, modern benchmarks · details: !dcf  !pe  !ratios  !graham")
     return _fit(embed)

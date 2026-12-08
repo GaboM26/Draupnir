@@ -137,7 +137,12 @@ GrahamValue's ladder. The module docstring is the spec; "Choice:" comments mark 
 Growth formula (since 2026-12-06, owner): Graham's 1974 value EPS x (8.5 + 2g) x 4.4 / Y on the
 Graham page, `!graham` and `!summary`. EPS = 3-year average, g = past 10-K EPS growth (criterion 5's
 median windows, held 0-20%; none when not measurable), Y = Moody's Aaa yield (FRED series DAAA, clients/fred.py).
-FRED's API needs a free key, `DRAUPNIR_FRED_API_KEY`; without it the page says so and shows no value
+Margin of safety (since 2026-12-07, owner: "as Graham imagined it"; Intelligent Investor ch. 20): earnings
+yield on earning power (average EPS of up to the last 10 fiscal years, at least 7, losses included) minus
+Moody's Aaa yield, the same bar for every company (owner chose Aaa over the company's own cost of debt);
+shown a year and x10 over ten years (Graham's 9% vs 4% -> 50% example), on the Graham page, `!graham` and
+`!summary`. The web page (only, owner) also offers the past 5 years' average EPS (`/graham?margin=past5`); a projection of
+future earnings was tried and removed (owner: not wise on the Graham page). FRED's API needs a free key, `DRAUPNIR_FRED_API_KEY`; without it the page says so and shows no value
 (FRED's keyless CSV download refuses automated requests). Not implemented: NCAV grade, utility/financial
 substitute tests (flagged by SIC), an interest-rate adjustment of the Graham/Serenity Numbers. SEC structured data starts in 2009, so criterion 4 (20-year dividend record) uses Yahoo's
 dividend history by calendar year, falling back to SEC fiscal years when Yahoo has none.

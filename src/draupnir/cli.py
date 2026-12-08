@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 import pandas as pd
+import requests
 
 from draupnir.clients.sec import SecClient, files_nport
 from draupnir.config import Settings, load_settings
@@ -24,7 +25,14 @@ def load_company(ticker: str, sec: SecClient) -> tuple[dict, pd.DataFrame]:
     share classes also have each filing's cover page fetched (one request per filing)."""
     from draupnir.clients import yahoo
 
-    if sec.listed_fund(ticker) is not None:
+    try:
+        listed = sec.listed_fund(ticker)
+    except (requests.RequestException, ValueError) as exc:
+        # Optional check: unit trusts are caught below by their N-PORT filings, and a listed fund that
+        # slips through fails later with "no 10-K or 10-Q" instead of taking every stock lookup down.
+        log.warning("SEC's fund list is unavailable (%s); looking %s up as a company", exc, ticker)
+        listed = None
+    if listed is not None:
         raise FundTickerError(ticker)
     cik = sec.cik_for(ticker)
     if cik is None:
@@ -42,18 +50,24 @@ def load_company(ticker: str, sec: SecClient) -> tuple[dict, pd.DataFrame]:
 
 
 def load_fund(ticker: str, sec: SecClient) -> FundHoldings:
-    """A fund's (ETF's) holdings from its latest public N-PORT filing."""
+    """A fund's (ETF's) holdings from its public N-PORT filing for the latest report period. Filings come
+    newest filed first, so an amendment of an older period can precede the newest report: every filing up
+    to the newest original report is read, and the latest period wins (the newest filed among equal ones)."""
     fund = sec.fund_for(ticker)
     if fund is None:
         raise AnalysisError(f"{ticker.upper()} is not a fund SEC lists.")
     filings = sec.nport_filings(fund)
     if not filings:
         raise AnalysisError(f"SEC has no N-PORT holdings report for {ticker.upper()}.")
-    cik, accession, filed = filings[0]
-    document = sec.filing_file(cik, accession, "primary_doc.xml")
-    if document is None:
-        raise AnalysisError(f"N-PORT filing {accession} for {ticker.upper()} has no primary document.")
-    holdings = nport.parse(document, accession, filed)
+    candidates = []
+    for cik, accession, filed, form in filings:
+        document = sec.filing_file(cik, accession, "primary_doc.xml")
+        if document is None:
+            raise AnalysisError(f"N-PORT filing {accession} for {ticker.upper()} has no primary document.")
+        candidates.append(nport.parse(document, accession, filed))
+        if form == "NPORT-P":
+            break
+    holdings = max(candidates, key=lambda report: report.report_date)  # max keeps the first (newest filed) of a tie
     log.info("%s: %d holdings as of %s (N-PORT %s)", ticker, len(holdings.holdings), holdings.report_date, accession)
     return holdings
 

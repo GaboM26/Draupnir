@@ -98,12 +98,12 @@ class SecClient:
             return FundId(cik)
         return None
 
-    def nport_filings(self, fund: FundId) -> list[tuple[int, str, date]]:
-        """The fund's public N-PORT filings as (CIK whose folder holds it, accession number, filing date),
-        newest first. A trust's own filing index mixes all its series, so a series is looked up by its id."""
+    def nport_filings(self, fund: FundId) -> list[tuple[int, str, date, str]]:
+        """The fund's public N-PORT filings as (CIK whose folder holds it, accession number, filing date, form),
+        newest filed first (an amendment of an older report can come before a newer report). A trust's own filing index mixes all its series, so a series is looked up by its id."""
         if fund.series_id is None:
             recent = self.submissions(fund.cik)["filings"]["recent"]
-            return [(fund.cik, accession, date.fromisoformat(filed))
+            return [(fund.cik, accession, date.fromisoformat(filed), form)
                     for form, accession, filed in zip(recent["form"], recent["accessionNumber"], recent["filingDate"])
                     if form in NPORT_FORMS]
         response = self._get(SERIES_FILINGS_URL.format(series=fund.series_id, form="NPORT-P"))
@@ -117,7 +117,7 @@ class SecClient:
                 continue
             folder = fields.get("filing-href", "").split("/edgar/data/", 1)[-1].split("/", 1)[0]
             filings.append((int(folder) if folder.isdigit() else fund.cik, fields["accession-number"],
-                            date.fromisoformat(fields["filing-date"])))
+                            date.fromisoformat(fields["filing-date"]), fields["filing-type"]))
         return sorted(filings, key=lambda filing: filing[2], reverse=True)
 
     def tickers(self) -> list[dict]:

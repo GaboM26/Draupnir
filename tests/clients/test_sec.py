@@ -57,9 +57,11 @@ def test_fund_lookup_uses_fund_list_then_unit_trusts(monkeypatch):
 def test_series_filings_newest_first_in_their_own_folders(monkeypatch):
     client = _client(monkeypatch, {})
     assert client.nport_filings(FundId(794105, "S000002564")) == [
-        (794105, "0001410368-26-000385", date(2026, 11, 27)), (794105, "0000794105-26-000100", date(2026, 8, 27))]
+        (794105, "0001410368-26-000385", date(2026, 11, 27), "NPORT-P"),
+        (794105, "0000794105-26-000100", date(2026, 8, 27), "NPORT-P")]
 
 
 def test_unit_trust_filings_come_from_its_submissions(monkeypatch):
     client = _client(monkeypatch, {sec.SUBMISSIONS_URL.format(cik=884394): SUBMISSIONS})
-    assert client.nport_filings(FundId(884394)) == [(884394, "a-2", date(2026, 11, 25)), (884394, "a-1", date(2026, 8, 25))]
+    assert client.nport_filings(FundId(884394)) == [(884394, "a-2", date(2026, 11, 25), "NPORT-P"),
+                                                  (884394, "a-1", date(2026, 8, 25), "NPORT-P")]

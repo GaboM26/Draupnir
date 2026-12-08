@@ -323,7 +323,7 @@ def _median_text(ratio) -> str:
 # ---- !explain -----------------------------------------------------------------------------------
 
 RATIO_ALIASES = {"roe": "Earned on book value", "ros": "Net / sales", "netmargin": "Net / sales",
-                 "pb": "P/B", "ptb": "P/tangible book", "de": "Debt / equity", "pe3": "P/E (3-year avg EPS)",
+                 "pb": "P/B", "ps": "P/S", "pricetosales": "P/S", "ptb": "P/tangible book", "de": "Debt / equity", "pe3": "P/E (3-year avg EPS)",
                  "grahamnumber": "P/E x P/B"}
 
 
@@ -391,7 +391,7 @@ def _ratio_text(ratio) -> str:
 
 # ---- !summary -----------------------------------------------------------------------------------
 
-SUMMARY_RATIOS = ("EV/EBITDA", "P/E", "PEG", "FCF yield", "Earned on book value", "Net debt / EBITDA")
+SUMMARY_RATIOS = ("EV/EBITDA", "P/E", "P/S", "PEG", "FCF yield", "Earned on book value", "Net debt / EBITDA")
 
 def summary_embed(sources: Sources, args: list[str]) -> discord.Embed:
     """One field per model; a model that cannot value the company shows why instead. A fund gets its fund card."""

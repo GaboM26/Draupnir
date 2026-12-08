@@ -86,6 +86,7 @@ def test_explain_one_ratio():
 def test_summary_has_key_ratios():
     reply = text(respond(sources(), "!summary abc"))
     assert "Key ratios" in reply and "EV/EBITDA" in reply and "PEG" in reply
+    assert "P/S **" in reply
 
 
 def test_ratios_show_industry_medians():

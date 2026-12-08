@@ -70,10 +70,12 @@ def load_fund(ticker: str, sec: SecClient, ticker_lookup: fund.TickerLookup | No
             return None
 
     errors: list[AnalysisError] = []
-    # Only the first filing with a listed period is read: if its XML disagrees with the index (rare), a
-    # later-listed filing that truly reports the newer period is not looked at.
-    listed = next((f for f in filings if f.report_date is not None), None)
-    holdings = read(listed) if listed is not None else None
+    # Filings with a listed period are read in order until one is readable. If its XML disagrees with the
+    # index (rare), a later-listed filing that truly reports the newer period is not looked at.
+    holdings = None
+    for filing in (f for f in filings if f.report_date is not None):
+        if (holdings := read(filing)) is not None:
+            break
     for filing in sorted((f for f in filings if f.report_date is None), key=lambda f: f.filed, reverse=True):
         if holdings is not None and filing.filed < holdings.report_date:
             break                       # filed before the best period ended: it reports an earlier one

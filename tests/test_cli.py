@@ -104,3 +104,12 @@ def test_no_readable_filing_is_an_error():
                    reports={"broken": None})
     with pytest.raises(AnalysisError, match="no primary document"):
         load_fund("etf", sec)
+
+
+def test_an_unreadable_listed_filing_falls_back_to_the_next_listed():
+    sec = _FakeSec([NportFiling(1, "sept-a", date(2026, 12, 3), "NPORT-P/A", date(2026, 9, 30)),
+                    NportFiling(1, "sept", date(2026, 11, 25), "NPORT-P", date(2026, 9, 30)),
+                    NportFiling(1, "old", date(2019, 8, 29), "NPORT-P", None)],
+                   reports={"sept-a": None, "old": "2019-06-30"})
+    holdings = load_fund("etf", sec, ticker_lookup=lambda ids: [None] * len(ids))
+    assert holdings.accession == "sept" and sec.read == ["sept-a", "sept"]

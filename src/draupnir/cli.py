@@ -43,9 +43,8 @@ def load_company(ticker: str, sec: SecClient) -> tuple[dict, pd.DataFrame]:
 
 
 def load_fund(ticker: str, sec: SecClient, ticker_lookup: fund.TickerLookup | None = None) -> FundHoldings:
-    """A fund's (ETF's) holdings from its public N-PORT filing for the latest report period. Filings come
-    newest filed first, so an amendment of an older period can precede the newest report: every filing up
-    to the newest original report is read, and the latest period wins (the newest filed among equal ones).
+    """A fund's (ETF's) holdings from its public N-PORT filing for the latest report period (the newest
+    filed among equal ones, so an amendment wins; see SecClient.nport_filings).
     Tickers the filer left out are looked up for the largest positions (OpenFIGI); when that fails the
     holdings are kept without them."""
     fund_id = sec.fund_for(ticker)
@@ -54,15 +53,11 @@ def load_fund(ticker: str, sec: SecClient, ticker_lookup: fund.TickerLookup | No
     filings = sec.nport_filings(fund_id)
     if not filings:
         raise AnalysisError(f"SEC has no N-PORT holdings report for {ticker.upper()}.")
-    candidates = []
-    for cik, accession, filed, form in filings:
-        document = sec.filing_file(cik, accession, "primary_doc.xml")
-        if document is None:
-            raise AnalysisError(f"N-PORT filing {accession} for {ticker.upper()} has no primary document.")
-        candidates.append(nport.parse(document, accession, filed))
-        if form == "NPORT-P":
-            break
-    holdings = max(candidates, key=lambda report: report.report_date)  # max keeps the first (newest filed) of a tie
+    latest = filings[0]
+    document = sec.filing_file(latest.cik, latest.accession, "primary_doc.xml")
+    if document is None:
+        raise AnalysisError(f"N-PORT filing {latest.accession} for {ticker.upper()} has no primary document.")
+    holdings = nport.parse(document, latest.accession, latest.filed)
     log.info("%s: %d holdings as of %s (N-PORT %s)", ticker, len(holdings.holdings), holdings.report_date,
              holdings.accession)
     if ticker_lookup is not None:

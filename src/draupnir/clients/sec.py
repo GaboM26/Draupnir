@@ -13,7 +13,7 @@ from datetime import date
 
 import requests
 
-from draupnir.models.fund import FundId
+from draupnir.models.fund import FundId, NportFiling
 
 log = logging.getLogger(__name__)
 
@@ -105,27 +105,38 @@ class SecClient:
             return FundId(cik)
         return None
 
-    def nport_filings(self, fund: FundId) -> list[tuple[int, str, date, str]]:
-        """The fund's public N-PORT filings as (CIK whose folder holds it, accession number, filing date, form),
-        newest filed first (an amendment of an older report can come before a newer report). A trust's own filing index mixes all its series, so a series is looked up by its id."""
+    def nport_filings(self, fund: FundId) -> list[NportFiling]:
+        """The fund's public N-PORT filings, latest report period first and, within a period, newest filed
+        first (so an amendment wins over the report it amends, and a late report of an older period never
+        comes before a newer one); filings whose period is not listed come last. Periods come from the filing
+        index of the CIK holding each filing (its submissions). A trust's own filing index mixes all its
+        series, so a series' filings are looked up by its id."""
         if fund.series_id is None:
             recent = self.submissions(fund.cik)["filings"]["recent"]
-            return [(fund.cik, accession, date.fromisoformat(filed), form)
-                    for form, accession, filed in zip(recent["form"], recent["accessionNumber"], recent["filingDate"])
-                    if form in NPORT_FORMS]
-        response = self._get(SERIES_FILINGS_URL.format(series=fund.series_id, form="NPORT-P"))
-        response.raise_for_status()
-        feed = ET.fromstring(response.content)
-        filings = []
-        for entry in feed.iterfind(f"{ATOM}entry"):
-            content = entry.find(f"{ATOM}content")
-            fields = {child.tag.removeprefix(ATOM): (child.text or "").strip() for child in content} if content is not None else {}
-            if fields.get("filing-type") not in NPORT_FORMS:
-                continue
-            folder = fields.get("filing-href", "").split("/edgar/data/", 1)[-1].split("/", 1)[0]
-            filings.append((int(folder) if folder.isdigit() else fund.cik, fields["accession-number"],
-                            date.fromisoformat(fields["filing-date"]), fields["filing-type"]))
-        return sorted(filings, key=lambda filing: filing[2], reverse=True)
+            filings = [(fund.cik, accession, filed, form) for form, accession, filed
+                       in zip(recent["form"], recent["accessionNumber"], recent["filingDate"]) if form in NPORT_FORMS]
+        else:
+            response = self._get(SERIES_FILINGS_URL.format(series=fund.series_id, form="NPORT-P"))
+            response.raise_for_status()
+            filings = []
+            for entry in ET.fromstring(response.content).iterfind(f"{ATOM}entry"):
+                content = entry.find(f"{ATOM}content")
+                fields = ({child.tag.removeprefix(ATOM): (child.text or "").strip() for child in content}
+                          if content is not None else {})
+                if fields.get("filing-type") not in NPORT_FORMS:
+                    continue
+                folder = fields.get("filing-href", "").split("/edgar/data/", 1)[-1].split("/", 1)[0]
+                filings.append((int(folder) if folder.isdigit() else fund.cik, fields["accession-number"],
+                                fields["filing-date"], fields["filing-type"]))
+        periods = {}
+        for cik in {filing[0] for filing in filings}:
+            recent = self.submissions(cik)["filings"]["recent"]
+            periods.update((accession, period) for accession, period
+                           in zip(recent["accessionNumber"], recent.get("reportDate", [])) if period)
+        result = [NportFiling(cik, accession, date.fromisoformat(filed), form,
+                              date.fromisoformat(periods[accession]) if accession in periods else None)
+                  for cik, accession, filed, form in filings]
+        return sorted(result, key=lambda f: (f.report_date or date.min, f.filed), reverse=True)
 
     def tickers(self) -> list[dict]:
         """Every ticker SEC lists: {"ticker", "name"}, sorted by name."""

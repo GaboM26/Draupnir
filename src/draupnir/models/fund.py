@@ -14,6 +14,17 @@ class FundId:
 
 
 @dataclass(frozen=True)
+class NportFiling:
+    """One public N-PORT filing of a fund."""
+
+    cik: int                        # the CIK whose folder holds it
+    accession: str
+    filed: date
+    form: str                       # NPORT-P, or NPORT-P/A for an amendment
+    report_date: date | None        # the period it reports, from SEC's filing index; None when not listed there
+
+
+@dataclass(frozen=True)
 class Holding:
     """One position of an N-PORT schedule of investments."""
 

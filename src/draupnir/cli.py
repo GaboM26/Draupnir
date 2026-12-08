@@ -13,7 +13,7 @@ import requests
 from draupnir.clients.sec import SecClient, files_nport
 from draupnir.config import Settings, load_settings
 from draupnir.models.errors import AnalysisError, FundTickerError
-from draupnir.models.fund import FundHoldings
+from draupnir.models.fund import FundHoldings, NportFiling
 from draupnir.services import fund, graham, ingest, market, nport, peers, ratios, storage
 
 log = logging.getLogger("draupnir")
@@ -44,7 +44,9 @@ def load_company(ticker: str, sec: SecClient) -> tuple[dict, pd.DataFrame]:
 
 def load_fund(ticker: str, sec: SecClient, ticker_lookup: fund.TickerLookup | None = None) -> FundHoldings:
     """A fund's (ETF's) holdings from its public N-PORT filing for the latest report period (the newest
-    filed among equal ones, so an amendment wins; see SecClient.nport_filings).
+    filed among equal ones, so an amendment wins; see SecClient.nport_filings). Filings whose period SEC's
+    index does not list are read too when they could report a later period (filed after the best one ended);
+    their own XML gives the period.
     Tickers the filer left out are looked up for the largest positions (OpenFIGI); when that fails the
     holdings are kept without them."""
     fund_id = sec.fund_for(ticker)
@@ -53,11 +55,21 @@ def load_fund(ticker: str, sec: SecClient, ticker_lookup: fund.TickerLookup | No
     filings = sec.nport_filings(fund_id)
     if not filings:
         raise AnalysisError(f"SEC has no N-PORT holdings report for {ticker.upper()}.")
-    latest = filings[0]
-    document = sec.filing_file(latest.cik, latest.accession, "primary_doc.xml")
-    if document is None:
-        raise AnalysisError(f"N-PORT filing {latest.accession} for {ticker.upper()} has no primary document.")
-    holdings = nport.parse(document, latest.accession, latest.filed)
+
+    def read(filing: NportFiling) -> FundHoldings:
+        document = sec.filing_file(filing.cik, filing.accession, "primary_doc.xml")
+        if document is None:
+            raise AnalysisError(f"N-PORT filing {filing.accession} for {ticker.upper()} has no primary document.")
+        return nport.parse(document, filing.accession, filing.filed)
+
+    listed = next((f for f in filings if f.report_date is not None), None)
+    holdings = read(listed) if listed is not None else None
+    for filing in sorted((f for f in filings if f.report_date is None), key=lambda f: f.filed, reverse=True):
+        if holdings is not None and filing.filed < holdings.report_date:
+            break                       # filed before the best period ended: it reports an earlier one
+        candidate = read(filing)
+        if holdings is None or (candidate.report_date, filing.filed) > (holdings.report_date, holdings.filed):
+            holdings = candidate
     log.info("%s: %d holdings as of %s (N-PORT %s)", ticker, len(holdings.holdings), holdings.report_date,
              holdings.accession)
     if ticker_lookup is not None:

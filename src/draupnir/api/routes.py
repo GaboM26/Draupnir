@@ -12,10 +12,10 @@ import re
 from flask import Blueprint, Response, abort, current_app, redirect, render_template, request, url_for
 
 from draupnir.api import serializers
-from draupnir.models.errors import AnalysisError
+from draupnir.models.errors import AnalysisError, FundTickerError
 from draupnir.models.financial import split_fiscal_period
 from draupnir.models.valuation import verdict
-from draupnir.services import financial_summary, graham, ratios, storage
+from draupnir.services import financial_summary, fund, graham, ratios, storage
 from draupnir.services.valuation import MODELS
 
 bp = Blueprint("main", __name__)
@@ -130,6 +130,8 @@ def index():
     if not period:
         try:
             period = _company(ticker).latest_period
+        except FundTickerError:
+            return redirect(url_for("main.fund_page", ticker=ticker))
         except AnalysisError as exc:
             return render_template("index.html", period=period, models=MODELS, ticker=ticker, message=str(exc)), 404
     return redirect(url_for("main.statements", ticker=ticker, fiscal_period=period))
@@ -245,6 +247,33 @@ def key_ratios():
         report = ratios.with_industry(report, industry.lookup(ticker))
     return render_template("ratios.html", ticker=ticker, standard=standard, company=data.company, report=report,
                            consensus=_consensus_line(ticker))
+
+
+@bp.get("/fund")
+def fund_page():
+    """A fund's (ETF's) holdings from its latest N-PORT filing, beside Yahoo's profile of the fund."""
+    ticker = request.args.get("ticker", "").strip().lower()
+    funds = current_app.config["DRAUPNIR_FUNDS"]
+    if not ticker:
+        return render_template("fund.html", ticker="")
+    if funds is None:
+        return render_template("fund.html", ticker=ticker, message="No fund data on this server."), 404
+    try:
+        summary = fund.summarize(funds.get(ticker))
+    except AnalysisError as exc:
+        return render_template("fund.html", ticker=ticker, message=str(exc)), 404
+    profile, profile_note = None, None
+    lookup = current_app.config["DRAUPNIR_FUND_PROFILE"]
+    if lookup is not None:
+        try:
+            profile = lookup(ticker)
+        except AnalysisError as exc:
+            profile_note = str(exc)
+    quote = _quote(ticker)
+    premium = (quote["price"] / profile.nav - 1) if profile and profile.nav and "price" in quote else None
+    capm = _capm(ticker, quote["date"]) if "date" in quote else None
+    return render_template("fund.html", ticker=ticker, summary=summary, profile=profile, profile_note=profile_note,
+                           quote=quote, premium=premium, capm=capm)
 
 
 @bp.get("/data_manual")

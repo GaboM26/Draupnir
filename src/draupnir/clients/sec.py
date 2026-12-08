@@ -1,4 +1,5 @@
-"""SEC EDGAR client: ticker list, company submissions, companyfacts (XBRL) JSON, and filings' cover pages.
+"""SEC EDGAR client: ticker lists (companies and funds), company submissions, companyfacts (XBRL) JSON,
+filings' files (cover pages, rendered reports, N-PORT schedules) and a fund's N-PORT filings.
 
 Requests are throttled to SEC's fair-access limit and always carry the configured User-Agent.
 """
@@ -7,11 +8,21 @@ import logging
 import threading
 import time
 
+import xml.etree.ElementTree as ET
+from datetime import date
+
 import requests
+
+from draupnir.models.fund import FundId
 
 log = logging.getLogger(__name__)
 
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+FUND_TICKERS_URL = "https://www.sec.gov/files/company_tickers_mf.json"   # mutual funds and ETFs: cik, series, class
+SERIES_FILINGS_URL = ("https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={series}&type={form}"
+                      "&dateb=&owner=include&count=10&output=atom")   # count must be 10, 20, ... or 100
+NPORT_FORMS = ("NPORT-P", "NPORT-P/A")
+ATOM = "{http://www.w3.org/2005/Atom}"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 COMPANY_FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
 FILING_FILE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{accn}/{name}"   # a filing's folder: R pages, FilingSummary.xml
@@ -26,6 +37,7 @@ class SecClient:
         self._lock = threading.Lock()   # the web UI serves requests on several threads
         self._last_request = 0.0
         self._listing: list[dict] | None = None   # SEC's ticker list, fetched once per process
+        self._funds: dict[str, FundId] | None = None   # SEC's fund ticker list, likewise
 
     def _get(self, url: str) -> requests.Response:
         """GET with throttling; retries connection errors and 5xx/429 up to ATTEMPTS times."""
@@ -65,6 +77,49 @@ class SecClient:
         wanted = ticker.upper().replace(".", "-")
         return next((int(e["cik_str"]) for e in self._ticker_list() if e["ticker"].upper() == wanted), None)
 
+    def listed_fund(self, ticker: str) -> FundId | None:
+        """The fund (registrant CIK and series) SEC's fund list gives for `ticker`; None when it is not there.
+        Unit investment trusts (SPY, DIA) are not on that list: see `fund_for`."""
+        if self._funds is None:
+            listing = self._json(FUND_TICKERS_URL)
+            columns = listing["fields"]
+            rows = (dict(zip(columns, row)) for row in listing["data"])
+            self._funds = {str(row["symbol"]).upper(): FundId(int(row["cik"]), row["seriesId"] or None) for row in rows}
+        return self._funds.get(ticker.upper().replace(".", "-"))
+
+    def fund_for(self, ticker: str) -> FundId | None:
+        """The fund `ticker` is: from SEC's fund list, else a registrant on the company list that files
+        N-PORT and no 10-K or 10-Q (a unit investment trust such as SPY); None for anything else."""
+        fund = self.listed_fund(ticker)
+        if fund is not None:
+            return fund
+        cik = self.cik_for(ticker)
+        if cik is not None and files_nport(self.submissions(cik)):
+            return FundId(cik)
+        return None
+
+    def nport_filings(self, fund: FundId) -> list[tuple[int, str, date]]:
+        """The fund's public N-PORT filings as (CIK whose folder holds it, accession number, filing date),
+        newest first. A trust's own filing index mixes all its series, so a series is looked up by its id."""
+        if fund.series_id is None:
+            recent = self.submissions(fund.cik)["filings"]["recent"]
+            return [(fund.cik, accession, date.fromisoformat(filed))
+                    for form, accession, filed in zip(recent["form"], recent["accessionNumber"], recent["filingDate"])
+                    if form in NPORT_FORMS]
+        response = self._get(SERIES_FILINGS_URL.format(series=fund.series_id, form="NPORT-P"))
+        response.raise_for_status()
+        feed = ET.fromstring(response.content)
+        filings = []
+        for entry in feed.iterfind(f"{ATOM}entry"):
+            content = entry.find(f"{ATOM}content")
+            fields = {child.tag.removeprefix(ATOM): (child.text or "").strip() for child in content} if content is not None else {}
+            if fields.get("filing-type") not in NPORT_FORMS:
+                continue
+            folder = fields.get("filing-href", "").split("/edgar/data/", 1)[-1].split("/", 1)[0]
+            filings.append((int(folder) if folder.isdigit() else fund.cik, fields["accession-number"],
+                            date.fromisoformat(fields["filing-date"])))
+        return sorted(filings, key=lambda filing: filing[2], reverse=True)
+
     def tickers(self) -> list[dict]:
         """Every ticker SEC lists: {"ticker", "name"}, sorted by name."""
         return sorted(({"ticker": e["ticker"].lower(), "name": e["title"]} for e in self._ticker_list()),
@@ -91,3 +146,9 @@ class SecClient:
             return None
         response.raise_for_status()
         return response.text
+
+
+def files_nport(submissions: dict) -> bool:
+    """A registrant that files N-PORT schedules and no 10-K or 10-Q: a fund, not an operating company."""
+    forms = set(submissions.get("filings", {}).get("recent", {}).get("form", []))
+    return bool(forms & set(NPORT_FORMS)) and not forms & {"10-K", "10-Q", "10-K/A", "10-Q/A"}

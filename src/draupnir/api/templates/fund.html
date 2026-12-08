@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}{{ (ticker|upper ~ ' ') if ticker }}Fund · Draupnir{% endblock %}
+{% macro pct(value, digits=2) -%}
+  {%- if value is none -%}n/a{%- else -%}{{ ('{:,.' ~ digits ~ 'f}%').format(value * 100) }}{%- endif -%}
+{%- endmacro %}
+{% macro usd_b(value) -%}
+  {%- if value is none -%}n/a{%- else -%}${{ '{:,.1f}'.format(value / 1e9) }}B{%- endif -%}
+{%- endmacro %}
+{% block content %}
+<h1>Fund</h1>
+<p>An exchange-traded fund's holdings, from its latest public holdings report to SEC (Form N-PORT,
+filed each quarter, about two months after the quarter ends), beside Yahoo Finance's profile of the fund.</p>
+<form method="get" action="{{ url_for('main.fund_page') }}">
+  <label>Ticker <input name="ticker" value="{{ ticker }}" required autocomplete="off"></label>
+  <button type="submit">Show</button>
+</form>
+
+{% if summary %}
+{% set h = summary.holdings %}
+<h2>{{ (profile.name if profile and profile.name) or h.fund_name }} ({{ ticker|upper }})</h2>
+{% if profile and (profile.category or profile.family) %}<p><small>{{ [profile.category, profile.family]|select|join(' · ') }}</small></p>{% endif %}
+<dl class="summary">
+  <dt>Price today</dt><dd>{% if quote.price is defined %}${{ '%.2f'|format(quote.price) }} <small>(Yahoo Finance, {{ quote.date }})</small>{% else %}{{ quote.error }}{% endif %}</dd>
+  {% if profile %}
+  <dt>Net asset value (NAV)</dt><dd>{% if profile.nav %}${{ '%.2f'|format(profile.nav) }}{% if premium is not none %} <small>(price is {{ pct(premium|abs) }} {{ 'above' if premium >= 0 else 'below' }} NAV, Yahoo's latest)</small>{% endif %}{% else %}n/a{% endif %}</dd>
+  <dt>Expense ratio</dt><dd>{{ pct(profile.expense_ratio) }} a year</dd>
+  <dt>Turnover</dt><dd>{{ pct(profile.turnover, 0) }} of holdings a year</dd>
+  <dt>Total assets</dt><dd>{{ usd_b(profile.total_assets) }} <small>(Yahoo)</small></dd>
+  <dt>Distribution yield</dt><dd>{{ pct(profile.distribution_yield) }} <small>(trailing twelve months)</small></dd>
+  <dt>Holdings' multiples</dt><dd>{% for name, value in profile.multiples %}{{ name }} {{ ('%.1fx'|format(value)) if value else 'n/a' }}{{ ' · ' if not loop.last }}{% endfor %}
+    <small>(Morningstar via Yahoo; weighted over the stock holdings)</small></dd>
+  {% elif profile_note %}
+  <dt>Fund profile</dt><dd>{{ profile_note }}</dd>
+  {% endif %}
+  {% if capm is not none %}<dt>Beta</dt><dd>{% if capm is string %}{{ capm }}{% else %}{{ '%.2f'|format(capm.beta.raw) }} <small>(adjusted {{ '%.2f'|format(capm.beta.adjusted) }}; {{ capm.beta.months }} monthly total returns against {{ capm.beta.market }})</small>{% endif %}</dd>{% endif %}
+  <dt>Holdings as of</dt><dd>{{ h.report_date }} <small>(N-PORT {{ h.accession }}{% if h.filed %}, filed {{ h.filed }}{% endif %})</small></dd>
+  <dt>Net assets</dt><dd>{{ usd_b(h.net_assets) }} <small>(as of {{ h.report_date }})</small></dd>
+  <dt>Positions</dt><dd>{{ '{:,}'.format(summary.count) }}; the ten largest are {{ pct(summary.top_ten_weight, 1) }} of net assets</dd>
+</dl>
+
+<h3>Asset types</h3>
+<div class="scroll"><table>
+  <thead><tr><th>Type</th><th class="num">Share of net assets</th></tr></thead>
+  <tbody>{% for name, weight in summary.shown_asset_mix %}<tr><td>{{ name }}</td><td class="num">{{ pct(weight) }}</td></tr>{% endfor %}</tbody>
+</table></div>
+
+{% if profile and profile.sectors %}
+<h3>Sectors</h3>
+<p><small>Share of the fund's stock holdings, from Yahoo Finance.</small></p>
+<div class="scroll"><table>
+  <thead><tr><th>Sector</th><th class="num">Share</th></tr></thead>
+  <tbody>{% for name, weight in profile.sectors %}<tr><td>{{ name }}</td><td class="num">{{ pct(weight, 1) }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endif %}
+
+<h3>Countries</h3>
+<div class="scroll"><table>
+  <thead><tr><th>Country</th><th class="num">Share of net assets</th></tr></thead>
+  <tbody>{% for name, weight in summary.shown_countries[:10] %}<tr><td>{{ name }}</td><td class="num">{{ pct(weight) }}</td></tr>{% endfor %}</tbody>
+</table></div>
+
+<h3>Largest holdings</h3>
+<div class="scroll"><table>
+  <thead><tr><th>Holding</th><th>Security</th><th>Type</th><th class="num">Value (USD m)</th><th class="num">Share of net assets</th></tr></thead>
+  <tbody>{% for x in summary.largest %}<tr><td>{{ x.name }}{% if x.ticker %} ({{ x.ticker }}){% endif %}</td><td>{{ x.security }}</td><td>{{ x.asset_type }}</td>
+    <td class="num">{{ '{:,.1f}'.format(x.value_usd / 1e6) }}</td><td class="num">{{ pct(x.weight) }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% if summary.count > summary.largest|length %}<p><small>{{ summary.largest|length }} of {{ '{:,}'.format(summary.count) }} positions shown.</small></p>{% endif %}
+{% endif %}
+{% endblock %}

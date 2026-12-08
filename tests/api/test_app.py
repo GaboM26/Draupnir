@@ -291,3 +291,49 @@ def test_graham_page_shows_the_growth_formula():
                      tickers=lambda: [], aaa_yield=AAA)
     page = app.test_client().get("/graham?ticker=abc").data.decode()
     assert "Growth formula (1974)" in page and "$77.48" in page and "Undervalued by 158.27%" in page
+
+
+from draupnir.models.errors import FundTickerError
+from draupnir.models.fund import FundHoldings, FundProfile, Holding
+
+FUND = FundHoldings("Example 500 ETF", date(2026, 9, 30), 1000.0, (
+    Holding("Apple Inc", "Apple Inc", "037833100", None, "AAPL", 2.0, "NS", 600.0, 0.6, "EC", "US"),
+    Holding("Cash fund", "Cash fund", None, None, None, 400.0, "NS", 400.0, 0.4, "STIV", "US"),
+), "0000-26-1", date(2026, 11, 25))
+
+
+@pytest.fixture
+def fund_client():
+    def fetch(ticker):
+        raise FundTickerError(ticker) if ticker == "etf" else AnalysisError(f"{ticker.upper()} is not in SEC's ticker list.")
+
+    def fund(ticker):
+        if ticker != "etf":
+            raise AnalysisError(f"{ticker.upper()} is not a fund SEC lists.")
+        return FUND
+
+    app = create_app(storage.CompanyStore(fetch), price=lambda ticker, day: 50.0,
+                     quote=lambda ticker: (101.0, date(2026, 12, 4)), listing=lambda ticker: None,
+                     tickers=lambda: [], funds=storage.Store(fund),
+                     fund_profile=lambda ticker: FundProfile("Example 500 ETF", "Large Blend", "Example", 0.0009,
+                                                             0.03, 2e9, 100.0, 0.012, 22.1, (("Information Technology", 0.35),),
+                                                             pb=4.9, ps=3.4))
+    return app.test_client()
+
+
+def test_fund_page(fund_client):
+    assert fund_client.get("/fund").status_code == 200
+    page = fund_client.get("/fund?ticker=ETF")
+    assert page.status_code == 200
+    for text in (b"Example 500 ETF (ETF)", b"Large Blend", b"0.09% a year", b"1.00% above NAV", "P/E 22.1x · P/B 4.9x · P/S 3.4x · P/CF n/a".encode(),
+                 b"Information Technology", b"Short-term investment vehicle", b"60.00%", b"(AAPL)", b"2026-09-30"):
+        assert text in page.data, text
+    missing = fund_client.get("/fund?ticker=abc")
+    assert missing.status_code == 404 and b"ABC is not a fund SEC lists" in missing.data
+
+
+def test_fund_ticker_on_company_pages(fund_client):
+    page = fund_client.get("/?ticker=etf")
+    assert page.status_code == 302 and page.headers["Location"].endswith("/fund?ticker=etf")
+    ratios = fund_client.get("/ratios?ticker=etf")
+    assert ratios.status_code == 404 and b"ETF is a fund, not an operating company" in ratios.data

@@ -16,6 +16,7 @@ Definitions (all TTM flows):
     P/tangible book      price / ((equity - goodwill - intangibles) / shares)
     EV/EBITDA            EV / (operating income + depreciation and amortization)
                          EV = market cap + total debt - cash and cash equivalents
+    P/S                  market cap / revenue (price / sales per share)
     EV/Sales             EV / revenue
     FCF yield            (operating cash flow - capital expenditures) / market cap
     Dividend yield       dividends per share / price  (dividends paid / shares when no per-share line)
@@ -123,6 +124,10 @@ BENCHMARKS = {
         "EV/EBITDA": Benchmark("about 10x or less", "Practitioner rule of thumb for a mature business; the US "
                                "market-wide average has mostly run in the low-to-mid teens (Damodaran's annual "
                                "data sets), and sectors differ widely.", at_most=10),
+        "P/S": Benchmark("", "Reference: the S&P 500 has traded around 2.5-3x sales in recent years, about 1.5x "
+                         "on average since 2000. Ken Fisher (Super Stocks, 1984) favoured under 0.75x and avoided "
+                         "large companies above 1.5x. It follows the industry's margins (software high, retail "
+                         "low), so compare with peers; it works where P/E fails, on losses."),
         "EV/Sales": Benchmark("", PEERS + " It moves with the industry's margins."),
         "FCF yield": Benchmark("at least 5%", "Practitioner rule of thumb: a free cash flow yield above about 5%, "
                                "well over long-term Treasury yields, is commonly read as attractive.", at_least=0.05),
@@ -177,6 +182,7 @@ BENCHMARKS = {
         "P/tangible book": Benchmark("at most 1.2x", "Enterprising investor: price under 120% of net tangible "
                                      "assets (ch. 15).", at_most=1.2),
         "EV/EBITDA": NOT_GRAHAM,
+        "P/S": NOT_GRAHAM,
         "EV/Sales": NOT_GRAHAM,
         "FCF yield": NOT_GRAHAM,
         "Dividend yield": Benchmark("", "Graham asked for an unbroken dividend record (20 years for the defensive "
@@ -271,6 +277,8 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
                ("tangible book value", tangible_book_per_share), positive=True),
         _ratio("EV/EBITDA", MULTIPLE, "(market cap + debt - cash) / (operating income + D&A), TTM",
                ev_in, ebitda_in, positive=True),
+        _ratio("P/S", MULTIPLE, "market cap / revenue (TTM)", _input("market cap", market_cap, ("shares", shares)),
+               ("revenue", revenue), positive=True),
         _ratio("EV/Sales", MULTIPLE, "enterprise value / revenue (TTM)", ev_in, ("revenue", revenue), positive=True),
         _ratio("FCF yield", PERCENT, "(operating cash flow - capex) / market cap, TTM",
                fcf_in, _input("market cap", market_cap, ("shares", shares)), positive=True),

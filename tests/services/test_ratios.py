@@ -40,7 +40,7 @@ def test_worked_example():
     assert found.pop("PEG") is None            # no 10-K EPS, so no growth rate (see test_peg_on_past_eps_growth)
     assert found == pytest.approx({            # modern standard: no Graham-only lines
         "P/E": 20.0, "P/B": 2.0, "Book value (NAV) / share": 20.0, "P/tangible book": 2.5,   # tangible (400-80)/20 = 16
-        "EV/EBITDA": 8.7, "EV/Sales": 2.175, "FCF yield": 0.05, "Dividend yield": 0.025, "Payout ratio": 0.5,
+        "EV/EBITDA": 8.7, "P/S": 2.0, "EV/Sales": 2.175, "FCF yield": 0.05, "Dividend yield": 0.025, "Payout ratio": 0.5,
         "Gross margin": 0.4, "Operating margin": 0.2, "Net / sales": 0.1, "Earned on book value": 0.1, "ROA": 0.04,
         "Current ratio": 2.0, "Debt / equity": 0.3, "Net debt / EBITDA": 0.7, "Interest coverage": 10.0,
     })

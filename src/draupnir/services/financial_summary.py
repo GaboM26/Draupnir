@@ -18,7 +18,8 @@ Rows, in Graham's order (t = latest fiscal year loaded):
   Earned per share for t, t-5 and t-10; current dividend rate (dividends per share of t);
   dividends since (first year of the unbroken run of yearly dividends up to now)
 Ratios:
-  Price/earnings (EPS of t), price/book value, dividend yield, net/sales, earnings/book value (net for
+  Price/earnings (EPS of t), price/book value, price/sales (market value of common, with warrants, over
+  sales of t), dividend yield, net/sales, earnings/book value (net for
   common / common equity), current assets/liabilities, working capital/debt, interest earned (pretax
   income + interest, over interest). P/E and P/B use the warrant-adjusted price when there is one, as
   Graham's footnote b in Table 18-7; the dividend yield stays on the quoted price.
@@ -154,6 +155,8 @@ def summarize(ticker: str, company_name: str, financials: pd.DataFrame, price: f
                note=adjusted_note if (eps.get(t) or 0) > 0 else "deficit"),
         Figure("pb", "Price/book value", _positive_base(judged_price, book_per_share), PERCENT, RATIOS,
                note=adjusted_note if (book_per_share or 0) > 0 else "negative book value"),
+        Figure("ps", "Price/sales", _positive_base(common_and_warrants, sales), MULTIPLE, RATIOS,
+               note=(adjusted_note if (sales or 0) > 0 else "no sales reported")),
         Figure("yield", "Dividend yield", _divide(dividend_rate, price), PERCENT, RATIOS),
         Figure("net_sales", "Net/sales", _divide(net_income, sales), PERCENT, RATIOS),
         Figure("earnings_book", "Earnings/book value", _positive_base(net_for_common, common_equity), PERCENT, RATIOS,

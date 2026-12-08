@@ -41,6 +41,7 @@ def test_graham_chapter_18_table():
     assert f["yield"].value == pytest.approx(0.5 / 30) and f["net_sales"].value == pytest.approx(0.12)
     assert f["earnings_book"].value == pytest.approx(0.12) and f["current_ratio"].value == pytest.approx(400 / 150)
     assert f["working_capital_debt"].value == pytest.approx(2.5)
+    assert f["ps"].value == pytest.approx(3000 * M / f["sales"].value)
     assert f["interest_earned"].value == pytest.approx(16.0)       # (150 + 10) / 10
     assert f["growth_5"].value == pytest.approx(4.8 / 3.8 - 1) and f["growth_5"].label == "FY2010 versus FY2005"
     # Preferred and warrant rows are always there, saying when nothing is reported.

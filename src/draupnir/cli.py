@@ -56,20 +56,33 @@ def load_fund(ticker: str, sec: SecClient, ticker_lookup: fund.TickerLookup | No
     if not filings:
         raise AnalysisError(f"SEC has no N-PORT holdings report for {ticker.upper()}.")
 
-    def read(filing: NportFiling) -> FundHoldings:
+    def read(filing: NportFiling) -> FundHoldings | None:
+        """The filing's holdings; None (logged) when it has no primary document or is unreadable, so one
+        bad filing does not hide the others."""
         document = sec.filing_file(filing.cik, filing.accession, "primary_doc.xml")
-        if document is None:
-            raise AnalysisError(f"N-PORT filing {filing.accession} for {ticker.upper()} has no primary document.")
-        return nport.parse(document, filing.accession, filing.filed)
+        try:
+            if document is None:
+                raise AnalysisError(f"N-PORT filing {filing.accession} for {ticker.upper()} has no primary document.")
+            return nport.parse(document, filing.accession, filing.filed)
+        except AnalysisError as exc:
+            errors.append(exc)
+            log.warning("%s: skipped N-PORT filing %s: %s", ticker, filing.accession, exc)
+            return None
 
+    errors: list[AnalysisError] = []
+    # Only the first filing with a listed period is read: if its XML disagrees with the index (rare), a
+    # later-listed filing that truly reports the newer period is not looked at.
     listed = next((f for f in filings if f.report_date is not None), None)
     holdings = read(listed) if listed is not None else None
     for filing in sorted((f for f in filings if f.report_date is None), key=lambda f: f.filed, reverse=True):
         if holdings is not None and filing.filed < holdings.report_date:
             break                       # filed before the best period ended: it reports an earlier one
         candidate = read(filing)
-        if holdings is None or (candidate.report_date, filing.filed) > (holdings.report_date, holdings.filed):
+        if candidate is not None and (holdings is None or (candidate.report_date, filing.filed)
+                                      > (holdings.report_date, holdings.filed)):
             holdings = candidate
+    if holdings is None:
+        raise errors[-1]
     log.info("%s: %d holdings as of %s (N-PORT %s)", ticker, len(holdings.holdings), holdings.report_date,
              holdings.accession)
     if ticker_lookup is not None:

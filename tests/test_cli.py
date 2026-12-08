@@ -5,6 +5,7 @@ import requests
 
 from draupnir.cli import build_parser, load_fund
 from draupnir.clients.sec import FundId
+from draupnir.models.errors import AnalysisError
 from draupnir.models.fund import NportFiling
 
 
@@ -40,7 +41,8 @@ class _FakeSec:
         from tests.services.test_nport import FILING
 
         self.read.append(accession)
-        return FILING.format(series="Example", report=self.reports.get(accession, "2026-09-30"))
+        report = self.reports.get(accession, "2026-09-30")
+        return None if report is None else FILING.format(series="Example", report=report)
 
 
 def test_fund_holdings_come_from_the_first_filing_only():
@@ -80,3 +82,25 @@ def test_only_unlisted_filings_newest_period_wins():
                     NportFiling(1, "sept", date(2026, 11, 25), "NPORT-P", None)],
                    reports={"june": "2026-06-30"})
     assert load_fund("etf", sec, ticker_lookup=lambda ids: [None] * len(ids)).accession == "sept"
+
+
+def test_a_late_filing_of_an_older_period_is_read_and_loses():
+    sec = _FakeSec([NportFiling(1, "sept", date(2026, 11, 25), "NPORT-P", date(2026, 9, 30)),
+                    NportFiling(1, "june-a", date(2026, 12, 3), "NPORT-P/A", None)],
+                   reports={"june-a": "2026-06-30"})
+    holdings = load_fund("etf", sec, ticker_lookup=lambda ids: [None] * len(ids))
+    assert holdings.accession == "sept" and sec.read == ["sept", "june-a"]
+
+
+def test_an_unreadable_filing_is_skipped():
+    sec = _FakeSec([NportFiling(1, "sept", date(2026, 11, 25), "NPORT-P", date(2026, 9, 30)),
+                    NportFiling(1, "broken", date(2026, 12, 3), "NPORT-P/A", None)],
+                   reports={"broken": None})
+    assert load_fund("etf", sec, ticker_lookup=lambda ids: [None] * len(ids)).accession == "sept"
+
+
+def test_no_readable_filing_is_an_error():
+    sec = _FakeSec([NportFiling(1, "broken", date(2026, 11, 25), "NPORT-P", date(2026, 9, 30))],
+                   reports={"broken": None})
+    with pytest.raises(AnalysisError, match="no primary document"):
+        load_fund("etf", sec)

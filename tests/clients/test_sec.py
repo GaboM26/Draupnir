@@ -1,5 +1,7 @@
 from datetime import date
 
+import requests
+
 from draupnir.clients import sec
 from draupnir.models.fund import FundId
 
@@ -65,3 +67,21 @@ def test_unit_trust_filings_come_from_its_submissions(monkeypatch):
     client = _client(monkeypatch, {sec.SUBMISSIONS_URL.format(cik=884394): SUBMISSIONS})
     assert client.nport_filings(FundId(884394)) == [(884394, "a-2", date(2026, 11, 25), "NPORT-P"),
                                                   (884394, "a-1", date(2026, 8, 25), "NPORT-P")]
+
+
+def test_unavailable_fund_list_falls_back_to_unit_trusts_and_is_retried(monkeypatch):
+    responses = {sec.TICKERS_URL: {"0": {"cik_str": 884394, "ticker": "SPY", "title": "SPDR S&P 500 ETF TRUST"}},
+                 sec.SUBMISSIONS_URL.format(cik=884394): SUBMISSIONS}
+
+    def fetch(url):
+        if url == sec.FUND_TICKERS_URL and url not in responses:
+            raise requests.ConnectionError("timed out")
+        return responses[url]
+
+    client = _client(monkeypatch, {})
+    monkeypatch.setattr(client, "_json", fetch)
+    assert client.fund_for("spy") == FundId(884394)                  # unit trust found through its N-PORT filings
+    assert client.listed_fund("voo") is None
+    responses[sec.FUND_TICKERS_URL] = {"fields": ["cik", "seriesId", "classId", "symbol"],
+                                       "data": [[36405, "S000002839", "C000092055", "VOO"]]}
+    assert client.listed_fund("voo") == FundId(36405, "S000002839")  # the failure was not cached

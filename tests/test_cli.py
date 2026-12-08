@@ -1,11 +1,9 @@
 from datetime import date
 
 import pytest
-import requests
 
-from draupnir.cli import build_parser, load_company, load_fund
+from draupnir.cli import build_parser, load_fund
 from draupnir.clients.sec import FundId
-from draupnir.models.errors import AnalysisError
 
 
 def test_command_required():
@@ -26,8 +24,8 @@ def test_all_defaults():
 class _FakeSec:
     """SEC client double: an N-PORT list (newest filed first) with each filing's report date."""
 
-    def __init__(self, filings, report_dates, fund_list_error=None):
-        self.filings, self.report_dates, self.fund_list_error, self.read = filings, report_dates, fund_list_error, []
+    def __init__(self, filings, report_dates):
+        self.filings, self.report_dates, self.read = filings, report_dates, []
 
     def fund_for(self, ticker):
         return FundId(1, "S1")
@@ -40,12 +38,6 @@ class _FakeSec:
 
         self.read.append(accession)
         return FILING.format(series="Example", report=self.report_dates[accession])
-
-    def listed_fund(self, ticker):
-        raise self.fund_list_error
-
-    def cik_for(self, ticker):
-        return None
 
 
 def test_fund_amendment_of_an_older_period_does_not_replace_the_latest_report():
@@ -62,8 +54,3 @@ def test_fund_amendment_of_the_latest_period_wins():
                    {"amends-september": "2026-09-30", "september": "2026-09-30"})
     assert load_fund("etf", sec).accession == "amends-september"
 
-
-def test_stock_lookup_survives_an_unavailable_fund_list():
-    sec = _FakeSec([], {}, fund_list_error=requests.ConnectionError("timed out"))
-    with pytest.raises(AnalysisError, match="not in SEC's ticker list"):     # carried on to the company lookup
-        load_company("abc", sec)

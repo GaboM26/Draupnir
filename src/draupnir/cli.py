@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 import pandas as pd
-import requests
 
 from draupnir.clients.sec import SecClient, files_nport
 from draupnir.config import Settings, load_settings
@@ -25,14 +24,7 @@ def load_company(ticker: str, sec: SecClient) -> tuple[dict, pd.DataFrame]:
     share classes also have each filing's cover page fetched (one request per filing)."""
     from draupnir.clients import yahoo
 
-    try:
-        listed = sec.listed_fund(ticker)
-    except (requests.RequestException, ValueError) as exc:
-        # Optional check: unit trusts are caught below by their N-PORT filings, and a listed fund that
-        # slips through fails later with "no 10-K or 10-Q" instead of taking every stock lookup down.
-        log.warning("SEC's fund list is unavailable (%s); looking %s up as a company", exc, ticker)
-        listed = None
-    if listed is not None:
+    if sec.listed_fund(ticker) is not None:
         raise FundTickerError(ticker)
     cik = sec.cik_for(ticker)
     if cik is None:

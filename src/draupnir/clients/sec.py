@@ -78,13 +78,20 @@ class SecClient:
         return next((int(e["cik_str"]) for e in self._ticker_list() if e["ticker"].upper() == wanted), None)
 
     def listed_fund(self, ticker: str) -> FundId | None:
-        """The fund (registrant CIK and series) SEC's fund list gives for `ticker`; None when it is not there.
-        Unit investment trusts (SPY, DIA) are not on that list: see `fund_for`."""
+        """The fund (registrant CIK and series) SEC's fund list gives for `ticker`; None when it is not there,
+        or when the list cannot be fetched (logged, retried on the next call): the list is optional, since
+        companies and unit trusts are found without it. Unit investment trusts (SPY, DIA) are not on that
+        list: see `fund_for`."""
         if self._funds is None:
-            listing = self._json(FUND_TICKERS_URL)
-            columns = listing["fields"]
-            rows = (dict(zip(columns, row)) for row in listing["data"])
-            self._funds = {str(row["symbol"]).upper(): FundId(int(row["cik"]), row["seriesId"] or None) for row in rows}
+            try:
+                listing = self._json(FUND_TICKERS_URL)
+                columns = listing["fields"]
+                rows = (dict(zip(columns, row)) for row in listing["data"])
+                self._funds = {str(row["symbol"]).upper(): FundId(int(row["cik"]), row["seriesId"] or None)
+                               for row in rows}
+            except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+                log.warning("SEC's fund list is unavailable (%s); looking %s up without it", exc, ticker)
+                return None
         return self._funds.get(ticker.upper().replace(".", "-"))
 
     def fund_for(self, ticker: str) -> FundId | None:

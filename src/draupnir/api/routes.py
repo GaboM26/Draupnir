@@ -275,13 +275,14 @@ def fund_page():
         except AnalysisError as exc:
             profile_note = str(exc)
     kind = fund.kind(holdings, profile.category if profile else None)
+    bond = bonds.summarize(holdings) if kind == BOND_FUND else None
     quote = _quote(ticker)
     premium = (quote["price"] / profile.nav - 1) if profile and profile.nav and "price" in quote else None
     capm = _capm(ticker, quote["date"]) if "date" in quote else None
     return render_template("fund.html", ticker=ticker, kind=kind, holdings=holdings,
                            summary=fund.summarize(holdings) if kind != OTHER_FUND else None,
-                           bond=bonds.summarize(holdings) if kind == BOND_FUND else None,
-                           profile=profile, profile_note=profile_note, quote=quote, premium=premium, capm=capm)
+                           bond=bond, expected=bonds.expected_return(bond, profile.expense_ratio if profile else None)
+                           if bond else None, profile=profile, profile_note=profile_note, quote=quote, premium=premium, capm=capm)
 
 
 @bp.get("/data_manual")

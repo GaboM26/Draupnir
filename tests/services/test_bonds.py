@@ -42,7 +42,7 @@ def test_summary_weights_yields_and_buckets_the_debt():
     assert dict(summary.maturities) == {"1-3 years": pytest.approx(0.3), "3-5 years": pytest.approx(0.6),
                                         "20 years or more": pytest.approx(0.05)}
     assert summary.issuers[0] == ("US Treasury", pytest.approx(0.6))
-    assert summary.expected_return(0.001) == pytest.approx(summary.yield_to_maturity - 0.001)
+    assert bonds.expected_return(summary, 0.001) == pytest.approx(summary.yield_to_maturity - 0.001)
 
 
 def test_fund_dv01_gives_the_duration_whatever_its_sign():
@@ -50,3 +50,10 @@ def test_fund_dv01_gives_the_duration_whatever_its_sign():
     for dv01 in (-0.45, 0.45):
         summary = bonds.summarize(FundHoldings("F", REPORT, 1000.0, positions, "a", dv01=dv01))
         assert (summary.duration, summary.duration_source) == (pytest.approx(4.5), "fund")
+
+
+def test_distressed_bond_is_left_out_of_the_yield():
+    positions = (bond("Treasury 2031", 900.0, 900.0, 0.04, date(2031, 3, 31), 0.9, issuer="UST"),
+                 bond("Near default", 50.0, 100.0, 0.06, date(2026, 10, 15), 0.05))     # half its principal, two weeks out
+    summary = bonds.summarize(FundHoldings("F", REPORT, 1000.0, positions, "a"))
+    assert summary.yield_to_maturity == pytest.approx(0.04, abs=1e-3) and summary.priced_weight == pytest.approx(0.9)

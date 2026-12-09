@@ -55,7 +55,7 @@ along the way, and some funds report their original principal rather than what i
 the average maturity, which overstates it. Figures are value-weighted.</small></p>
 <dl class="summary">
   <dt>Yield to maturity</dt><dd>{{ pct(bond.yield_to_maturity) }} <small>(over the {{ pct(bond.priced_weight, 1) }} of net assets that could be priced; debt is {{ pct(bond.debt_weight, 1) }})</small></dd>
-  <dt>Expected return (Bogle)</dt><dd>{{ pct(bond.expected_return(profile.expense_ratio if profile else none)) }} a year
+  <dt>Expected return (Bogle)</dt><dd>{{ pct(expected) }} a year
     <small>(the starting yield less the expense ratio: a bond fund's yield today is the best guide to its return over about its duration)</small></dd>
   <dt>Duration</dt><dd>{% if bond.duration is not none %}{{ '%.1f'|format(bond.duration) }} years
     <small>({{ "the fund's own interest-rate risk (DV01) in its N-PORT report" if bond.duration_source == 'fund' else 'computed bond by bond' }}:

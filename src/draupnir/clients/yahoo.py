@@ -241,12 +241,16 @@ RATINGS = (("aaa", "AAA"), ("aa", "AA"), ("a", "A"), ("bbb", "BBB"), ("bb", "BB"
 
 
 @functools.lru_cache(maxsize=1024)
-def quote_type(ticker: str) -> str | None:
-    """Yahoo's kind of listing: "EQUITY", "ETF", "MUTUALFUND"...; None when Yahoo does not say."""
+def quote_type(ticker: str) -> str:
+    """Yahoo's kind of listing: "EQUITY", "ETF", "MUTUALFUND"... AnalysisError (not cached) when Yahoo does not
+    say, as when it rate-limits with an empty answer."""
     try:
-        return (yf.Ticker(_symbol(ticker)).info or {}).get("quoteType")
+        kind = (yf.Ticker(_symbol(ticker)).info or {}).get("quoteType")
     except Exception as exc:  # yfinance raises many types for network and parsing failures
         raise AnalysisError(f"Yahoo Finance has no listing for {ticker.upper()}: {exc}") from exc
+    if not kind:
+        raise AnalysisError(f"Yahoo Finance gives no listing type for {ticker.upper()}.")
+    return kind
 
 
 def fund_profile(ticker: str) -> FundProfile:

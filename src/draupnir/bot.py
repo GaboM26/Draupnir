@@ -515,7 +515,7 @@ def fund_embed(sources: Sources, ticker: str) -> discord.Embed:
                                            f"Net assets {_billions(holdings.net_assets)}\n{mix}")
     if kind == BOND_FUND:
         bond = bonds.summarize(holdings)
-        expected = bond.expected_return(profile.expense_ratio if profile else None)
+        expected = bonds.expected_return(bond, profile.expense_ratio if profile else None)
         duration = (f"{bond.duration:.1f} years ({'fund' if bond.duration_source == 'fund' else 'computed'})"
                     if bond.duration is not None else "n/a")
         maturity = f"{bond.average_maturity:.1f} years" if bond.average_maturity is not None else "n/a"

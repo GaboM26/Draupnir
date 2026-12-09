@@ -7,16 +7,17 @@ paying its coupon twice a year (the US convention):
                    per 1 of principal; c = coupon rate, T = years to maturity, coupon dates T, T - 0.5, ... > 0;
                    P is the reported (clean) price, accrued = c/2 x the part of the current half year gone by
   yield to maturity  the y that solves it (bisection)
-  modified duration  (sum of t x present value of each payment) / P / (1 + y/2): the % price change for a
-                   1-point change in yield
+  modified duration  (sum of t x present value of each payment) / (P + accrued) / (1 + y/2): the % price
+                   change for a 1-point change in yield
   fund duration    |DV01| x 10,000 / net assets when the fund reports its DV01 (its own measure, calls and
                    derivatives included; filers differ on its sign); else the value-weighted modified duration
                    of the priced bonds
 
 Mortgage- and asset-backed pools are left out of the yield and the computed duration: they repay principal along
 the way (so their final maturity overstates their life) and some filers report their original principal, not
-what is left (BND's pools priced that way yield 8-10%). Fund figures are value-weighted. Bogle's expected return for a bond fund is its starting yield less its costs
-(models/fund.BondSummary.expected_return).
+what is left (BND's pools priced that way yield 8-10%). A bond yielding over DISTRESSED_YIELD is left out too: priced near default (often close to maturity), its yield is
+not what it will pay, and a few such lines would pull the fund's yield up. Fund figures are value-weighted.
+Bogle's expected return for a bond fund is its starting yield less its costs (`expected_return`).
 """
 
 from datetime import date
@@ -27,6 +28,7 @@ from draupnir.services.fund import mix
 MATURITY_BUCKETS = ((1, "Under 1 year"), (3, "1-3 years"), (5, "3-5 years"), (10, "5-10 years"),
                     (20, "10-20 years"), (float("inf"), "20 years or more"))
 PRICE_RANGE = (0.2, 2.0)    # per 1 of principal; outside it the line is not a plain bond position (or misfiled)
+DISTRESSED_YIELD = 0.5
 
 
 def summarize(holdings: FundHoldings) -> BondSummary:
@@ -39,7 +41,8 @@ def summarize(holdings: FundHoldings) -> BondSummary:
             price = h.value_usd / h.balance
             if PRICE_RANGE[0] <= price <= PRICE_RANGE[1]:
                 y = yield_to_maturity(price, h.coupon, years)
-                priced.append((h.value_usd, y, modified_duration(h.coupon, years, y)))
+                if y <= DISTRESSED_YIELD:
+                    priced.append((h.value_usd, y, modified_duration(h.coupon, years, y)))
     priced_value = sum(value for value, _, _ in priced)
     if holdings.dv01 and holdings.net_assets > 0:
         duration, source = abs(holdings.dv01) * 10_000 / holdings.net_assets, "fund"
@@ -60,6 +63,13 @@ def summarize(holdings: FundHoldings) -> BondSummary:
                     for h in debt),
         in_default=sum(h.weight for h in debt if h.in_default),
     )
+
+
+def expected_return(summary: BondSummary, expense_ratio: float | None) -> float | None:
+    """Bogle's expected return for bonds: the starting yield, less the fund's costs."""
+    if summary.yield_to_maturity is None:
+        return None
+    return summary.yield_to_maturity - (expense_ratio or 0.0)
 
 
 def yield_to_maturity(price: float, coupon: float, years: float) -> float:

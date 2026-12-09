@@ -38,6 +38,7 @@ def kind(holdings: FundHoldings | None, category: str | None) -> str:
         return OTHER_FUND
     if sum(h.weight for h in holdings.holdings if h.is_common_stock) >= MAJORITY:
         return STOCK_FUND
+    # Without a category, a commodity futures fund (PDBC: mostly T-bills held as collateral) counts as a bond fund.
     if sum(h.weight for h in holdings.holdings if h.is_debt) >= MAJORITY:
         return BOND_FUND
     return OTHER_FUND

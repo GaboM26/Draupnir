@@ -174,9 +174,3 @@ class BondSummary:
     maturities: tuple[tuple[str, float], ...]   # (years-to-maturity bucket, fraction of net assets), shortest first
     issuers: tuple[tuple[str, float], ...]      # (issuer type, fraction of net assets) of the debt, largest first
     in_default: float                       # fraction of net assets in debt in default
-
-    def expected_return(self, expense_ratio: float | None) -> float | None:
-        """Bogle's expected return for bonds: the starting yield, less the fund's costs."""
-        if self.yield_to_maturity is None:
-            return None
-        return self.yield_to_maturity - (expense_ratio or 0.0)

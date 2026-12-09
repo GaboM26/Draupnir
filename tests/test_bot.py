@@ -86,6 +86,7 @@ def test_explain_one_ratio():
 def test_summary_has_key_ratios():
     reply = text(respond(sources(), "!summary abc"))
     assert "Key ratios" in reply and "EV/EBITDA" in reply and "PEG" in reply
+    assert "P/S **" in reply
 
 
 def test_ratios_show_industry_medians():
@@ -218,3 +219,23 @@ def test_summary_and_graham_show_the_growth_formula():
     card = text(respond(annual, "!graham abc"))
     assert "= 4.60 (3-year avg EPS) x (8.5 + 2 x 5.32" in card and "growth 5.32% a year" in card
     assert "Growth formula (1974): not computable" in text(respond(replace(annual, aaa_yield=None), "!summary abc"))
+
+
+def test_summary_of_a_fund_is_its_fund_card():
+    from draupnir.models.errors import FundTickerError
+    from draupnir.models.fund import FundProfile
+
+    from tests.api.test_app import FUND
+
+    def fetch(ticker):
+        raise FundTickerError(ticker)
+
+    fund_sources = Sources(storage.CompanyStore(fetch), price=lambda ticker, day: 50.0,
+                           quote=lambda ticker: (99.0, date(2026, 12, 4)), listing=lambda ticker: None,
+                           funds=storage.Store(lambda ticker: FUND),
+                           fund_profile=lambda ticker: FundProfile("Example 500 ETF", expense_ratio=0.0009, nav=100.0, pe=22.2))
+    reply = text(respond(fund_sources, "!summary etf"))
+    assert "Fund summary · holdings as of 2026-09-30" in reply and "Example 500 ETF (ETF)" in reply
+    assert "Expense ratio **0.09%**" in reply and "(1.00% below)" in reply and "2 positions" in reply
+    assert "P/E **22.2x** · P/B n/a" in reply
+    assert "60.00%` Apple Inc (AAPL)" in reply and "Cash fund · Short-term investment vehicle" in reply

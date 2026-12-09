@@ -259,3 +259,41 @@ def test_criterion_five_compares_medians():
     flat.loc[eps & flat["fy"].isin(["2009"]), "value"] = 9.0       # one boom year does not pass the test
     five = next(c for c in _rate(flat).defensive.quality if c.number == "5")
     assert five.outcome is Outcome.FAIL and five.observed == "median EPS 2.00 (FY2001-2003) -> 2.00 (FY2008-2010)"
+
+
+def test_margin_of_safety_is_earning_power_over_the_aaa_yield():
+    # EPS FY2001-2010 = 3.0 .. 4.8, average 3.9; price 30: earnings yield 13%, Aaa 5%: 8 points, 80% over ten years.
+    margin = graham.rate("abc", "ABC CORP", 3571, _company(), lambda t: (30.0, date(2026, 12, 2)),
+                         aaa_yield=AAA).margin_of_safety
+    assert margin.earning_power == pytest.approx(3.9) and margin.basis_text == "average EPS, FY2001-FY2010 (10 years)"
+    assert margin.earnings_yield == pytest.approx(0.13) and margin.margin == pytest.approx(0.08)
+    assert margin.ten_year_margin == pytest.approx(0.8) and margin.reason == ""
+
+    dear = graham.rate("abc", "ABC CORP", 3571, _company(), lambda t: (100.0, date(2026, 12, 2)),
+                       aaa_yield=AAA).margin_of_safety
+    assert dear.margin == pytest.approx(0.039 - 0.05)                # bonds earn more: negative margin
+
+
+def test_margin_of_safety_says_why_it_cannot_be_measured():
+    short = graham.rate("abc", "ABC CORP", 3571, _company(years=range(2005, 2011)), lambda t: (30.0, date(2026, 12, 2)),
+                        aaa_yield=AAA).margin_of_safety
+    assert short.margin is None and "at least 7 of the fiscal years FY2001-FY2010; 6 reported" in short.reason
+    seven = graham.rate("abc", "ABC CORP", 3571, _company(years=range(2004, 2011)), lambda t: (30.0, date(2026, 12, 2)),
+                        aaa_yield=AAA).margin_of_safety
+    assert seven.basis_text == "average EPS, FY2004-FY2010 (7 years)" and seven.margin is not None
+    assert _rate(_company()).margin_of_safety.reason == "No Aaa bond yield on this server."
+
+
+def test_margin_of_safety_on_five_years():
+    def margin(basis, financials=None):
+        return graham.rate("abc", "ABC CORP", 3571, _company() if financials is None else financials,
+                           lambda t: (30.0, date(2026, 12, 2)), aaa_yield=AAA, margin_basis=basis).margin_of_safety
+
+    five = margin(graham.PAST_5)                                      # EPS FY2006-2010 = 4.0 .. 4.8
+    assert five.earning_power == pytest.approx(4.4) and five.basis_text == "average EPS, FY2006-FY2010 (5 years)"
+    assert five.margin == pytest.approx(4.4 / 30 - 0.05) and five.basis == graham.PAST_5
+    assert "at least 5 of the fiscal years FY2006-FY2010; 4 reported" in margin(
+        graham.PAST_5, financials=_company(years=range(2007, 2011))).reason
+
+    with pytest.raises(AnalysisError, match="basis must be one of"):
+        margin("projected")

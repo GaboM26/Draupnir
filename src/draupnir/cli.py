@@ -8,11 +8,13 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 import pandas as pd
+import requests
 
-from draupnir.clients.sec import SecClient
+from draupnir.clients.sec import SecClient, files_nport
 from draupnir.config import Settings, load_settings
-from draupnir.models.errors import AnalysisError
-from draupnir.services import graham, ingest, market, peers, ratios, storage
+from draupnir.models.errors import AnalysisError, FundTickerError
+from draupnir.models.fund import FundHoldings, NportFiling
+from draupnir.services import fund, graham, ingest, market, nport, peers, ratios, storage
 
 log = logging.getLogger("draupnir")
 
@@ -23,16 +25,74 @@ def load_company(ticker: str, sec: SecClient) -> tuple[dict, pd.DataFrame]:
     share classes also have each filing's cover page fetched (one request per filing)."""
     from draupnir.clients import yahoo
 
+    if sec.listed_fund(ticker) is not None:
+        raise FundTickerError(ticker)
     cik = sec.cik_for(ticker)
     if cik is None:
         raise AnalysisError(f"{ticker.upper()} is not in SEC's ticker list.")
-    company, financials = ingest.parse_company(sec.submissions(cik), sec.company_facts(cik), ingest.load_tag_map(),
+    submissions = sec.submissions(cik)
+    if files_nport(submissions):
+        raise FundTickerError(ticker)
+    company, financials = ingest.parse_company(submissions, sec.company_facts(cik), ingest.load_tag_map(),
                                                ticker, yahoo.splits(ticker),
                                                filing_file=lambda accession, name: sec.filing_file(cik, accession, name),
                                                class_price=lambda symbol: yahoo.latest_price(symbol)[0])
     log.info("%s (CIK %d): %d statement rows, latest %s %s%s",
              ticker, cik, len(financials), company.get("form"), company.get("fy"), company.get("fp"))
     return company, financials
+
+
+def load_fund(ticker: str, sec: SecClient, ticker_lookup: fund.TickerLookup | None = None) -> FundHoldings:
+    """A fund's (ETF's) holdings from its public N-PORT filing for the latest report period (the newest
+    filed among equal ones, so an amendment wins; see SecClient.nport_filings). Filings whose period SEC's
+    index does not list are read too when they could report a later period (filed after the best one ended);
+    their own XML gives the period.
+    Tickers the filer left out are looked up for the largest positions (OpenFIGI); when that fails the
+    holdings are kept without them."""
+    fund_id = sec.fund_for(ticker)
+    if fund_id is None:
+        raise AnalysisError(f"{ticker.upper()} is not a fund SEC lists.")
+    filings = sec.nport_filings(fund_id)
+    if not filings:
+        raise AnalysisError(f"SEC has no N-PORT holdings report for {ticker.upper()}.")
+
+    def read(filing: NportFiling) -> FundHoldings | None:
+        """The filing's holdings; None (logged) when it has no primary document or is unreadable, so one
+        bad filing does not hide the others."""
+        document = sec.filing_file(filing.cik, filing.accession, "primary_doc.xml")
+        try:
+            if document is None:
+                raise AnalysisError(f"N-PORT filing {filing.accession} for {ticker.upper()} has no primary document.")
+            return nport.parse(document, filing.accession, filing.filed)
+        except AnalysisError as exc:
+            errors.append(exc)
+            log.warning("%s: skipped N-PORT filing %s: %s", ticker, filing.accession, exc)
+            return None
+
+    errors: list[AnalysisError] = []
+    # Filings with a listed period are read in order until one is readable. If its XML disagrees with the
+    # index (rare), a later-listed filing that truly reports the newer period is not looked at.
+    holdings = None
+    for filing in (f for f in filings if f.report_date is not None):
+        if (holdings := read(filing)) is not None:
+            break
+    for filing in sorted((f for f in filings if f.report_date is None), key=lambda f: f.filed, reverse=True):
+        if holdings is not None and filing.filed < holdings.report_date:
+            break                       # filed before the best period ended: it reports an earlier one
+        candidate = read(filing)
+        if candidate is not None and (holdings is None or (candidate.report_date, filing.filed)
+                                      > (holdings.report_date, holdings.filed)):
+            holdings = candidate
+    if holdings is None:
+        raise errors[-1]
+    log.info("%s: %d holdings as of %s (N-PORT %s)", ticker, len(holdings.holdings), holdings.report_date,
+             holdings.accession)
+    if ticker_lookup is not None:
+        try:
+            holdings = fund.with_tickers(holdings, ticker_lookup)
+        except requests.RequestException as exc:
+            log.warning("%s: no tickers for the largest holdings (OpenFIGI %s)", ticker, type(exc).__name__)
+    return holdings
 
 
 def peer_ratios(ticker: str, sec: SecClient) -> ratios.RatioReport:
@@ -49,9 +109,10 @@ def peer_ratios(ticker: str, sec: SecClient) -> ratios.RatioReport:
 
 @dataclass(frozen=True)
 class _Services:
-    """What the web UI and the bot share: SEC, the company store, the industry medians and the Aaa yield."""
+    """What the web UI and the bot share: SEC, the company and fund stores, the industry medians and the Aaa yield."""
     sec: SecClient
     store: storage.CompanyStore
+    funds: storage.Store[FundHoldings]
     industry: peers.IndustryMedians
     aaa_yield: graham.AaaYieldLookup
 
@@ -61,8 +122,15 @@ def _services(settings: Settings) -> _Services:
 
     sec = SecClient(settings.require_sec_user_agent())
     return _Services(sec, storage.CompanyStore(lambda ticker: load_company(ticker, sec)),
+                     storage.Store(lambda ticker: load_fund(ticker, sec, _ticker_lookup(settings))),
                      peers.IndustryMedians(yahoo.industry_peers, lambda ticker: peer_ratios(ticker, sec)),
                      _aaa_yield(settings))
+
+
+def _ticker_lookup(settings: Settings) -> fund.TickerLookup:
+    from draupnir.clients import openfigi
+
+    return functools.partial(openfigi.tickers, api_key=settings.openfigi_api_key)
 
 
 def _aaa_yield(settings: Settings) -> graham.AaaYieldLookup:
@@ -84,7 +152,8 @@ def _web_app(services: _Services):
     return create_app(services.store, price=yahoo.closing_price, quote=yahoo.latest_price,
                       listing=yahoo.listing_history, tickers=services.sec.tickers, industry=services.industry,
                       warrant_price=yahoo.warrant_price, industry_companies=yahoo.industry_companies,
-                      consensus=yahoo.eps_consensus, capm=_capm(), aaa_yield=services.aaa_yield)
+                      consensus=yahoo.eps_consensus, capm=_capm(), aaa_yield=services.aaa_yield,
+                      funds=services.funds, fund_profile=yahoo.fund_profile)
 
 
 def _capm():
@@ -117,7 +186,7 @@ def _bot_client(services: _Services, settings: Settings, users: frozenset[int]):
                           listing=yahoo.listing_history, industry=services.industry,
                           warrant_price=yahoo.warrant_price, industry_companies=yahoo.industry_companies,
                           consensus=yahoo.eps_consensus, capm=_capm(), send_email=_mailer(settings),
-                          aaa_yield=services.aaa_yield)
+                          aaa_yield=services.aaa_yield, funds=services.funds, fund_profile=yahoo.fund_profile)
     return bot.create_client(sources, users)
 
 

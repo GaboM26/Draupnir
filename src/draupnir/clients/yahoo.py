@@ -4,7 +4,8 @@
 Graham rating's price tests use it); `splits` lets ingest restate SEC per-share figures to today's share basis; `listing_history` gives the Graham rating its dividend record and first trading day;
 `industry_peers` gives the ratios page its industry and peers, `industry_companies` the financial
 summary its related company; `warrant_price` prices a listed warrant
-for Graham's warrant adjustment; `eps_consensus` gives the valuation models analysts' expected growth. Services
+for Graham's warrant adjustment; `eps_consensus` gives the valuation models analysts' expected growth;
+`fund_profile` gives a fund's (ETF's) category, costs, assets and sector weights. Services
 never import this module; the CLI wires these functions in.
 """
 
@@ -17,6 +18,7 @@ from datetime import date, timedelta
 import yfinance as yf
 
 from draupnir.models.errors import AnalysisError
+from draupnir.models.fund import FundProfile
 from draupnir.models.graham import ListingHistory
 from draupnir.models.valuation import EpsConsensus
 
@@ -223,3 +225,76 @@ def _eps_consensus(ticker: str, _time_bucket: int) -> EpsConsensus:
     this_eps = float(this_year["avg"])
     return EpsConsensus(last_eps, next_eps, analysts, None if math.isnan(long_term) else long_term,
                         None if math.isnan(this_eps) else this_eps)
+
+
+SECTOR_NAMES = {  # Yahoo's sector keys -> the GICS-style names used elsewhere
+    "realestate": "Real Estate", "consumer_cyclical": "Consumer Discretionary", "basic_materials": "Materials",
+    "consumer_defensive": "Consumer Staples", "technology": "Information Technology",
+    "communication_services": "Communication Services", "financial_services": "Financials",
+    "utilities": "Utilities", "industrials": "Industrials", "energy": "Energy", "healthcare": "Health Care",
+}
+
+
+def fund_profile(ticker: str) -> FundProfile:
+    """Yahoo's profile of a fund: category, family, expense ratio, turnover, assets, NAV, yield, the
+    holdings' P/E, P/B, P/S and P/CF, and sector weights. Cached for an hour."""
+    return _fund_profile(ticker.upper(), int(time.time() // ESTIMATE_CACHE_SECONDS))
+
+
+@functools.lru_cache(maxsize=64)
+def _fund_profile(ticker: str, _time_bucket: int) -> FundProfile:
+    try:
+        record = yf.Ticker(_symbol(ticker))
+        info = record.info or {}
+    except Exception as exc:  # yfinance raises many types for network and parsing failures
+        raise AnalysisError(f"Yahoo Finance has no profile for {ticker}: {exc}") from exc
+    try:  # optional: a fund without Yahoo's fund data still has its quote profile
+        funds = record.funds_data
+        overview, operations, sectors = funds.fund_overview or {}, funds.fund_operations, funds.sector_weightings or {}
+        holdings = funds.equity_holdings
+    except Exception as exc:  # yfinance raises many types for network and parsing failures
+        log.warning("Yahoo Finance fund data for %s is unavailable: %s", ticker, exc)
+        overview, operations, sectors, holdings = {}, None, {}, None
+    expense = _operation(operations, "Annual Report Expense Ratio")
+    if expense is None and _number(info.get("netExpenseRatio")) is not None:
+        expense = _number(info.get("netExpenseRatio")) / 100   # quoted in percent
+    return FundProfile(
+        name=info.get("longName") or info.get("shortName"),
+        category=overview.get("categoryName") or info.get("category"),
+        family=overview.get("family") or info.get("fundFamily"),
+        expense_ratio=expense,
+        turnover=_operation(operations, "Annual Holdings Turnover"),
+        total_assets=_number(info.get("totalAssets")),
+        nav=_number(info.get("navPrice")),
+        distribution_yield=_number(info.get("yield")),
+        pe=_multiple(holdings, "Price/Earnings") or _number(info.get("trailingPE")),
+        pb=_multiple(holdings, "Price/Book"),
+        ps=_multiple(holdings, "Price/Sales"),
+        pcf=_multiple(holdings, "Price/Cashflow"),
+        sectors=tuple(sorted(((SECTOR_NAMES.get(key, key.replace("_", " ").title()), weight)
+                              for key, value in sectors.items() if (weight := _number(value))),
+                             key=lambda item: item[1], reverse=True)),
+    )
+
+
+def _operation(operations, row: str) -> float | None:
+    """The fund's own column of a Yahoo fund table (the other is the category average)."""
+    try:
+        return _number(operations.loc[row].iloc[0])
+    except (AttributeError, KeyError, IndexError):
+        return None
+
+
+def _multiple(holdings, row: str) -> float | None:
+    """A price multiple of the fund's holdings. Yahoo's equity-holdings table holds the inverse
+    (earnings, book, sales or cash flow per dollar of price: 0.045 = P/E 22.2)."""
+    ratio = _operation(holdings, row)
+    return 1 / ratio if ratio and ratio > 0 else None
+
+
+def _number(value) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(number) else number

@@ -5,7 +5,7 @@
     !ratios TICKER [graham]
     !explain TICKER RATIO [graham]          e.g. !explain ko peg
     !graham TICKER
-    !summary TICKER
+    !summary TICKER                         a fund (ETF) gets its fund card: costs, holdings, sectors
     !compare TICKER [TICKER]                The Intelligent Investor's chapter 18 table, side by side
     !email TICKER [ADDRESS]                 all of the above for TICKER as one email (default: DRAUPNIR_EMAIL_TO)
     !help
@@ -25,13 +25,15 @@ from datetime import date
 
 import discord
 
-from draupnir.api import IndustryCompanies, ListingLookup
-from draupnir.models.errors import AnalysisError
+from draupnir.api import FundProfileLookup, IndustryCompanies, ListingLookup
+from draupnir.models.errors import AnalysisError, FundTickerError
+from draupnir.models.fund import FundHoldings
 from draupnir.models.ratios import LOADING, NUMBER, PERCENT, READY, USD, IndustryComparison
 from draupnir.models import financial_summary as fs
-from draupnir.models.graham import Criterion, GrahamCategory, GrahamRating, GrowthValue, Outcome, WarrantAdjustment
+from draupnir.models.graham import (Criterion, GrahamCategory, GrahamRating, GrowthValue, MarginOfSafety, Outcome,
+                                   WarrantAdjustment)
 from draupnir.models.valuation import PERCENT, CapmInputs, EpsConsensus, Step, ValuationResult, verdict
-from draupnir.services import financial_summary, graham, peers, ratios, storage
+from draupnir.services import financial_summary, fund, graham, peers, ratios, storage
 from draupnir.services.valuation import CapmLookup, ConsensusLookup, MODELS, PriceLookup, QuoteLookup, ValuationModel
 
 log = logging.getLogger(__name__)
@@ -66,6 +68,8 @@ class Sources:
     capm: CapmLookup | None = None             # beta and risk-free rate: the DCF's default discount rate
     send_email: Callable[[str, str, str, str | None], None] | None = None   # (subject, text, html, to or None = default); AnalysisError on failure
     aaa_yield: graham.AaaYieldLookup | None = None   # Moody's Aaa yield: the Graham growth formula's Y
+    funds: storage.Store[FundHoldings] | None = None  # funds' (ETFs') N-PORT holdings
+    fund_profile: FundProfileLookup | None = None     # Yahoo's profile of a fund
 
 
 @dataclass(frozen=True)
@@ -184,6 +188,8 @@ def graham_embed(sources: Sources, args: list[str]) -> list[discord.Embed]:
     if listing_note:
         overview.add_field(name="Trading record", value=listing_note, inline=False)
     overview.add_field(name=GROWTH_FORMULA, value=_growth_value(rating.growth_value, detail=True), inline=False)
+    if rating.margin_of_safety:
+        overview.add_field(name=MARGIN_OF_SAFETY, value=_margin_text(rating.margin_of_safety, detail=True), inline=False)
     cards = [overview,
              _category_card(rating.defensive, "🛡️", "Conservative: large, sound, long record of earnings and dividends."),
              _category_card(rating.enterprising, "📈", "Active: looser quality tests, but a much lower price.")]
@@ -242,6 +248,22 @@ def _growth_value(growth: GrowthValue, detail: bool = False) -> str:
         text += f"\n-# {'= ' if growth.value is not None else ''}{growth.formula}"
         if growth.growth:
             text += f"\n-# growth {growth.growth}"
+    return text
+
+
+MARGIN_OF_SAFETY = "Margin of safety (ch. 20)"
+
+
+def _margin_text(margin: MarginOfSafety, detail: bool = False) -> str:
+    """Earning power on the price above the Aaa bond yield; with `detail`, its figures."""
+    if margin.margin is None:
+        return "🛟 Margin of safety: not measurable" + (f"\n-# {margin.reason}" if detail else "")
+    text = (f"{'✅' if margin.margin > 0 else '❌'} 🛟 Margin of safety: **{margin.margin:+.2%}** a year, "
+            f"**{margin.ten_year_margin:+.0%}** of the price over ten years")
+    if detail:
+        text += (f"\n-# {margin.earnings_yield:.2%} earnings yield ({margin.earning_power:.2f} {margin.basis_text}, "
+                 f"/ ${margin.price:,.2f}) − {margin.bond_yield:.2%} Moody's Aaa ({margin.bond_date})"
+                 "\n-# Graham: 9% vs 4% on bonds, about 50% over ten years, is \"a very real margin of safety\"")
     return text
 
 
@@ -320,7 +342,7 @@ def _median_text(ratio) -> str:
 # ---- !explain -----------------------------------------------------------------------------------
 
 RATIO_ALIASES = {"roe": "Earned on book value", "ros": "Net / sales", "netmargin": "Net / sales",
-                 "pb": "P/B", "ptb": "P/tangible book", "de": "Debt / equity", "pe3": "P/E (3-year avg EPS)",
+                 "pb": "P/B", "ps": "P/S", "pricetosales": "P/S", "ptb": "P/tangible book", "de": "Debt / equity", "pe3": "P/E (3-year avg EPS)",
                  "grahamnumber": "P/E x P/B"}
 
 
@@ -388,12 +410,15 @@ def _ratio_text(ratio) -> str:
 
 # ---- !summary -----------------------------------------------------------------------------------
 
-SUMMARY_RATIOS = ("EV/EBITDA", "P/E", "PEG", "FCF yield", "Earned on book value", "Net debt / EBITDA")
+SUMMARY_RATIOS = ("EV/EBITDA", "P/E", "P/S", "PEG", "FCF yield", "Earned on book value", "Net debt / EBITDA")
 
 def summary_embed(sources: Sources, args: list[str]) -> discord.Embed:
-    """One field per model; a model that cannot value the company shows why instead."""
+    """One field per model; a model that cannot value the company shows why instead. A fund gets its fund card."""
     ticker = _ticker(args, "!summary TICKER")
-    data = _company(sources, ticker)
+    try:
+        data = _company(sources, ticker)
+    except FundTickerError:
+        return fund_embed(sources, ticker)
     quote = _quote(sources, ticker)
     embed = _embed(data.company, ticker, f"Summary · latest filing {data.latest_period}",
                    f"Price today: {quote.text}", discord.Colour.blurple())
@@ -429,10 +454,61 @@ def summary_embed(sources: Sources, args: list[str]) -> discord.Embed:
     else:
         mark, _ = GRADE_STYLE.get(rating.grade, ("", None))
         values = "\n".join([*(_intrinsic_value(c) for c in (rating.defensive, rating.enterprising)),
-                            _growth_value(rating.growth_value)])
+                            _growth_value(rating.growth_value),
+                            *([_margin_text(rating.margin_of_safety)] if rating.margin_of_safety else [])])
         embed.add_field(name=f"Graham rating · FY{rating.fiscal_year}", value=f"{mark} **{rating.grade}**\n{values}")
     embed.set_footer(text=f"{FOOTER} · default parameters, modern benchmarks · details: !dcf  !pe  !ratios  !graham")
     return _fit(embed)
+
+
+def fund_embed(sources: Sources, ticker: str) -> discord.Embed:
+    """A fund's card: costs and profile (Yahoo), positions, asset mix and largest holdings (N-PORT), sectors."""
+    if sources.funds is None:
+        raise AnalysisError("No fund data on this bot.")
+    summary = fund.summarize(sources.funds.get(ticker))
+    holdings = summary.holdings
+    profile, profile_note = None, None
+    if sources.fund_profile is not None:
+        try:
+            profile = sources.fund_profile(ticker)
+        except AnalysisError as exc:
+            profile_note = str(exc)
+    quote = _quote(sources, ticker)
+    about = " · ".join(part for part in (profile.category, profile.family) if part) if profile else ""
+    embed = discord.Embed(title=f"{(profile.name if profile and profile.name else None) or holdings.fund_name} ({ticker.upper()})",
+                          description=(f"-# {about}\n" if about else "") + f"Price today: {quote.text}",
+                          colour=discord.Colour.blurple())
+    embed.set_author(name=f"Fund summary · holdings as of {holdings.report_date}")
+    if profile is not None:
+        premium = (f" ({abs(quote.price / profile.nav - 1):.2%} {'above' if quote.price >= profile.nav else 'below'})"
+                   if profile.nav and quote.price is not None else "")
+        lines = [f"Expense ratio **{_percent(profile.expense_ratio)}**",
+                 f"Turnover {_percent(profile.turnover, 0)}",
+                 f"Assets {_billions(profile.total_assets)}",
+                 f"Distribution yield {_percent(profile.distribution_yield)}",
+                 f"NAV {f'${profile.nav:,.2f}' if profile.nav else 'n/a'}{premium}",
+                 " · ".join(f"{name} {f'**{value:.1f}x**' if value else 'n/a'}" for name, value in profile.multiples)]
+        embed.add_field(name="Fund", value="\n".join(lines))
+    elif profile_note:
+        embed.add_field(name="Fund", value=f"❔ {profile_note}")
+    mix = "\n".join(f"{name} {weight:.1%}" for name, weight in summary.shown_asset_mix[:4])
+    embed.add_field(name="Holdings", value=f"{summary.count:,} positions\nTen largest **{summary.top_ten_weight:.1%}**\n"
+                                           f"Net assets {_billions(holdings.net_assets)}\n{mix}")
+    if profile is not None and profile.sectors:
+        embed.add_field(name="Sectors", value="\n".join(f"{name} {weight:.1%}" for name, weight in profile.sectors[:6]))
+    _add_lines(embed, "Largest holdings", [f"`{h.weight:6.2%}` {h.name}" + (f" ({h.ticker})" if h.ticker else "")
+                                           + ("" if h.is_common_stock else f" · {h.asset_type}")
+                                           for h in summary.largest[:10]])
+    embed.set_footer(text=f"{FOOTER} · N-PORT {holdings.accession}")
+    return _fit(embed)
+
+
+def _percent(value: float | None, digits: int = 2) -> str:
+    return "n/a" if value is None else f"{value:.{digits}%}"
+
+
+def _billions(value: float | None) -> str:
+    return "n/a" if value is None else f"${value / 1e9:,.1f}B"
 
 
 # ---- !compare ----------------------------------------------------------------------------------
@@ -673,7 +749,8 @@ def _params_help(model: ValuationModel) -> str:
 
 
 COMMANDS: dict[str, tuple[Callable[[Sources, list[str]], discord.Embed | list[discord.Embed]], str]] = {
-    "!summary": (summary_embed, "`!summary TICKER`\nDCF, P/E, key ratios (EV/EBITDA first), Graham grade and Graham values at a glance."),
+    "!summary": (summary_embed, "`!summary TICKER`\nDCF, P/E, key ratios (EV/EBITDA first), Graham grade and Graham values at a glance. "
+                                "For a fund (ETF): costs, holdings, sectors and largest positions."),
     "!compare": (compare_embed, "`!compare TICKER [TICKER]`\nThe Intelligent Investor's chapter 18 financial summary, "
                                 "side by side: TICKER beside the company closest to it in size in its industry, "
                                 "or beside the second TICKER."),

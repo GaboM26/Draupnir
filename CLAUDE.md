@@ -3,7 +3,7 @@
 Fundamental stock analysis on SEC EDGAR data: pull a company's financial statements,
 normalize them into quarterly figures, and estimate intrinsic value (DCF and P/E models).
 Served to the owner through a small localhost web UI (enter a ticker, see statements, valuations,
-the Graham rating, key ratios with benchmarks, and Graham's chapter-18 financial summary table) and a Discord bot (`!summary`, `!compare`, `!dcf`, `!pe`, `!ratios`, `!explain`, `!graham`, `!email`, `!help`).
+the Graham rating, key ratios with benchmarks, Graham's chapter-18 financial summary table, and for an ETF its fund page) and a Discord bot (`!summary`, `!compare`, `!dcf`, `!pe`, `!ratios`, `!explain`, `!graham`, `!email`, `!help`).
 
 ## Known bugs
 
@@ -100,6 +100,28 @@ default; later phases = per-industry valuation with comparables (peer benchmarks
 market-wide ones on the ratios page). Proposed, not decided: an EV/EBITDA (or EV/EBIT) screen across
 many stocks via SEC's frames API, as the first filter.
 
+ETFs (owner, 2026-12-07): value a fund as the sum of its holdings; stock ETFs first, bond ETFs later
+(yield/duration from N-PORT bonds), international = coverage only; no DCF for ETFs (Bogle expected return
+instead); losses are included in aggregate earnings (index method). Later: a separate screens page (stock
+screens and ETF screens). **Phase 1 landed** (fund page `/fund`, `!summary` fund card): a ticker is a fund
+when SEC's fund list (`company_tickers_mf.json`: trust CIK + series) has it, or when its registrant files
+N-PORT and no 10-K/10-Q (unit trusts SPY, DIA); company pages answer `FundTickerError` and the index
+redirects to `/fund`. Holdings come from the latest NPORT-P (browse-edgar by series id; unit trusts from
+their submissions), parsed by services/nport.py (full list with CUSIP/ISIN, shares, valUSD, pctVal,
+assetCat; no ticker; ~2 months behind); Yahoo `funds_data`/`info` gives category, expense ratio, turnover,
+assets, NAV, yield, sector weights (clients/yahoo.fund_profile). Funds have their own store (storage.Store).
+**Phase 2 (owner, 2026-12-07): the fund's multiples come from Yahoo**, not computed ("saves latency and
+computation"): P/E, P/B, P/S, P/CF of the stock holdings (Morningstar via `funds_data.equity_holdings`, which
+stores their inverses; clients/yahoo._multiple), on the fund page and the `!summary` fund card. Morningstar's
+basis is not published and SPY's P/E (22.2) sits below a trailing look-through estimate (~29-31), so it is
+likely forward-looking; bond funds get none. Not available this way: aggregate earnings/EPS, coverage, EV/EBITDA,
+history (phase 3's P/E model and Bogle return would need it). If those are wanted, the findings: OpenFIGI (key
+`DRAUPNIR_OPENFIGI_API_KEY`, optional; since 2026-12-08 it supplies the tickers of the 25 largest holdings
+when the filer gives none, clients/openfigi.py + services/fund.with_tickers, skipped with a log line when
+unreachable) maps SPY's stocks CUSIP-first then ISIN to 499 of 503 tickers in ~4 s;
+SEC frames are unreliable per holding (missing tag variants, one-class or garbled share counts, EPS stale across
+splits); the reliable route is each holding through the company pipeline in the background.
+
 ### Next steps (in order)
 
 0. **DCF page clarity** (offered 2026-12-04, owner confused NVDA's $3.09T exit-multiple value with the
@@ -137,7 +159,12 @@ GrahamValue's ladder. The module docstring is the spec; "Choice:" comments mark 
 Growth formula (since 2026-12-06, owner): Graham's 1974 value EPS x (8.5 + 2g) x 4.4 / Y on the
 Graham page, `!graham` and `!summary`. EPS = 3-year average, g = past 10-K EPS growth (criterion 5's
 median windows, held 0-20%; none when not measurable), Y = Moody's Aaa yield (FRED series DAAA, clients/fred.py).
-FRED's API needs a free key, `DRAUPNIR_FRED_API_KEY`; without it the page says so and shows no value
+Margin of safety (since 2026-12-07, owner: "as Graham imagined it"; Intelligent Investor ch. 20): earnings
+yield on earning power (average EPS of up to the last 10 fiscal years, at least 7, losses included) minus
+Moody's Aaa yield, the same bar for every company (owner chose Aaa over the company's own cost of debt);
+shown a year and x10 over ten years (Graham's 9% vs 4% -> 50% example), on the Graham page, `!graham` and
+`!summary`. The web page (only, owner) also offers the past 5 years' average EPS (`/graham?margin=past5`); a projection of
+future earnings was tried and removed (owner: not wise on the Graham page). FRED's API needs a free key, `DRAUPNIR_FRED_API_KEY`; without it the page says so and shows no value
 (FRED's keyless CSV download refuses automated requests). Not implemented: NCAV grade, utility/financial
 substitute tests (flagged by SIC), an interest-rate adjustment of the Graham/Serenity Numbers. SEC structured data starts in 2009, so criterion 4 (20-year dividend record) uses Yahoo's
 dividend history by calendar year, falling back to SEC fiscal years when Yahoo has none.
@@ -184,6 +211,7 @@ src/draupnir/
     graham.py            #   Criterion, GrahamCategory, GrahamRating, Outcome (Pass / Fail / Not enough data)
     ratios.py            #   Ratio, RatioGroup, RatioReport
     financial_summary.py #   Figure, FinancialSummary (chapter 18 table rows)
+    fund.py              #   FundId, Holding, FundHoldings, FundProfile, FundSummary
   bot.py                 # Discord bot: chat commands over the same services; answers DRAUPNIR_DISCORD_USERS only
   api/                   # localhost Flask UI + HTTP API: app factory (create_app) + blueprint
     routes.py            #   thin handlers: parse request, call services, render/serialize
@@ -192,21 +220,24 @@ src/draupnir/
   services/              # business logic. Receives data and clients as arguments.
     ingest.py            #   SEC companyfacts JSON -> company row + FinancialRows; to_quarterly. Pure.
     tag_map.csv          #   which SEC tags are loaded, on which statement, under which display name
-    storage.py           #   in-memory company store (fetch on demand, 12 h freshness, LRU); no disk
+    storage.py           #   in-memory company and fund stores (fetch on demand, 12 h freshness, LRU); no disk
     graham.py            #   Graham defensive/enterprising criteria and grade (pure; page /graham)
     industry.py          #   SIC code -> GICS-style sector name (pure)
     share_classes.py     #   several classes of common stock: cover-page counts per class, ticker-class equivalents (pure)
     rendered_reports.py  #   SEC's rendered XBRL pages (R*.htm, FilingSummary.xml): rows, scales, segment sums (pure)
     market.py            #   beta vs SPY and the CAPM cost of equity (pure; prices come in as callables)
+    nport.py             #   SEC Form N-PORT XML -> a fund's holdings (pure)
+    fund.py              #   a fund's holdings summarized: largest, asset mix, countries (pure; page /fund)
     ratios.py            #   key ratios + market-wide benchmarks (Graham, practice) at today's price (pure; page /ratios, bot !ratios)
     financial_summary.py #   Intelligent Investor ch. 18 comparison table, one column per ticker (pure; page /financial_summary)
     valuation/           #   the valuation calculator. Pure: no DB, no network.
       base.py            #     ValuationModel ABC, PriceLookup, ConsensusLookup, consensus_growth
       dcf.py, pe.py      #     concrete models; register new ones in MODELS (valuation/__init__.py)
   clients/               # external services. The only package that does network I/O.
-    sec.py               #   SEC EDGAR: ticker list, submissions + companyfacts JSON, filing files (R pages), rate limit, User-Agent
+    sec.py               #   SEC EDGAR: ticker lists (companies, funds), submissions + companyfacts JSON, filing files (R pages, N-PORT), rate limit, User-Agent
     fred.py              #   FRED API: Moody's Aaa corporate bond yield (Graham's growth formula)
-    yahoo.py             #   Yahoo Finance (yfinance): closes, today's price, dividend history, first trade date, analysts' EPS consensus
+    openfigi.py          #   OpenFIGI: CUSIP/ISIN -> ticker for a fund's largest holdings
+    yahoo.py             #   Yahoo Finance (yfinance): closes, today's price, dividend history, first trade date, analysts' EPS consensus, fund profile
     mail.py              #   SMTP (STARTTLS) for `!email`
   utils/
     helpers.py           # generic helpers with no domain knowledge; only when shared by 2+ modules

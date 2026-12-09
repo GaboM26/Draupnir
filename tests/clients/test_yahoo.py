@@ -47,3 +47,13 @@ def test_long_term_growth_read_when_available(monkeypatch):
 def test_earnings_estimate_failure_is_an_analysis_error(monkeypatch):
     with pytest.raises(AnalysisError, match="unavailable"):
         _consensus(monkeypatch, _Ticker(estimates=ConnectionError("timeout")))
+
+
+def test_fund_multiples_are_inverted_from_yahoos_table():
+
+    table = pd.DataFrame({"SPY": [0.045, 0.2, None, -0.01], "Category Average": [None] * 4},
+                         index=["Price/Earnings", "Price/Book", "Price/Sales", "Price/Cashflow"])
+    assert yahoo._multiple(table, "Price/Earnings") == pytest.approx(22.22, abs=0.01)
+    assert yahoo._multiple(table, "Price/Book") == pytest.approx(5.0)
+    assert yahoo._multiple(table, "Price/Sales") is None and yahoo._multiple(table, "Price/Cashflow") is None
+    assert yahoo._multiple(None, "Price/Earnings") is None

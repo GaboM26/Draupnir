@@ -13,6 +13,9 @@ nav { display: flex; flex-wrap: wrap; gap: 16px; }
 nav a:hover, header .brand:hover { text-decoration: underline; }
 form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin: 16px 0; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9em; }
+fieldset { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--muted); border-radius: 4px; padding: 8px 12px; }
+fieldset label { flex-direction: row; align-items: center; gap: 6px; }
+fieldset input[type=radio] { width: auto; }
 input { font: inherit; padding: 4px 6px; width: 9em; }
 input[type=search] { width: 100%; max-width: 24em; margin-bottom: 12px; }
 button { font: inherit; padding: 5px 14px; }

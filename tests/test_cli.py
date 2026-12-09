@@ -1,6 +1,12 @@
-import pytest
+from datetime import date
 
-from draupnir.cli import build_parser
+import pytest
+import requests
+
+from draupnir.cli import build_parser, load_fund
+from draupnir.clients.sec import FundId
+from draupnir.models.errors import AnalysisError
+from draupnir.models.fund import NportFiling
 
 
 def test_command_required():
@@ -16,3 +22,94 @@ def test_serve_defaults():
 def test_all_defaults():
     args = build_parser().parse_args(["all"])
     assert args.port == 5000 and args.handler.__name__ == "_all"
+
+
+
+class _FakeSec:
+    """SEC client double: N-PORT filings as SecClient.nport_filings orders them."""
+
+    def __init__(self, filings, reports=None):
+        self.filings, self.reports, self.read = filings, reports or {}, []
+
+    def fund_for(self, ticker):
+        return FundId(1, "S1")
+
+    def nport_filings(self, fund):
+        return self.filings
+
+    def filing_file(self, cik, accession, name):
+        from tests.services.test_nport import FILING
+
+        self.read.append(accession)
+        report = self.reports.get(accession, "2026-09-30")
+        return None if report is None else FILING.format(series="Example", report=report)
+
+
+def test_fund_holdings_come_from_the_first_filing_only():
+    sec = _FakeSec([NportFiling(1, "sept", date(2026, 11, 25), "NPORT-P", date(2026, 9, 30)),
+                    NportFiling(1, "june", date(2026, 12, 1), "NPORT-P", date(2026, 6, 30))])
+    holdings = load_fund("etf", sec, ticker_lookup=lambda ids: [None] * len(ids))
+    assert holdings.accession == "sept" and holdings.report_date == date(2026, 9, 30) and sec.read == ["sept"]
+
+
+def test_fund_loads_without_tickers_when_the_lookup_fails():
+    def unreachable(ids):
+        raise requests.ConnectionError("timed out")
+
+    sec = _FakeSec([NportFiling(1, "sept", date(2026, 11, 25), "NPORT-P", date(2026, 9, 30))])
+    holdings = load_fund("etf", sec, ticker_lookup=unreachable)        # the future has no ticker: a lookup is tried
+    assert [h.ticker for h in holdings.holdings] == ["AAPL", None]
+
+
+def test_a_filing_with_no_listed_period_is_read_when_it_could_be_later():
+    sec = _FakeSec([NportFiling(1, "june", date(2026, 8, 28), "NPORT-P", date(2026, 6, 30)),
+                    NportFiling(1, "sept", date(2026, 11, 25), "NPORT-P", None),
+                    NportFiling(1, "march", date(2026, 5, 29), "NPORT-P", None)],
+                   reports={"june": "2026-06-30", "march": "2026-03-31"})
+    holdings = load_fund("etf", sec, ticker_lookup=lambda ids: [None] * len(ids))
+    assert holdings.accession == "sept" and holdings.report_date == date(2026, 9, 30)
+    assert sec.read == ["june", "sept"]                 # march was filed before June ended: not read
+
+
+def test_an_amendment_with_no_listed_period_wins_its_period():
+    sec = _FakeSec([NportFiling(1, "sept", date(2026, 11, 25), "NPORT-P", date(2026, 9, 30)),
+                    NportFiling(1, "sept-a", date(2026, 12, 2), "NPORT-P/A", None)])
+    assert load_fund("etf", sec, ticker_lookup=lambda ids: [None] * len(ids)).accession == "sept-a"
+
+
+def test_only_unlisted_filings_newest_period_wins():
+    sec = _FakeSec([NportFiling(1, "june", date(2026, 12, 1), "NPORT-P", None),
+                    NportFiling(1, "sept", date(2026, 11, 25), "NPORT-P", None)],
+                   reports={"june": "2026-06-30"})
+    assert load_fund("etf", sec, ticker_lookup=lambda ids: [None] * len(ids)).accession == "sept"
+
+
+def test_a_late_filing_of_an_older_period_is_read_and_loses():
+    sec = _FakeSec([NportFiling(1, "sept", date(2026, 11, 25), "NPORT-P", date(2026, 9, 30)),
+                    NportFiling(1, "june-a", date(2026, 12, 3), "NPORT-P/A", None)],
+                   reports={"june-a": "2026-06-30"})
+    holdings = load_fund("etf", sec, ticker_lookup=lambda ids: [None] * len(ids))
+    assert holdings.accession == "sept" and sec.read == ["sept", "june-a"]
+
+
+def test_an_unreadable_filing_is_skipped():
+    sec = _FakeSec([NportFiling(1, "sept", date(2026, 11, 25), "NPORT-P", date(2026, 9, 30)),
+                    NportFiling(1, "broken", date(2026, 12, 3), "NPORT-P/A", None)],
+                   reports={"broken": None})
+    assert load_fund("etf", sec, ticker_lookup=lambda ids: [None] * len(ids)).accession == "sept"
+
+
+def test_no_readable_filing_is_an_error():
+    sec = _FakeSec([NportFiling(1, "broken", date(2026, 11, 25), "NPORT-P", date(2026, 9, 30))],
+                   reports={"broken": None})
+    with pytest.raises(AnalysisError, match="no primary document"):
+        load_fund("etf", sec)
+
+
+def test_an_unreadable_listed_filing_falls_back_to_the_next_listed():
+    sec = _FakeSec([NportFiling(1, "sept-a", date(2026, 12, 3), "NPORT-P/A", date(2026, 9, 30)),
+                    NportFiling(1, "sept", date(2026, 11, 25), "NPORT-P", date(2026, 9, 30)),
+                    NportFiling(1, "old", date(2019, 8, 29), "NPORT-P", None)],
+                   reports={"sept-a": None, "old": "2019-06-30"})
+    holdings = load_fund("etf", sec, ticker_lookup=lambda ids: [None] * len(ids))
+    assert holdings.accession == "sept" and sec.read == ["sept-a", "sept"]

@@ -73,6 +73,36 @@ chapters 14 and 15), applied to the latest fiscal year loaded. Each criterion is
 </section>
 {% endwith %}
 
+{% with ms = rating.margin_of_safety %}{% if ms %}
+<section id="margin-of-safety">
+  <h2>Margin of safety</h2>
+  <p>Graham's measure of the margin of safety: the earning power on the price paid, above the going rate for
+    high-grade bonds (today's Moody's Aaa yield, the same bar for every company). His example: 9% earned on the price
+    against 4% on bonds leaves 5 points a year, about 50% of the price over ten years, "sufficient to provide a very
+    real margin of safety" (<cite>The Intelligent Investor</cite>, ch. 20). Graham judged earning power on the
+    record of 7&ndash;10 years.</p>
+  <form method="get" action="{{ url_for('main.graham_rating') }}#margin-of-safety" class="options">
+    <input type="hidden" name="ticker" value="{{ ticker }}">
+    <fieldset>
+      <legend>Earning power</legend>
+      <label><input type="radio" name="margin" value="past10" {{ 'checked' if ms.basis == 'past10' }}> Past 10 years' average EPS (Graham)</label>
+      <label><input type="radio" name="margin" value="past5" {{ 'checked' if ms.basis == 'past5' }}> Past 5 years' average EPS</label>
+    </fieldset>
+    <button type="submit">Recalculate</button>
+  </form>
+  <p>
+    {% if ms.margin is not none %}
+    <strong>{{ '%+.2f'|format(ms.margin * 100) }} points a year</strong>
+    ({{ '%+.0f'|format(ms.ten_year_margin * 100) }}% of the price over ten years):
+    {{ 'earning power is above the bond rate' if ms.margin > 0 else 'bonds earn more than the stock\'s earning power: no margin of safety' }}.
+    <br><span class="formula">{{ '%.2f'|format(ms.earnings_yield * 100) }}% earnings yield
+      = {{ '%.2f'|format(ms.earning_power) }} ({{ ms.basis_text }}) / ${{ '%.2f'|format(ms.price) }} (price)</span>
+    <br><span class="formula">− {{ '%.2f'|format(ms.bond_yield * 100) }}% (Moody's Aaa yield, {{ ms.bond_date }})</span>
+    {% else %}not measurable: {{ ms.reason }}{% endif %}
+  </p>
+</section>
+{% endif %}{% endwith %}
+
 <h2>Notes</h2>
 <ul>
   {% for note in rating.notes %}<li>{{ note }}</li>{% endfor %}

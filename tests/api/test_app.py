@@ -310,6 +310,26 @@ def test_graham_page_margin_of_safety_options():
     assert other.status_code == 404 and b"basis must be one of past10, past5" in other.data
 
 
+def _graham_page(quote, financials=None, warrant_price=None):
+    from tests.services.test_graham import AAA, _company
+
+    rows = _company() if financials is None else financials
+    app = create_app(storage.CompanyStore(lambda ticker: (COMPANY, rows)), price=lambda ticker, day: 50.0,
+                     quote=lambda ticker: (quote, date(2026, 12, 2)), listing=lambda ticker: ListingHistory(date(1990, 3, 1), {}),
+                     tickers=lambda: [], aaa_yield=AAA, warrant_price=warrant_price)
+    return " ".join(app.test_client().get("/graham?ticker=abc").data.decode().split())
+
+
+def test_graham_page_target_price_above_at_and_with_warrants():
+    from tests.services.test_graham import _company, _listed, _with_warrants
+
+    assert "Today's price is 28.2% above it." in _graham_page(50.0)                  # 50 vs 39
+    assert "Today's price is at it." in _graham_page(39.0)
+    page = _graham_page(24.50, _with_warrants(_company()), _listed())               # adjusted 43.30 = 24.50 + 18.80
+    assert "Today's warrant-adjusted price is 11.0% above it." in page
+    assert "As a quoted price: $20.20 (less $18.80 of warrants per share)." in page
+
+
 from draupnir.models.errors import FundTickerError
 from draupnir.models.fund import FundHoldings, FundProfile, Holding
 

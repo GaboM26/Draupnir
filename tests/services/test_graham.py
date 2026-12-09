@@ -1,11 +1,12 @@
 import math
+from dataclasses import replace
 from datetime import date
 
 import pandas as pd
 import pytest
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.graham import ListingHistory, Outcome
+from draupnir.models.graham import ListingHistory, MarginOfSafety, Outcome
 from draupnir.services import graham
 
 M = 1_000_000
@@ -297,3 +298,21 @@ def test_margin_of_safety_on_five_years():
 
     with pytest.raises(AnalysisError, match="basis must be one of"):
         margin("projected")
+
+
+def test_target_price_leaves_grahams_margin_of_safety():
+    margin = graham.rate("abc", "ABC CORP", 3571, _company(), lambda t: (30.0, date(2026, 12, 2)),
+                         aaa_yield=AAA).margin_of_safety
+    assert margin.target_price == pytest.approx(39.0) and margin.target_pe == pytest.approx(10.0)  # 3.9 / (5% + 5%)
+    at_target = replace(margin, price=margin.target_price)
+    assert at_target.margin == pytest.approx(MarginOfSafety.TARGET_MARGIN)
+    assert replace(margin, earning_power=-1.0).target_price is None
+    assert replace(margin, bond_yield=None).target_price is None and replace(margin, bond_yield=None).target_pe is None
+
+
+def test_target_price_needs_no_price_today():
+    def no_price(t):
+        raise AnalysisError("no quote")
+
+    margin = graham.rate("abc", "ABC CORP", 3571, _company(), no_price, aaa_yield=AAA).margin_of_safety
+    assert margin.margin is None and margin.reason == "No price today." and margin.target_price == pytest.approx(39.0)

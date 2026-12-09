@@ -105,9 +105,15 @@ chapters 14 and 15), applied to the latest fiscal year loaded. Each criterion is
     <strong>Price for Graham's margin of safety: ${{ '%.2f'|format(ms.target_price) }}</strong>
     (P/E {{ '%.1f'|format(ms.target_pe) }} on earning power), the highest price that leaves
     {{ '%.0f'|format(ms.TARGET_MARGIN * 100) }} points a year above the bond rate, about
-    {{ '%.0f'|format(ms.TARGET_MARGIN * 1000) }}% of the price over ten years, as in his example.
-    {% if ms.price %}Today's price is {{ '%.1f'|format((1 - ms.price / ms.target_price)|abs * 100) }}%
-    {{ 'below' if ms.price <= ms.target_price else 'above' }} it.{% endif %}
+    {{ '%.0f'|format(ms.TARGET_MARGIN * 10 * 100) }}% of the price over ten years, as in his example.
+    {% with w = rating.warrants if rating.warrants and rating.warrants.adjusted_price is not none else none %}
+    {% if ms.price %}{% with gap = 1 - ms.price / ms.target_price %}
+    Today's {% if w %}warrant-adjusted {% endif %}price
+    {% if '%.1f'|format(gap|abs * 100) == '0.0' %}is at it.{% else %}is {{ '%.1f'|format(gap|abs * 100) }}%
+    {{ 'below' if gap > 0 else 'above' }} it.{% endif %}{% endwith %}{% endif %}
+    {% if w %}As a quoted price: ${{ '%.2f'|format(ms.target_price - w.per_share) }}
+    (less ${{ '%.2f'|format(w.per_share) }} of warrants per share).{% endif %}
+    {% endwith %}
     <br><span class="formula">${{ '%.2f'|format(ms.target_price) }} = {{ '%.2f'|format(ms.earning_power) }}
       / ({{ '%.2f'|format(ms.bond_yield * 100) }}% + {{ '%.0f'|format(ms.TARGET_MARGIN * 100) }}%)</span>
   </p>

@@ -537,15 +537,15 @@ def _margin_of_safety(eps: dict[int, float], t: int, aaa_yield: AaaYieldLookup |
     if earning_power is None:
         reason = (f"Earning power needs EPS for at least {fewest} of the fiscal years FY{t - span + 1}-FY{t}; "
                   f"{len(reported)} reported.")
-    elif not price:
-        reason = "No price today."
     elif aaa_yield is None:
         reason = "No Aaa bond yield on this server."
     else:
         try:
-            bond_yield, bond_date = aaa_yield()
+            bond_yield, bond_date = aaa_yield()      # also without a price: the target price needs only this
         except AnalysisError as exc:
             reason = str(exc)
+        if not reason and not price:
+            reason = "No price today."
     return MarginOfSafety(earning_power, described, price, bond_yield, bond_date, reason, basis)
 
 

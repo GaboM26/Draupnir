@@ -125,6 +125,8 @@ class MarginOfSafety:
     reason: str = ""                # why there is no margin; "" when there is one
     basis: str = "past10"           # services.graham.EARNING_POWER_WINDOWS: past10 or past5
 
+    TARGET_MARGIN = 0.05            # not a field: Graham's example, 5 points a year (about 50% over ten years)
+
     @property
     def earnings_yield(self) -> float | None:
         if self.earning_power is None or not self.price:
@@ -141,8 +143,6 @@ class MarginOfSafety:
     @property
     def ten_year_margin(self) -> float | None:
         return None if self.margin is None else 10 * self.margin
-
-    TARGET_MARGIN = 0.05            # Graham's example: 5 points a year, about 50% of the price over ten years
 
     @property
     def target_price(self) -> float | None:

@@ -100,6 +100,18 @@ chapters 14 and 15), applied to the latest fiscal year loaded. Each criterion is
     <br><span class="formula">− {{ '%.2f'|format(ms.bond_yield * 100) }}% (Moody's Aaa yield, {{ ms.bond_date }})</span>
     {% else %}not measurable: {{ ms.reason }}{% endif %}
   </p>
+  {% if ms.target_price is not none %}
+  <p id="margin-target-price">
+    <strong>Price for Graham's margin of safety: ${{ '%.2f'|format(ms.target_price) }}</strong>
+    (P/E {{ '%.1f'|format(ms.target_pe) }} on earning power), the highest price that leaves
+    {{ '%.0f'|format(ms.TARGET_MARGIN * 100) }} points a year above the bond rate, about
+    {{ '%.0f'|format(ms.TARGET_MARGIN * 1000) }}% of the price over ten years, as in his example.
+    {% if ms.price %}Today's price is {{ '%.1f'|format((1 - ms.price / ms.target_price)|abs * 100) }}%
+    {{ 'below' if ms.price <= ms.target_price else 'above' }} it.{% endif %}
+    <br><span class="formula">${{ '%.2f'|format(ms.target_price) }} = {{ '%.2f'|format(ms.earning_power) }}
+      / ({{ '%.2f'|format(ms.bond_yield * 100) }}% + {{ '%.0f'|format(ms.TARGET_MARGIN * 100) }}%)</span>
+  </p>
+  {% endif %}
 </section>
 {% endif %}{% endwith %}
 

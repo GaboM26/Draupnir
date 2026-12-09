@@ -52,6 +52,8 @@ rate for bonds, the same bar for every company (whether or not it has bonds of i
                   offers the last 5 fiscal years (all 5 reported). Past earnings only: no projection.
   margin a year   earning power / price - Y   (Y = Moody's Aaa yield, as above)
   over ten years  10 x the margin a year, a share of the price paid (Graham: 9% vs 4% -> about 50%)
+  target price    earning power / (Y + 5%): the highest price leaving Graham's example margin of 5 points a
+                  year (about 50% over ten years). Choice: his example as the bar, the same for every company.
 
 Per share: book value = stockholders' equity / shares outstanding; tangible book value = (equity -
 goodwill - other intangibles) / shares outstanding; all from the year-t balance sheet.

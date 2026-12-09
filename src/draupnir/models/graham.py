@@ -142,6 +142,21 @@ class MarginOfSafety:
     def ten_year_margin(self) -> float | None:
         return None if self.margin is None else 10 * self.margin
 
+    TARGET_MARGIN = 0.05            # Graham's example: 5 points a year, about 50% of the price over ten years
+
+    @property
+    def target_price(self) -> float | None:
+        """The highest price that still leaves Graham's margin a year (TARGET_MARGIN):
+        earning power / (bond yield + TARGET_MARGIN). None without positive earning power or a bond yield."""
+        if self.earning_power is None or self.earning_power <= 0 or self.bond_yield is None:
+            return None
+        return self.earning_power / (self.bond_yield + self.TARGET_MARGIN)
+
+    @property
+    def target_pe(self) -> float | None:
+        """The P/E on earning power at the target price: 1 / (bond yield + TARGET_MARGIN)."""
+        return None if self.target_price is None else 1 / (self.bond_yield + self.TARGET_MARGIN)
+
 
 @dataclass(frozen=True)
 class WarrantAdjustment:

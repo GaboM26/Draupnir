@@ -39,6 +39,20 @@ class Holding:
     weight: float               # fraction of the fund's net assets (0.07 = 7%); negative for short positions
     asset_category: str         # N-PORT code: EC common stock, DBT debt, STIV short-term vehicle, DE equity derivative...
     country: str | None
+    issuer_category: str | None = None   # N-PORT code: UST Treasury, USGA agency, CORP corporate, MUN municipal...
+    maturity: date | None = None         # debt only
+    coupon: float | None = None          # debt only: annual rate, fraction (0.0175 = 1.75%)
+    in_default: bool = False             # debt only
+
+    @property
+    def is_debt(self) -> bool:
+        """Debt by category, or any position with a maturity (Treasury bills are often filed as short-term vehicles)."""
+        return self.asset_category in DEBT_CATEGORIES or self.maturity is not None
+
+    @property
+    def is_pooled_debt(self) -> bool:
+        """Mortgage- and asset-backed securities: pools that repay principal along the way."""
+        return self.asset_category.startswith("ABS-")
 
     @property
     def is_common_stock(self) -> bool:
@@ -67,6 +81,8 @@ class FundHoldings:
     holdings: tuple[Holding, ...]
     accession: str
     filed: date | None = None
+    dv01: float | None = None   # the fund's own interest-rate risk: change in value (USD) for a 0.01-point rise in
+                                # rates at every maturity, all currencies; reported when debt is 25%+ of net assets
 
 
 ASSET_CATEGORIES = {  # N-PORT item C.4 codes
@@ -76,6 +92,15 @@ ASSET_CATEGORIES = {  # N-PORT item C.4 codes
     "ABS-O": "Other asset-backed securities", "COMM": "Commodity", "RE": "Real estate", "SN": "Structured note",
     "DCO": "Commodity derivative", "DCR": "Credit derivative", "DE": "Equity derivative",
     "DFE": "Currency derivative", "DIR": "Interest rate derivative", "DO": "Other derivative",
+}
+
+
+DEBT_CATEGORIES = frozenset({"DBT", "LON", "RA", "SN", "ABS-MBS", "ABS-ASBS", "ABS-CBDO", "ABS-O"})
+
+ISSUER_CATEGORIES = {  # N-PORT item C.5 codes
+    "UST": "US Treasury", "USGA": "US government agency", "USGSE": "US government-sponsored entity",
+    "CORP": "Corporate", "MUN": "Municipal", "NUSS": "Non-US sovereign", "RF": "Registered fund",
+    "PF": "Private fund", "OTHER": "Other",
 }
 
 
@@ -100,6 +125,8 @@ class FundProfile:
     pb: float | None = None
     ps: float | None = None
     pcf: float | None = None
+    credit_quality: tuple[tuple[str, float], ...] = ()   # (rating, fraction of bond holdings), AAA first
+    us_government: float | None = None      # fraction of bond holdings issued or backed by the US government
 
     @property
     def multiples(self) -> tuple[tuple[str, float | None], ...]:
@@ -126,3 +153,30 @@ class FundSummary:
     @property
     def shown_countries(self) -> tuple[tuple[str, float], ...]:
         return tuple(item for item in self.countries if abs(item[1]) >= self.SHOWN)
+
+
+# What a fund is, for what Draupnir can say about it
+STOCK_FUND, BOND_FUND, OTHER_FUND = "stock", "bond", "other"
+
+
+@dataclass(frozen=True)
+class BondSummary:
+    """A bond fund's debt holdings summarized (services/bonds.py). Yields and maturities treat every bond as held to
+    its stated maturity, with no calls; mortgage- and asset-backed pools are left out of the yield."""
+
+    debt_weight: float                      # fraction of net assets in debt
+    yield_to_maturity: float | None         # value-weighted over the bonds that could be priced (no pools)
+    priced_weight: float                    # fraction of net assets those bonds are
+    average_coupon: float | None            # value-weighted, bonds with a coupon
+    average_maturity: float | None          # years, value-weighted, bonds with a maturity date
+    duration: float | None                  # modified duration, years: % price change for a 1-point rate move
+    duration_source: str | None             # "fund" (its own N-PORT DV01) or "holdings" (computed bond by bond)
+    maturities: tuple[tuple[str, float], ...]   # (years-to-maturity bucket, fraction of net assets), shortest first
+    issuers: tuple[tuple[str, float], ...]      # (issuer type, fraction of net assets) of the debt, largest first
+    in_default: float                       # fraction of net assets in debt in default
+
+    def expected_return(self, expense_ratio: float | None) -> float | None:
+        """Bogle's expected return for bonds: the starting yield, less the fund's costs."""
+        if self.yield_to_maturity is None:
+            return None
+        return self.yield_to_maturity - (expense_ratio or 0.0)

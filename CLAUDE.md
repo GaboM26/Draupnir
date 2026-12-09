@@ -121,6 +121,17 @@ when the filer gives none, clients/openfigi.py + services/fund.with_tickers, ski
 unreachable) maps SPY's stocks CUSIP-first then ISIN to 499 of 503 tickers in ~4 s;
 SEC frames are unreliable per holding (missing tag variants, one-class or garbled share counts, EPS stale across
 splits); the reliable route is each holding through the company pipeline in the background.
+**Bond funds and unsupported funds (owner, 2026-12-09):** services/fund.kind sorts a fund into stock, bond or
+other: other when Yahoo's category is commodities, digital assets, "Trading--" (leveraged/inverse) or allocation,
+or when it has no N-PORT (commodity and crypto trusts: GLD, IBIT file 10-Ks under SIC 6221 and Yahoo calls them
+ETFs; company pages send them to `/fund`); else stock or bond by which is most of net assets (Treasury bills filed
+as short-term vehicles count as debt by their maturity). Bond funds (services/bonds.py, from N-PORT debtSec):
+yield to maturity bond by bond from value / principal plus accrued interest, held to stated maturity, no calls,
+mortgage/asset-backed pools left out (some filers report their original principal: BND's priced at 8-10%);
+duration = the fund's own N-PORT DV01 (|DV01| x 10,000 / net assets; filers differ on its sign; HYG's reads
+1.7 vs ~3 published) else computed; Bogle expected return = yield - expense ratio; maturities, issuer types,
+default share; credit quality from Yahoo (N-PORT has no ratings). BND 2026-09-30: YTM 5.4%, duration 5.5.
+Other funds: a "Not supported" flag with price, NAV, costs and beta only (page and `!summary` card).
 
 ### Next steps (in order)
 
@@ -227,7 +238,8 @@ src/draupnir/
     rendered_reports.py  #   SEC's rendered XBRL pages (R*.htm, FilingSummary.xml): rows, scales, segment sums (pure)
     market.py            #   beta vs SPY and the CAPM cost of equity (pure; prices come in as callables)
     nport.py             #   SEC Form N-PORT XML -> a fund's holdings (pure)
-    fund.py              #   a fund's holdings summarized: largest, asset mix, countries (pure; page /fund)
+    fund.py              #   a fund's holdings summarized: largest, asset mix, countries; stock/bond/other kind (pure; page /fund)
+    bonds.py             #   a bond fund's yield to maturity, duration, maturities, issuers (pure)
     ratios.py            #   key ratios + market-wide benchmarks (Graham, practice) at today's price (pure; page /ratios, bot !ratios)
     financial_summary.py #   Intelligent Investor ch. 18 comparison table, one column per ticker (pure; page /financial_summary)
     valuation/           #   the valuation calculator. Pure: no DB, no network.

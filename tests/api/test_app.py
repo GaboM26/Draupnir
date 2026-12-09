@@ -317,12 +317,40 @@ FUND = FundHoldings("Example 500 ETF", date(2026, 9, 30), 1000.0, (
 ), "0000-26-1", date(2026, 11, 25))
 
 
+BOND_FUND = FundHoldings("Example Bond ETF", date(2026, 9, 30), 1000.0, (
+    Holding("United States Treasury", "US Treasury N/B", "91282CAA9", None, None, 600.0, "PA", 600.0, 0.6, "DBT", "US",
+            "UST", date(2031, 9, 30), 0.04),
+    Holding("Example Corp", "Example Corp 2028", "000000AA1", None, None, 380.0, "PA", 380.0, 0.38, "DBT", "US",
+            "CORP", date(2028, 3, 31), 0.06),
+), "0000-26-2", date(2026, 11, 25), dv01=-0.5)
+FUND_PROFILES = {
+    "etf": FundProfile("Example 500 ETF", "Large Blend", "Example", 0.0009, 0.03, 2e9, 100.0, 0.012, 22.1,
+                       (("Information Technology", 0.35),), pb=4.9, ps=3.4),
+    "bond": FundProfile("Example Bond ETF", "Intermediate Core Bond", "Example", 0.0003, nav=100.0, pe=15.0,
+                        credit_quality=(("AAA", 0.6), ("BBB", 0.4)), us_government=0.6),
+    "gld": FundProfile("Example Gold Trust", "Commodities Focused", "Example", 0.004, nav=100.0),
+}
+
+
+def _capm_inputs():
+    from draupnir.models.valuation import Beta, CapmInputs
+
+    return CapmInputs(Beta(0.12, 0.41, 60, date(2021, 12, 31), date(2026, 12, 4), "SPY"), 0.045, date(2026, 12, 4))
+
+
+CAPM = _capm_inputs()
+
+
 @pytest.fixture
 def fund_client():
     def fetch(ticker):
         raise FundTickerError(ticker) if ticker == "etf" else AnalysisError(f"{ticker.upper()} is not in SEC's ticker list.")
 
     def fund(ticker):
+        if ticker == "bond":
+            return BOND_FUND
+        if ticker == "gld":
+            return None
         if ticker != "etf":
             raise AnalysisError(f"{ticker.upper()} is not a fund SEC lists.")
         return FUND
@@ -330,9 +358,7 @@ def fund_client():
     app = create_app(storage.CompanyStore(fetch), price=lambda ticker, day: 50.0,
                      quote=lambda ticker: (101.0, date(2026, 12, 4)), listing=lambda ticker: None,
                      tickers=lambda: [], funds=storage.Store(fund),
-                     fund_profile=lambda ticker: FundProfile("Example 500 ETF", "Large Blend", "Example", 0.0009,
-                                                             0.03, 2e9, 100.0, 0.012, 22.1, (("Information Technology", 0.35),),
-                                                             pb=4.9, ps=3.4))
+                     fund_profile=lambda ticker: FUND_PROFILES[ticker], capm=lambda ticker, day: CAPM)
     return app.test_client()
 
 
@@ -345,6 +371,25 @@ def test_fund_page(fund_client):
         assert text in page.data, text
     missing = fund_client.get("/fund?ticker=abc")
     assert missing.status_code == 404 and b"ABC is not a fund SEC lists" in missing.data
+
+
+def test_bond_fund_page(fund_client):
+    page = fund_client.get("/fund?ticker=bond").data.decode()
+    for text in ("Example Bond ETF (BOND)", "Yield to maturity", "over the 98.0% of net assets", "Expected return (Bogle)",
+                 "5.0 years", "own interest-rate risk (DV01)", "Credit quality", "BBB", "3-5 years", "US Treasury",
+                 "Beta</dt><dd>0.12", "4.000%", "2031-09-30"):
+        assert text in page, text
+    assert "<h3>Sectors" not in page and "Holdings' multiples" not in page and "Not supported" not in page
+
+
+def test_unsupported_fund_page_gives_basic_information(fund_client):
+    page = fund_client.get("/fund?ticker=gld")
+    body = page.data.decode()
+    assert page.status_code == 200
+    for text in ("Example Gold Trust (GLD)", "Not supported", "commodity or a crypto asset", "$101.00",
+                 "0.40% a year", "Beta</dt><dd>0.12"):
+        assert text in body, text
+    assert "Largest holdings" not in body and "Yield to maturity" not in body
 
 
 def test_fund_ticker_on_company_pages(fund_client):

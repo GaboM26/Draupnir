@@ -48,3 +48,20 @@ def test_tickers_are_filled_for_the_largest_positions_without_one():
     assert [h.ticker for h in filled.holdings] == ["SMAL", "AAPL", "FILD", None, None]
     only_filed = FundHoldings("Example", date(2026, 9, 30), 1000.0, holdings.holdings[2:3], "0000-26-1")
     assert fund.with_tickers(only_filed, lookup) is only_filed and len(asked) == 1     # nothing to look up
+
+
+def test_kind_follows_category_then_the_majority_of_holdings():
+    from draupnir.models.fund import BOND_FUND, OTHER_FUND, STOCK_FUND
+
+    def fund_of(*positions):
+        return FundHoldings("F", date(2026, 9, 30), 1000.0, positions, "a")
+
+    stocks = fund_of(holding("A", 0.9), holding("Cash", 0.1, "STIV"))
+    bills = fund_of(Holding("T-bill", "T-bill", None, None, None, 1.0, "PA", 1.0, 0.95, "STIV", "US",
+                            maturity=date(2026, 11, 1), coupon=0.0))
+    assert fund.kind(stocks, "Large Blend") == STOCK_FUND and fund.kind(stocks, None) == STOCK_FUND
+    assert fund.kind(bills, "Ultrashort Bond") == BOND_FUND           # Treasury bills filed as short-term vehicles
+    assert fund.kind(fund_of(holding("A", 0.4), holding("B", 0.6, "EP")), None) == OTHER_FUND
+    assert fund.kind(bills, "Commodities Broad Basket") == OTHER_FUND
+    assert fund.kind(stocks, "Trading--Leveraged Equity") == OTHER_FUND
+    assert fund.kind(None, None) == OTHER_FUND                         # a trust with no holdings report

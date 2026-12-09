@@ -58,7 +58,7 @@ def test_fund_loads_without_tickers_when_the_lookup_fails():
 
     sec = _FakeSec([NportFiling(1, "sept", date(2026, 11, 25), "NPORT-P", date(2026, 9, 30))])
     holdings = load_fund("etf", sec, ticker_lookup=unreachable)        # the future has no ticker: a lookup is tried
-    assert [h.ticker for h in holdings.holdings] == ["AAPL", None]
+    assert [h.ticker for h in holdings.holdings] == ["AAPL", None, None]
 
 
 def test_a_filing_with_no_listed_period_is_read_when_it_could_be_later():
@@ -113,3 +113,38 @@ def test_an_unreadable_listed_filing_falls_back_to_the_next_listed():
                    reports={"sept-a": None, "old": "2019-06-30"})
     holdings = load_fund("etf", sec, ticker_lookup=lambda ids: [None] * len(ids))
     assert holdings.accession == "sept" and sec.read == ["sept-a", "sept"]
+
+
+class _TrustSec:
+    """SEC client double for a registrant that is not on the fund list: a commodity trust unless `sic` says otherwise."""
+
+    def __init__(self, sic="6221"):
+        self.sic = sic
+
+    def listed_fund(self, ticker):
+        return None
+
+    def fund_for(self, ticker):
+        return None
+
+    def cik_for(self, ticker):
+        return 7
+
+    def submissions(self, cik):
+        return {"sic": self.sic, "filings": {"recent": {"form": ["10-K", "10-Q"]}}}
+
+
+def test_commodity_trust_is_a_fund_with_no_holdings_report(monkeypatch):
+    from draupnir.cli import load_company
+    from draupnir.clients import yahoo
+    from draupnir.models.errors import FundTickerError
+
+    monkeypatch.setattr(yahoo, "quote_type", lambda ticker: "ETF")
+    assert load_fund("gld", _TrustSec()) is None
+    with pytest.raises(FundTickerError):
+        load_company("gld", _TrustSec())
+    monkeypatch.setattr(yahoo, "quote_type", lambda ticker: "EQUITY")     # a broker under the same code
+    with pytest.raises(AnalysisError, match="not a fund SEC lists"):
+        load_fund("abc", _TrustSec())
+    with pytest.raises(AnalysisError, match="not a fund SEC lists"):
+        load_fund("abc", _TrustSec(sic="3571"))

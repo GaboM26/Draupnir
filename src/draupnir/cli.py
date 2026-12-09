@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime
 import pandas as pd
 import requests
 
-from draupnir.clients.sec import SecClient, files_nport
+from draupnir.clients.sec import SecClient, commodity_pool_code, files_nport
 from draupnir.config import Settings, load_settings
 from draupnir.models.errors import AnalysisError, FundTickerError
 from draupnir.models.fund import FundHoldings, NportFiling
@@ -31,7 +31,7 @@ def load_company(ticker: str, sec: SecClient) -> tuple[dict, pd.DataFrame]:
     if cik is None:
         raise AnalysisError(f"{ticker.upper()} is not in SEC's ticker list.")
     submissions = sec.submissions(cik)
-    if files_nport(submissions):
+    if files_nport(submissions) or _exchange_traded_trust(ticker, submissions):
         raise FundTickerError(ticker)
     company, financials = ingest.parse_company(submissions, sec.company_facts(cik), ingest.load_tag_map(),
                                                ticker, yahoo.splits(ticker),
@@ -42,15 +42,31 @@ def load_company(ticker: str, sec: SecClient) -> tuple[dict, pd.DataFrame]:
     return company, financials
 
 
-def load_fund(ticker: str, sec: SecClient, ticker_lookup: fund.TickerLookup | None = None) -> FundHoldings:
+def _exchange_traded_trust(ticker: str, submissions: dict) -> bool:
+    """A commodity or crypto trust (GLD, IBIT): files 10-Ks under the commodity-pool code and trades as an ETF."""
+    from draupnir.clients import yahoo
+
+    if not commodity_pool_code(submissions):
+        return False
+    try:
+        return yahoo.quote_type(ticker) == "ETF"
+    except AnalysisError as exc:
+        log.warning("%s: files under the commodity-pool code; taken as a company (%s)", ticker, exc)
+        return False
+
+
+def load_fund(ticker: str, sec: SecClient, ticker_lookup: fund.TickerLookup | None = None) -> FundHoldings | None:
     """A fund's (ETF's) holdings from its public N-PORT filing for the latest report period (the newest
     filed among equal ones, so an amendment wins; see SecClient.nport_filings). Filings whose period SEC's
     index does not list are read too when they could report a later period (filed after the best one ended);
     their own XML gives the period.
     Tickers the filer left out are looked up for the largest positions (OpenFIGI); when that fails the
-    holdings are kept without them."""
+    holdings are kept without them. None for a commodity or crypto trust, which files no N-PORT."""
     fund_id = sec.fund_for(ticker)
     if fund_id is None:
+        cik = sec.cik_for(ticker)
+        if cik is not None and _exchange_traded_trust(ticker, sec.submissions(cik)):
+            return None
         raise AnalysisError(f"{ticker.upper()} is not a fund SEC lists.")
     filings = sec.nport_filings(fund_id)
     if not filings:
@@ -112,7 +128,7 @@ class _Services:
     """What the web UI and the bot share: SEC, the company and fund stores, the industry medians and the Aaa yield."""
     sec: SecClient
     store: storage.CompanyStore
-    funds: storage.Store[FundHoldings]
+    funds: storage.Store[FundHoldings | None]
     industry: peers.IndustryMedians
     aaa_yield: graham.AaaYieldLookup
 

@@ -5,7 +5,7 @@
     !ratios TICKER [graham]
     !explain TICKER RATIO [graham]          e.g. !explain ko peg
     !graham TICKER
-    !summary TICKER                         a fund (ETF) gets its fund card: costs, holdings, sectors
+    !summary TICKER                         a fund (ETF) gets its fund card: costs, holdings, sectors or bonds
     !compare TICKER [TICKER]                The Intelligent Investor's chapter 18 table, side by side
     !email TICKER [ADDRESS]                 all of the above for TICKER as one email (default: DRAUPNIR_EMAIL_TO)
     !help
@@ -27,13 +27,13 @@ import discord
 
 from draupnir.api import FundProfileLookup, IndustryCompanies, ListingLookup
 from draupnir.models.errors import AnalysisError, FundTickerError
-from draupnir.models.fund import FundHoldings
+from draupnir.models.fund import BOND_FUND, OTHER_FUND, STOCK_FUND, FundHoldings
 from draupnir.models.ratios import LOADING, NUMBER, PERCENT, READY, USD, IndustryComparison
 from draupnir.models import financial_summary as fs
 from draupnir.models.graham import (Criterion, GrahamCategory, GrahamRating, GrowthValue, MarginOfSafety, Outcome,
                                    WarrantAdjustment)
 from draupnir.models.valuation import PERCENT, CapmInputs, EpsConsensus, Step, ValuationResult, verdict
-from draupnir.services import financial_summary, fund, graham, peers, ratios, storage
+from draupnir.services import bonds, financial_summary, fund, graham, peers, ratios, storage
 from draupnir.services.valuation import CapmLookup, ConsensusLookup, MODELS, PriceLookup, QuoteLookup, ValuationModel
 
 log = logging.getLogger(__name__)
@@ -68,7 +68,7 @@ class Sources:
     capm: CapmLookup | None = None             # beta and risk-free rate: the DCF's default discount rate
     send_email: Callable[[str, str, str, str | None], None] | None = None   # (subject, text, html, to or None = default); AnalysisError on failure
     aaa_yield: graham.AaaYieldLookup | None = None   # Moody's Aaa yield: the Graham growth formula's Y
-    funds: storage.Store[FundHoldings] | None = None  # funds' (ETFs') N-PORT holdings
+    funds: storage.Store[FundHoldings | None] | None = None  # funds' (ETFs') N-PORT holdings
     fund_profile: FundProfileLookup | None = None     # Yahoo's profile of a fund
 
 
@@ -462,42 +462,78 @@ def summary_embed(sources: Sources, args: list[str]) -> discord.Embed:
 
 
 def fund_embed(sources: Sources, ticker: str) -> discord.Embed:
-    """A fund's card: costs and profile (Yahoo), positions, asset mix and largest holdings (N-PORT), sectors."""
+    """A fund's card: costs and profile (Yahoo), beta, positions, asset mix and largest holdings (N-PORT), and
+    sectors for a stock fund or yield, duration and maturities for a bond fund. Any other fund is flagged as not
+    supported, with its price, profile and beta."""
     if sources.funds is None:
         raise AnalysisError("No fund data on this bot.")
-    summary = fund.summarize(sources.funds.get(ticker))
-    holdings = summary.holdings
+    holdings = sources.funds.get(ticker)
     profile, profile_note = None, None
     if sources.fund_profile is not None:
         try:
             profile = sources.fund_profile(ticker)
         except AnalysisError as exc:
             profile_note = str(exc)
+    kind = fund.kind(holdings, profile.category if profile else None)
     quote = _quote(sources, ticker)
     about = " · ".join(part for part in (profile.category, profile.family) if part) if profile else ""
-    embed = discord.Embed(title=f"{(profile.name if profile and profile.name else None) or holdings.fund_name} ({ticker.upper()})",
+    name = (profile.name if profile and profile.name else None) or (holdings.fund_name if holdings else ticker.upper())
+    embed = discord.Embed(title=f"{name} ({ticker.upper()})",
                           description=(f"-# {about}\n" if about else "") + f"Price today: {quote.text}",
-                          colour=discord.Colour.blurple())
-    embed.set_author(name=f"Fund summary · holdings as of {holdings.report_date}")
+                          colour=discord.Colour.blurple() if kind != OTHER_FUND else discord.Colour.light_grey())
+    embed.set_author(name=f"Fund summary · holdings as of {holdings.report_date}" if kind != OTHER_FUND
+                     else "Fund summary · not supported")
+    if kind == OTHER_FUND:
+        why = ("holds a commodity or crypto asset directly" if holdings is None
+               else f"is in the {profile.category} category" if profile and profile.category
+               else "is neither mostly stocks nor mostly bonds")
+        embed.add_field(name="⚠️ Not supported", inline=False,
+                        value=f"Draupnir analyzes stock and bond funds; this one {why}. Basic information only.")
     if profile is not None:
         premium = (f" ({abs(quote.price / profile.nav - 1):.2%} {'above' if quote.price >= profile.nav else 'below'})"
                    if profile.nav and quote.price is not None else "")
         lines = [f"Expense ratio **{_percent(profile.expense_ratio)}**",
-                 f"Turnover {_percent(profile.turnover, 0)}",
+                 *([f"Turnover {_percent(profile.turnover, 0)}"] if kind != OTHER_FUND else []),
                  f"Assets {_billions(profile.total_assets)}",
                  f"Distribution yield {_percent(profile.distribution_yield)}",
                  f"NAV {f'${profile.nav:,.2f}' if profile.nav else 'n/a'}{premium}",
-                 " · ".join(f"{name} {f'**{value:.1f}x**' if value else 'n/a'}" for name, value in profile.multiples)]
+                 *([" · ".join(f"{name} {f'**{value:.1f}x**' if value else 'n/a'}" for name, value in profile.multiples)]
+                   if kind == STOCK_FUND else [])]
         embed.add_field(name="Fund", value="\n".join(lines))
     elif profile_note:
         embed.add_field(name="Fund", value=f"❔ {profile_note}")
+    if quote.day is not None:
+        capm = _capm(sources, ticker, quote.day)
+        embed.add_field(name="Beta", value=f"❔ {capm}" if isinstance(capm, str) else
+                        f"**{capm.beta.raw:.2f}** (adjusted {capm.beta.adjusted:.2f})\n-# {capm.beta.months} months vs {capm.beta.market}")
+    if kind == OTHER_FUND:
+        embed.set_footer(text=FOOTER)
+        return _fit(embed)
+    summary = fund.summarize(holdings)
     mix = "\n".join(f"{name} {weight:.1%}" for name, weight in summary.shown_asset_mix[:4])
     embed.add_field(name="Holdings", value=f"{summary.count:,} positions\nTen largest **{summary.top_ten_weight:.1%}**\n"
                                            f"Net assets {_billions(holdings.net_assets)}\n{mix}")
-    if profile is not None and profile.sectors:
+    if kind == BOND_FUND:
+        bond = bonds.summarize(holdings)
+        expected = bond.expected_return(profile.expense_ratio if profile else None)
+        duration = (f"{bond.duration:.1f} years ({'fund' if bond.duration_source == 'fund' else 'computed'})"
+                    if bond.duration is not None else "n/a")
+        maturity = f"{bond.average_maturity:.1f} years" if bond.average_maturity is not None else "n/a"
+        embed.add_field(name="Bonds", value="\n".join([
+            f"Yield to maturity **{_percent(bond.yield_to_maturity)}** · {bond.priced_weight:.0%} priced",
+            f"Expected return (Bogle) **{_percent(expected)}**",
+            f"Duration **{duration}**",
+            f"Average maturity {maturity} · coupon {_percent(bond.average_coupon)}",
+            *([f"⚠️ In default {bond.in_default:.2%}"] if bond.in_default else [])]))
+        embed.add_field(name="Maturities", value="\n".join(f"{name} {weight:.1%}" for name, weight in bond.maturities) or "n/a")
+        if profile is not None and profile.credit_quality:
+            embed.add_field(name="Credit quality", value="\n".join(f"{name} {weight:.1%}" for name, weight in profile.credit_quality))
+    elif profile is not None and profile.sectors:
         embed.add_field(name="Sectors", value="\n".join(f"{name} {weight:.1%}" for name, weight in profile.sectors[:6]))
     _add_lines(embed, "Largest holdings", [f"`{h.weight:6.2%}` {h.name}" + (f" ({h.ticker})" if h.ticker else "")
-                                           + ("" if h.is_common_stock else f" · {h.asset_type}")
+                                           + ("" if h.is_common_stock or (kind == BOND_FUND and h.is_debt)
+                                              else f" · {h.asset_type}")
+                                           + (f" · {h.coupon:.2%} {h.maturity.year}" if h.coupon is not None and h.maturity else "")
                                            for h in summary.largest[:10]])
     embed.set_footer(text=f"{FOOTER} · N-PORT {holdings.accession}")
     return _fit(embed)
@@ -750,7 +786,8 @@ def _params_help(model: ValuationModel) -> str:
 
 COMMANDS: dict[str, tuple[Callable[[Sources, list[str]], discord.Embed | list[discord.Embed]], str]] = {
     "!summary": (summary_embed, "`!summary TICKER`\nDCF, P/E, key ratios (EV/EBITDA first), Graham grade and Graham values at a glance. "
-                                "For a fund (ETF): costs, holdings, sectors and largest positions."),
+                                "For a fund (ETF): costs, holdings, sectors or bond yield and duration, largest positions; "
+                                "commodity, crypto and other funds: price, costs and beta only."),
     "!compare": (compare_embed, "`!compare TICKER [TICKER]`\nThe Intelligent Investor's chapter 18 financial summary, "
                                 "side by side: TICKER beside the company closest to it in size in its industry, "
                                 "or beside the second TICKER."),

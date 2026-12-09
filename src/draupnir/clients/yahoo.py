@@ -5,7 +5,8 @@ Graham rating's price tests use it); `splits` lets ingest restate SEC per-share 
 `industry_peers` gives the ratios page its industry and peers, `industry_companies` the financial
 summary its related company; `warrant_price` prices a listed warrant
 for Graham's warrant adjustment; `eps_consensus` gives the valuation models analysts' expected growth;
-`fund_profile` gives a fund's (ETF's) category, costs, assets and sector weights. Services
+`fund_profile` gives a fund's (ETF's) category, costs, assets, sector weights and credit quality;
+`quote_type` tells an exchange-traded fund from an operating company. Services
 never import this module; the CLI wires these functions in.
 """
 
@@ -235,6 +236,19 @@ SECTOR_NAMES = {  # Yahoo's sector keys -> the GICS-style names used elsewhere
 }
 
 
+RATINGS = (("aaa", "AAA"), ("aa", "AA"), ("a", "A"), ("bbb", "BBB"), ("bb", "BB"), ("b", "B"),
+           ("below_b", "Below B"), ("other", "Not rated / other"))   # Yahoo's bond_ratings keys, best first
+
+
+@functools.lru_cache(maxsize=1024)
+def quote_type(ticker: str) -> str | None:
+    """Yahoo's kind of listing: "EQUITY", "ETF", "MUTUALFUND"...; None when Yahoo does not say."""
+    try:
+        return (yf.Ticker(_symbol(ticker)).info or {}).get("quoteType")
+    except Exception as exc:  # yfinance raises many types for network and parsing failures
+        raise AnalysisError(f"Yahoo Finance has no listing for {ticker.upper()}: {exc}") from exc
+
+
 def fund_profile(ticker: str) -> FundProfile:
     """Yahoo's profile of a fund: category, family, expense ratio, turnover, assets, NAV, yield, the
     holdings' P/E, P/B, P/S and P/CF, and sector weights. Cached for an hour."""
@@ -251,10 +265,10 @@ def _fund_profile(ticker: str, _time_bucket: int) -> FundProfile:
     try:  # optional: a fund without Yahoo's fund data still has its quote profile
         funds = record.funds_data
         overview, operations, sectors = funds.fund_overview or {}, funds.fund_operations, funds.sector_weightings or {}
-        holdings = funds.equity_holdings
+        holdings, ratings = funds.equity_holdings, funds.bond_ratings or {}
     except Exception as exc:  # yfinance raises many types for network and parsing failures
         log.warning("Yahoo Finance fund data for %s is unavailable: %s", ticker, exc)
-        overview, operations, sectors, holdings = {}, None, {}, None
+        overview, operations, sectors, holdings, ratings = {}, None, {}, None, {}
     expense = _operation(operations, "Annual Report Expense Ratio")
     if expense is None and _number(info.get("netExpenseRatio")) is not None:
         expense = _number(info.get("netExpenseRatio")) / 100   # quoted in percent
@@ -274,6 +288,9 @@ def _fund_profile(ticker: str, _time_bucket: int) -> FundProfile:
         sectors=tuple(sorted(((SECTOR_NAMES.get(key, key.replace("_", " ").title()), weight)
                               for key, value in sectors.items() if (weight := _number(value))),
                              key=lambda item: item[1], reverse=True)),
+        credit_quality=tuple((label, weight) for key, label in RATINGS
+                             if (weight := _number(ratings.get(key))) is not None and abs(weight) >= 0.0005),
+        us_government=_number(ratings.get("us_government")) or None,
     )
 
 

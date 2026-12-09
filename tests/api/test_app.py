@@ -302,6 +302,8 @@ def test_graham_page_margin_of_safety_options():
     client = app.test_client()
     page = client.get("/graham?ticker=abc").data.decode()
     assert "+8.00 points a year" in page and 'value="past10" checked' in page      # (3.9 / 30 - 5%), Graham's default
+    assert "Price for Graham's margin of safety: $39.00" in page and "P/E 10.0" in page   # 3.9 / (5% + 5%)
+    assert " ".join(page.split()).count("Today's price is 23.1% below it.") == 1        # 30 vs 39
     five = client.get("/graham?ticker=abc&margin=past5").data.decode()
     assert "+9.67 points a year" in five and 'value="past5" checked' in five        # 4.4 / 30 - 5%
     other = client.get("/graham?ticker=abc&margin=projected")

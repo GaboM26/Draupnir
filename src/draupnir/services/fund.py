@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import replace
 
-from draupnir.models.fund import FundHoldings, FundSummary, asset_category_name
+from draupnir.models.fund import BOND_FUND, OTHER_FUND, STOCK_FUND, FundHoldings, FundSummary, asset_category_name
 
 LARGEST = 25
 
@@ -21,9 +21,26 @@ def summarize(holdings: FundHoldings, largest: int = LARGEST) -> FundSummary:
         count=len(holdings.holdings),
         top_ten_weight=sum(h.weight for h in by_weight[:10]),
         largest=tuple(by_weight[:largest]),
-        asset_mix=_mix((asset_category_name(h.asset_category), h.weight) for h in holdings.holdings),
-        countries=_mix((h.country or "Unknown", h.weight) for h in holdings.holdings),
+        asset_mix=mix((asset_category_name(h.asset_category), h.weight) for h in holdings.holdings),
+        countries=mix((h.country or "Unknown", h.weight) for h in holdings.holdings),
     )
+
+
+UNSUPPORTED_CATEGORIES = ("commodit", "digital asset", "trading--", "allocation")   # Morningstar categories, lowercase
+MAJORITY = 0.5
+
+
+def kind(holdings: FundHoldings | None, category: str | None) -> str:
+    """STOCK_FUND or BOND_FUND when common stock or debt is most of the fund's net assets; OTHER_FUND for the rest:
+    no N-PORT holdings (commodity and crypto trusts), a commodity, digital-asset, leveraged/inverse
+    ("Trading--") or allocation category (Yahoo's, Morningstar's names), or neither a stock nor a debt majority."""
+    if holdings is None or (category and any(word in category.lower() for word in UNSUPPORTED_CATEGORIES)):
+        return OTHER_FUND
+    if sum(h.weight for h in holdings.holdings if h.is_common_stock) >= MAJORITY:
+        return STOCK_FUND
+    if sum(h.weight for h in holdings.holdings if h.is_debt) >= MAJORITY:
+        return BOND_FUND
+    return OTHER_FUND
 
 
 def with_tickers(holdings: FundHoldings, lookup: TickerLookup, largest: int = LARGEST) -> FundHoldings:
@@ -39,7 +56,8 @@ def with_tickers(holdings: FundHoldings, lookup: TickerLookup, largest: int = LA
                                             for h in holdings.holdings))
 
 
-def _mix(pairs) -> tuple[tuple[str, float], ...]:
+def mix(pairs) -> tuple[tuple[str, float], ...]:
+    """(key, weight) pairs -> total weight per key, largest first."""
     totals: dict[str, float] = defaultdict(float)
     for key, weight in pairs:
         totals[key] += weight

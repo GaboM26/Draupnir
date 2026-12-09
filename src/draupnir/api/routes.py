@@ -14,8 +14,9 @@ from flask import Blueprint, Response, abort, current_app, redirect, render_temp
 from draupnir.api import serializers
 from draupnir.models.errors import AnalysisError, FundTickerError
 from draupnir.models.financial import split_fiscal_period
+from draupnir.models.fund import BOND_FUND, OTHER_FUND
 from draupnir.models.valuation import verdict
-from draupnir.services import financial_summary, fund, graham, ratios, storage
+from draupnir.services import bonds, financial_summary, fund, graham, ratios, storage
 from draupnir.services.valuation import MODELS
 
 bp = Blueprint("main", __name__)
@@ -254,7 +255,8 @@ def key_ratios():
 
 @bp.get("/fund")
 def fund_page():
-    """A fund's (ETF's) holdings from its latest N-PORT filing, beside Yahoo's profile of the fund."""
+    """A fund's (ETF's) holdings from its latest N-PORT filing, beside Yahoo's profile of the fund. Stock and bond
+    funds are analyzed; any other fund (commodity, crypto, leveraged, allocation) gets its price, profile and beta."""
     ticker = request.args.get("ticker", "").strip().lower()
     funds = current_app.config["DRAUPNIR_FUNDS"]
     if not ticker:
@@ -262,7 +264,7 @@ def fund_page():
     if funds is None:
         return render_template("fund.html", ticker=ticker, message="No fund data on this server."), 404
     try:
-        summary = fund.summarize(funds.get(ticker))
+        holdings = funds.get(ticker)
     except AnalysisError as exc:
         return render_template("fund.html", ticker=ticker, message=str(exc)), 404
     profile, profile_note = None, None
@@ -272,11 +274,14 @@ def fund_page():
             profile = lookup(ticker)
         except AnalysisError as exc:
             profile_note = str(exc)
+    kind = fund.kind(holdings, profile.category if profile else None)
     quote = _quote(ticker)
     premium = (quote["price"] / profile.nav - 1) if profile and profile.nav and "price" in quote else None
     capm = _capm(ticker, quote["date"]) if "date" in quote else None
-    return render_template("fund.html", ticker=ticker, summary=summary, profile=profile, profile_note=profile_note,
-                           quote=quote, premium=premium, capm=capm)
+    return render_template("fund.html", ticker=ticker, kind=kind, holdings=holdings,
+                           summary=fund.summarize(holdings) if kind != OTHER_FUND else None,
+                           bond=bonds.summarize(holdings) if kind == BOND_FUND else None,
+                           profile=profile, profile_note=profile_note, quote=quote, premium=premium, capm=capm)
 
 
 @bp.get("/data_manual")

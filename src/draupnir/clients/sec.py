@@ -170,3 +170,12 @@ def files_nport(submissions: dict) -> bool:
     """A registrant that files N-PORT schedules and no 10-K or 10-Q: a fund, not an operating company."""
     forms = set(submissions.get("filings", {}).get("recent", {}).get("form", []))
     return bool(forms & set(NPORT_FORMS)) and not forms & {"10-K", "10-Q", "10-K/A", "10-Q/A"}
+
+
+COMMODITY_POOL_SIC = "6221"   # "Commodity Contracts Brokers & Dealers": SEC's code for gold, silver, oil and crypto trusts
+
+
+def commodity_pool_code(submissions: dict) -> bool:
+    """The registrant's industry code is the one exchange-traded commodity and crypto trusts (GLD, IBIT, USO) file
+    under: they file 10-Ks like a company, but are funds. A few brokers share the code; confirm with the listing."""
+    return str(submissions.get("sic", "")) == COMMODITY_POOL_SIC

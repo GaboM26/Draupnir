@@ -163,7 +163,8 @@ Margin of safety (since 2026-12-07, owner: "as Graham imagined it"; Intelligent 
 yield on earning power (average EPS of up to the last 10 fiscal years, at least 7, losses included) minus
 Moody's Aaa yield, the same bar for every company (owner chose Aaa over the company's own cost of debt);
 shown a year and x10 over ten years (Graham's 9% vs 4% -> 50% example), on the Graham page, `!graham` and
-`!summary`. The web page (only, owner) also offers the past 5 years' average EPS (`/graham?margin=past5`); a projection of
+`!summary`. The Graham page also shows the price that leaves Graham's example margin (5 points a year,
+~50% over ten years): earning power / (Aaa + 5%), with its P/E. The web page (only, owner) also offers the past 5 years' average EPS (`/graham?margin=past5`); a projection of
 future earnings was tried and removed (owner: not wise on the Graham page). FRED's API needs a free key, `DRAUPNIR_FRED_API_KEY`; without it the page says so and shows no value
 (FRED's keyless CSV download refuses automated requests). Not implemented: NCAV grade, utility/financial
 substitute tests (flagged by SIC), an interest-rate adjustment of the Graham/Serenity Numbers. SEC structured data starts in 2009, so criterion 4 (20-year dividend record) uses Yahoo's

@@ -158,6 +158,17 @@ class MarginOfSafety:
         target = self.target_price
         return None if target is None else target / self.earning_power
 
+    @property
+    def target_margin(self) -> float:
+        return self.TARGET_MARGIN
+
+    @property
+    def target_gap(self) -> float | None:
+        """How far the price is below the target price, as a share of the target (negative: above it)."""
+        if self.target_price is None or not self.price:
+            return None
+        return 1 - self.price / self.target_price
+
 
 @dataclass(frozen=True)
 class WarrantAdjustment:

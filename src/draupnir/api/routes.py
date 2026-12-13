@@ -303,10 +303,18 @@ def portfolio_page():
             text = upload.read().decode("utf-8-sig")
         except UnicodeDecodeError as exc:
             raise AnalysisError("The file is not a text (CSV) positions export.") from exc
-        report = analyze(portfolio.parse_positions(text), date.today())
+        listed = {entry["ticker"] for entry in current_app.config["DRAUPNIR_TICKERS"]()}
+        held = portfolio.parse_positions(text, lambda symbol: symbol.lower().replace(".", "-") in listed)
+        report = analyze(held, date.today())
     except AnalysisError as exc:
         return render_template("portfolio.html", message=str(exc)), 422
     return render_template("portfolio.html", report=report, filename=upload.filename)
+
+
+@bp.app_errorhandler(413)
+def upload_too_large(exc):
+    """An upload over MAX_CONTENT_LENGTH (only the portfolio page takes uploads)."""
+    return render_template("portfolio.html", message="The file is too large for a positions export (1 MB at most)."), 413
 
 
 @bp.get("/data_manual")

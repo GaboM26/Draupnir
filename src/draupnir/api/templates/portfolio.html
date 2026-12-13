@@ -19,7 +19,7 @@ it has behaved. The file is read in memory and kept nowhere: upload it again to 
 </form>
 
 {% if report %}
-{% set p = report.portfolio_metrics %}{% set m = report.market_metrics %}
+{% set b = report.backtest %}{% set p = b.portfolio_metrics if b else none %}{% set m = b.market_metrics if b else none %}
 <h2>{{ filename }}</h2>
 {% if report.warnings %}<div class="message" role="alert"><strong>Concentration:</strong>
 <ul>{% for warning in report.warnings %}<li>{% if warning.level == 'high' %}<strong>{{ warning.text }}</strong>{% else %}{{ warning.text }}{% endif %}</li>{% endfor %}</ul></div>{% endif %}
@@ -75,7 +75,7 @@ it has behaved. The file is read in memory and kept nowhere: upload it again to 
     <th class="num">{{ pct(1.0) }}</th>
     <th class="num">{{ usd(report.portfolio.cost_basis) }}</th>
     <th class="num">{{ usd(report.portfolio.gain) }} <small>({{ pct(report.portfolio.gain_rate) }})</small></th>
-    <th class="num">{{ num(p.beta.raw) }}</th>
+    <th class="num">{{ num(p.beta.raw) if p else '' }}</th>
     <th class="num">{{ pct(report.holdings|rejectattr('risk_share', 'none')|sum(attribute='risk_share')) }}</th>
   </tr>
   </tfoot>
@@ -87,10 +87,14 @@ share of the portfolio's variance (weight x its covariance with the portfolio / 
 well above the weight means the position moves the portfolio more than its size suggests.</small></p>
 
 <h3>Risk measures (backtest)</h3>
-<p><small>Today's positions held at today's weights over {{ report.months }} months ({{ report.first }} to
-{{ report.last }}), monthly total returns (dividends reinvested), cash earning the T-bill rate. This describes the
-portfolio as it stands, not the account's past trades. Risk-free rate: 13-week Treasury bill, {{ pct(report.risk_free, 2) }}
+{% if not b %}<p>Not available: {{ report.backtest_note }}</p>{% else %}
+<h3>Risk measures (backtest)</h3>
+<p><small>Today's positions held at today's weights over {{ b.months }} months ({{ b.first }} to
+{{ b.last }}), monthly total returns (dividends reinvested), cash earning the T-bill rate. This describes the
+portfolio as it stands, not the account's past trades. Risk-free rate: 13-week Treasury bill, {{ pct(b.risk_free, 2) }}
 a year on average over the window.</small></p>
+{% if b.excluded %}<div class="message" role="alert"><strong>Left out of the backtest</strong> (the other holdings are
+scaled up to their weight):<ul>{% for symbol, why in b.excluded %}<li>{{ symbol }}: {{ why }}</li>{% endfor %}</ul></div>{% endif %}
 <table>
   <thead><tr><th>Measure</th><th>Portfolio</th><th>S&amp;P 500 (SPY)</th><th>What it says</th></tr></thead>
   <tbody>
@@ -109,8 +113,8 @@ a year on average over the window.</small></p>
 </table>
 
 <h3>Backtest returns</h3>
-<p><small>What today's holdings, at today's weights, would have earned over the same {{ report.months }} months
-({{ report.first }} to {{ report.last }}), dividends reinvested. Not what your account earned: that depends on
+<p><small>What today's holdings, at today's weights, would have earned over the same {{ b.months }} months
+({{ b.first }} to {{ b.last }}), dividends reinvested. Not what your account earned: that depends on
 when you bought, and is "Your gain on cost" above.</small></p>
 <table>
   <thead><tr><th>Measure</th><th>Portfolio</th><th>S&amp;P 500 (SPY)</th><th>What it says</th></tr></thead>
@@ -118,5 +122,6 @@ when you bought, and is "Your gain on cost" above.</small></p>
   <tr><td>Annual return</td><td class="num">{{ pct(p.annual_return) }}</td><td class="num">{{ pct(m.annual_return) }}</td><td>Compound growth a year over the window.</td></tr>
   </tbody>
 </table>
+{% endif %}
 {% endif %}
 {% endblock %}

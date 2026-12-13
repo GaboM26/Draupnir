@@ -16,9 +16,14 @@
   tracking error     standard deviation of (return - market return) x sqrt 12; information ratio = mean of
                      that difference x 12 / tracking error
   max drawdown       largest fall of the growth of $1 from a month-end peak
-  VaR 95%            historical monthly value at risk: minus the 5th percentile of monthly returns
+  VaR 95%            historical monthly value at risk: minus the 5th percentile of monthly returns (0 when
+                     that month is a gain)
   risk share         weight x covariance(position, portfolio) / variance(portfolio): each position's share of the
                      portfolio's variance (the shares sum to 1)
+
+A holding Yahoo cannot price, or with fewer than market.MIN_MONTHS months of prices, is left out of the backtest
+(named on the page) and the others are scaled up to its weight; without the market's or the T-bill's prices
+there is no backtest. Holdings, weights and concentration need no prices and are always shown.
 
 Pure: prices come in as callables (market.CloseHistory).
 """
@@ -33,7 +38,8 @@ from datetime import date, datetime, timedelta
 import pandas as pd
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.portfolio import Holding, Metrics, Portfolio, PortfolioReport, PortfolioWarning, Position
+from draupnir.models.portfolio import (Backtest, Holding, Metrics, Portfolio, PortfolioReport, PortfolioWarning,
+                                       Position)
 from draupnir.services import market
 
 RISK_FREE = "^IRX"      # 13-week Treasury bill yield, quoted in percent
@@ -47,8 +53,12 @@ HIGHLY_CONCENTRATED = 0.20
 FEW_POSITIONS = 10
 RISK_DOMINANT = 0.5     # one position driving over half of the portfolio's variance
 
+MAX_POSITIONS = 100     # distinct securities: each costs Yahoo requests during the upload's request
+
 FundCheck = Callable[[str], bool]
 """ticker -> whether it is a fund (ETF, mutual fund); AnalysisError when unknown."""
+ListedCheck = Callable[[str], bool]
+"""ticker ('BRK.B' style) -> whether SEC lists it."""
 
 
 # ---------------------------------------------------------------------------------------------- the export
@@ -59,10 +69,12 @@ _TICKER = re.compile(r"[A-Z]{1,5}(\.[A-Z])?")
 _DOWNLOADED = re.compile(r"Date downloaded\s+([A-Za-z]{3}-\d{2}-\d{4})")
 
 
-def parse_positions(text: str) -> Portfolio:
+def parse_positions(text: str, is_listed: ListedCheck | None = None) -> Portfolio:
     """A positions export (Fidelity's "Portfolio_Positions" CSV: one row per account and symbol, money-market
     symbols ending in "**", legal notes after the table) -> a Portfolio, lots of one symbol across accounts summed.
-    Options and other contracts are set aside in `skipped`. AnalysisError when it is not such a file."""
+    Options and other contracts are set aside in `skipped`. `is_listed` tells share classes written without
+    their dot (BRKB) from plain tickers; without it symbols are kept as written. AnalysisError when it is not
+    such a file, or it holds more than MAX_POSITIONS securities."""
     text = text.lstrip("﻿")
     rows = csv.DictReader(io.StringIO(text))
     if rows.fieldnames is None or any(column not in rows.fieldnames for column in REQUIRED_COLUMNS):
@@ -74,7 +86,7 @@ def parse_positions(text: str) -> Portfolio:
         value = _number(row.get("Current value"))
         if value is None:   # the blank line and legal notes after the table
             continue
-        symbol = _symbol(row.get("Symbol") or "", row.get("Description") or "", row.get("Quantity"))
+        symbol = _symbol(row.get("Symbol") or "", row.get("Description") or "", is_listed)
         position = Position(symbol, (row.get("Description") or "").strip() if symbol else "Cash and money market",
                             _number(row.get("Quantity")) if symbol else None,
                             _number(row.get("Last price")) if symbol else None, value,
@@ -87,20 +99,28 @@ def parse_positions(text: str) -> Portfolio:
         found[symbol] = position
     if not found:
         raise AnalysisError("The positions export lists no stocks, funds or cash to analyze.")
+    if sum(symbol is not None for symbol in found) > MAX_POSITIONS:
+        raise AnalysisError(f"The positions export lists more than {MAX_POSITIONS} securities; "
+                            f"this page analyzes up to {MAX_POSITIONS}.")
     downloaded = _DOWNLOADED.search(text)
     as_of = datetime.strptime(downloaded.group(1), "%b-%d-%Y").date() if downloaded else None
     return Portfolio(tuple(sorted(found.values(), key=lambda p: p.value, reverse=True)), as_of, tuple(skipped))
 
 
-def _symbol(symbol: str, description: str, quantity: str | None) -> str | None:
-    """The export's symbol -> a SEC-style ticker; None for cash. Share classes are written without a dot
-    (BRKB for BRK.B): the description's "CLASS B" / "CL B" tells them apart from a plain ticker."""
+def _symbol(symbol: str, description: str, is_listed: ListedCheck | None) -> str | None:
+    """The export's symbol -> a SEC-style ticker; None for cash (money market "**", pending activity). Share
+    classes are written without a dot (BRKB for BRK.B): rewritten only when the description names that class
+    ("CLASS B" / "CL B"), the symbol as written is not a listed ticker and the dotted one is (META, "CLASS A",
+    stays META)."""
     symbol = symbol.strip().upper()
-    if not symbol or symbol.endswith("**") or "PENDING" in symbol or not (quantity or "").strip():
+    if not symbol or symbol.endswith("**") or "PENDING" in symbol:
         return None
     share_class = _CLASS.search(description.upper())
-    if share_class and len(symbol) > 1 and symbol.endswith(share_class.group(1)) and "." not in symbol:
-        symbol = f"{symbol[:-1]}.{share_class.group(1)}"
+    if (share_class and is_listed is not None and len(symbol) > 1 and symbol.endswith(share_class.group(1))
+            and "." not in symbol):
+        dotted = f"{symbol[:-1]}.{share_class.group(1)}"
+        if not is_listed(symbol) and is_listed(dotted):
+            return dotted
     return symbol
 
 
@@ -137,43 +157,69 @@ def analyze(portfolio: Portfolio, day: date, closes: market.CloseHistory, is_fun
     cash_weight = sum(p.value for p in portfolio.positions if p.is_cash) / total
 
     start = (pd.Timestamp(day) - pd.DateOffset(months=market.WINDOW_MONTHS + 1)).date() - timedelta(days=7)
-    returns = {symbol: market.monthly_returns(closes(symbol, start, day)) for symbol in weights}
-    market_returns = market.monthly_returns(closes(market.MARKET, start, day))
-    rf = _monthly_risk_free(closes(RISK_FREE, start, day))
+    returns: dict[str, pd.Series] = {}
+    excluded: list[tuple[str, str]] = []
+    for symbol in weights:
+        try:
+            series = market.monthly_returns(closes(symbol, start, day))
+        except AnalysisError as exc:
+            excluded.append((symbol, str(exc)))
+            continue
+        if len(series) < market.MIN_MONTHS:
+            excluded.append((symbol, f"{len(series)} months of prices; the backtest needs {market.MIN_MONTHS}"))
+        else:
+            returns[symbol] = series
+    backtest, note, held, portfolio_returns, scaled, market_returns = None, "", None, None, {}, None
+    try:
+        if not returns:
+            raise AnalysisError("No holding has enough prices for a backtest.")
+        market_returns = market.monthly_returns(closes(market.MARKET, start, day))
+        rf = _monthly_risk_free(closes(RISK_FREE, start, day))
+        joined = pd.concat({**returns, "__market": market_returns, "__rf": rf}, axis=1, join="inner").dropna()
+        joined = joined.tail(market.WINDOW_MONTHS)
+        if len(joined) < market.MIN_MONTHS:
+            raise AnalysisError(f"The holdings and the market share {len(joined)} months of prices; "
+                                f"the backtest needs at least {market.MIN_MONTHS}.")
+        priced = sum(weights[symbol] for symbol in returns)
+        scaled = {symbol: weights[symbol] * sum(weights.values()) / priced for symbol in returns}
+        held = joined[list(scaled)]
+        portfolio_returns = held.mul(pd.Series(scaled)).sum(axis=1) + cash_weight * joined["__rf"]
+        backtest = Backtest(
+            portfolio_metrics=metrics("portfolio", portfolio_returns, joined["__market"], joined["__rf"]),
+            market_metrics=metrics(market.MARKET, joined["__market"], joined["__market"], joined["__rf"]),
+            months=len(joined), first=joined.index[0].end_time.date(),
+            last=min(joined.index[-1].end_time.date(), day), risk_free=float(joined["__rf"].mean() * 12),
+            excluded=tuple(excluded))
+    except AnalysisError as exc:
+        note = str(exc)
 
-    joined = pd.concat({**returns, "__market": market_returns, "__rf": rf}, axis=1, join="inner").dropna()
-    joined = joined.tail(market.WINDOW_MONTHS)
-    if len(joined) < market.MIN_MONTHS:
-        shortest = min(returns, key=lambda symbol: len(returns[symbol]))
-        raise AnalysisError(f"The holdings share {len(joined)} months of prices ({shortest} has the fewest); "
-                            f"the analysis needs at least {market.MIN_MONTHS}.")
-    held = joined[list(weights)]
-    portfolio_returns = held.mul(pd.Series(weights)).sum(axis=1) + cash_weight * joined["__rf"]
-
-    variance = portfolio_returns.var()
+    variance = portfolio_returns.var() if portfolio_returns is not None else 0
+    reasons = dict(excluded)
     holdings = []
     for position in portfolio.positions:
         if position.is_cash:
             holdings.append(Holding(position, position.value / total, False, None, None))
             continue
         symbol = position.symbol
-        try:
-            beta = market.beta(symbol, returns[symbol], market_returns)
-        except AnalysisError as exc:
-            beta = str(exc)
-        risk_share = weights[symbol] * held[symbol].cov(portfolio_returns) / variance if variance else None
+        if symbol in reasons:
+            beta: market.Beta | str = reasons[symbol]
+        elif market_returns is None:
+            beta = note
+        else:
+            try:
+                beta = market.beta(symbol, returns[symbol], market_returns)
+            except AnalysisError as exc:
+                beta = str(exc)
+        risk_share = (scaled[symbol] * held[symbol].cov(portfolio_returns) / variance
+                      if variance and symbol in scaled else None)
         holdings.append(Holding(position, weights[symbol], _is_fund(symbol, is_fund), beta, risk_share))
 
     invested = sum(weights.values())
     herfindahl = sum((w / invested) ** 2 for w in weights.values())
-    portfolio_metrics = metrics("portfolio", portfolio_returns, joined["__market"], joined["__rf"])
     return PortfolioReport(
         portfolio=portfolio, holdings=tuple(holdings), cash_weight=cash_weight, herfindahl=herfindahl,
         top_five_weight=sum(sorted(weights.values(), reverse=True)[:5]),
-        warnings=tuple(warnings(holdings, herfindahl)), portfolio_metrics=portfolio_metrics,
-        market_metrics=metrics(market.MARKET, joined["__market"], joined["__market"], joined["__rf"]),
-        months=len(joined), first=joined.index[0].end_time.date(), last=min(joined.index[-1].end_time.date(), day),
-        risk_free=float(joined["__rf"].mean() * 12))
+        warnings=tuple(warnings(holdings, herfindahl)), backtest=backtest, backtest_note=note)
 
 
 def _monthly_risk_free(yields: pd.Series) -> pd.Series:
@@ -195,6 +241,7 @@ def metrics(name: str, returns: pd.Series, market_returns: pd.Series, rf: pd.Ser
     excess = returns - rf
     market_excess = market_returns - rf
     beta = market.beta(name, returns, market_returns)
+    raw_beta = returns.cov(market_returns) / market_returns.var()     # unrounded, for alpha and Treynor
     volatility = returns.std() * math.sqrt(12)
     excess_volatility = excess.std() * math.sqrt(12)
     downside = math.sqrt((excess.clip(upper=0) ** 2).mean()) * math.sqrt(12)
@@ -210,12 +257,12 @@ def metrics(name: str, returns: pd.Series, market_returns: pd.Series, rf: pd.Ser
         sortino=_ratio(annual_excess, downside),
         max_drawdown=float(max(0.0, (1 - growth.to_numpy() / peaks).max())),
         beta=beta,
-        alpha=float(annual_excess - beta.raw * market_excess.mean() * 12),
-        treynor=_ratio(annual_excess, beta.raw),
+        alpha=float(annual_excess - raw_beta * market_excess.mean() * 12),
+        treynor=_ratio(annual_excess, raw_beta),
         correlation=float(returns.corr(market_returns)),
         tracking_error=float(tracking_error) if tracking_error > 1e-9 else None,
         information_ratio=_ratio(active.mean() * 12, tracking_error),
-        var_95=float(-returns.quantile(0.05)),
+        var_95=float(max(0.0, -returns.quantile(0.05))),   # no loss in the worst 5% of months: 0
     )
 
 

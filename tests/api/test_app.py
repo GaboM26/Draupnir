@@ -454,9 +454,15 @@ def test_portfolio_upload():
 
     from draupnir.services import portfolio
 
+    def closes(symbol, start, end):
+        if symbol == "BRK.B":
+            raise AnalysisError("Yahoo Finance has no prices for BRK.B")
+        return _closes(symbol, start, end)
+
     app = create_app(storage.CompanyStore(lambda t: (COMPANY, FINANCIALS)), price=lambda t, d: 1.0,
-                     quote=lambda t: (1.0, date(2025, 12, 31)), listing=lambda t: None, tickers=lambda: [],
-                     portfolio=lambda held, day: portfolio.analyze(held, date(2025, 12, 31), _closes))
+                     quote=lambda t: (1.0, date(2025, 12, 31)), listing=lambda t: None,
+                     tickers=lambda: [{"ticker": "aaa", "name": "AAA"}, {"ticker": "brk-b", "name": "BERKSHIRE"}],
+                     portfolio=lambda held, day: portfolio.analyze(held, date(2025, 12, 31), closes))
     client = app.test_client()
     export = EXPORT.replace("BRKB,BERKSHIRE HATHAWAY INC COM USD0.0033 CLASS B", "BBB,BBB CORP").replace(
         "X2,IRA,Pending", "X2,IRA, -AAA270115C300,AAA JAN 15 2027 $300 CALL,1,$5.00,,$500.00,,,,,,$400.00,,Cash,\nX2,IRA,Pending")
@@ -471,3 +477,12 @@ def test_portfolio_upload():
     bad = client.post("/portfolio", data={"positions": (io.BytesIO(b"a,b\n1,2\n"), "x.csv")},
                       content_type="multipart/form-data")
     assert bad.status_code == 422 and b"not a positions export" in bad.data
+    named = client.post("/portfolio", data={"positions": (io.BytesIO(export.encode("utf-8")), "<script>x</script>.csv")},
+                        content_type="multipart/form-data").data.decode()
+    assert "<script>x</script>" not in named and "&lt;script&gt;" in named
+    big = client.post("/portfolio", data={"positions": (io.BytesIO(b"x" * (2 * 1024 * 1024)), "big.csv")},
+                      content_type="multipart/form-data")
+    assert big.status_code == 413 and b"too large" in big.data
+    berkshire = client.post("/portfolio", data={"positions": (io.BytesIO(EXPORT.encode("utf-8")), "p.csv")},
+                            content_type="multipart/form-data").data.decode()
+    assert "BRK.B" in berkshire and "Left out of the backtest" in berkshire      # _closes has no BRK.B prices

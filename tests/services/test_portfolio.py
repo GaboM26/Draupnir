@@ -21,8 +21,11 @@ X2,IRA,Pending activity,,,,,$1500.00,,,,,,,,,
 """
 
 
+LISTED = {"BRK.B", "AAA", "BBB", "GOOGL", "META", "MA", "UAA", "UA"}.__contains__
+
+
 def test_parse_positions_sums_accounts_and_reads_cash_and_classes():
-    found = portfolio.parse_positions(EXPORT)
+    found = portfolio.parse_positions(EXPORT, LISTED)
     assert found.as_of == date(2026, 12, 6)
     assert found.value == 10_000
     by_symbol = {p.symbol: p for p in found.positions}
@@ -44,8 +47,26 @@ def test_parse_positions_rejects_other_files_and_sets_options_aside():
 
 
 def test_plain_ticker_ending_in_a_letter_is_not_a_share_class():
-    text = EXPORT.replace("BRKB,BERKSHIRE HATHAWAY INC COM USD0.0033 CLASS B", "GOOGL,ALPHABET INC CAP STK CL A")
-    assert "GOOGL" in {p.symbol for p in portfolio.parse_positions(text).positions}
+    for symbol, description in (("GOOGL", "ALPHABET INC CAP STK CL A"),
+                                ("META", "META PLATFORMS INC CLASS A COMMON STOCK"),   # not MET.A (a preferred)
+                                ("MA", "MASTERCARD INCORPORATED CL A"), ("UAA", "UNDER ARMOUR INC CL A")):
+        text = EXPORT.replace("BRKB,BERKSHIRE HATHAWAY INC COM USD0.0033 CLASS B", f"{symbol},{description}")
+        assert symbol in {p.symbol for p in portfolio.parse_positions(text, LISTED).positions}, symbol
+    assert "BRKB" in {p.symbol for p in portfolio.parse_positions(EXPORT).positions}     # no ticker list: as written
+
+
+def test_security_without_a_quantity_is_not_cash():
+    text = EXPORT.replace("X1,Main,AAA,AAA CORP,10,", "X1,Main,AAA,AAA CORP,,")
+    found = {p.symbol: p for p in portfolio.parse_positions(text, LISTED).positions}
+    assert found["AAA"].value == 6000 and found[None].value == 2000
+
+
+def test_parse_positions_caps_the_securities():
+    header, *_ = EXPORT.split("\n", 1)
+    symbols = [f"S{a}{b}" for a in "ABCDEFGHIJ" for b in "ABCDEFGHIJK"][:portfolio.MAX_POSITIONS + 1]
+    rows = "\n".join(f"X1,Main,{s},CORP,1,$1.00,,$1.00,,,,,,$1.00,,Cash," for s in symbols)
+    with pytest.raises(AnalysisError, match="more than 100 securities"):
+        portfolio.parse_positions(f"{header}\n{rows}\n")
 
 
 def _daily(monthly: list[float]) -> pd.Series:
@@ -95,28 +116,60 @@ def test_analyze_weights_cash_and_risk_shares():
         portfolio.Position(None, "Cash and money market", None, None, 200.0, None),
     ), None)
     report = portfolio.analyze(held, date(2025, 12, 31), _closes, is_fund=lambda symbol: symbol == "BBB")
-    assert report.months == MONTHS and report.cash_weight == pytest.approx(0.2)
-    assert report.risk_free == pytest.approx(0.036)
+    assert report.backtest.months == MONTHS and report.cash_weight == pytest.approx(0.2)
+    assert report.backtest.risk_free == pytest.approx(0.036) and report.backtest.excluded == ()
     assert report.herfindahl == pytest.approx((5 / 8) ** 2 + (3 / 8) ** 2)
     shares = [h.risk_share for h in report.holdings if h.risk_share is not None]
     assert sum(shares) == pytest.approx(1.0, abs=1e-3)          # cash adds almost nothing (a constant rate)
     expected = [0.5 * a + 0.3 * b + 0.2 * 0.003 for a, b in zip(STOCK_A, STOCK_B)]
-    assert report.portfolio_metrics.beta.raw == pytest.approx(
+    assert report.backtest.portfolio_metrics.beta.raw == pytest.approx(
         pd.Series(expected).cov(pd.Series(MARKET)) / pd.Series(MARKET).var(), abs=0.01)
     texts = " ".join(w.text for w in report.warnings)
     assert "AAA is 50.0%" in texts and "BBB is" not in texts     # a fund is not one company
     assert "effective positions" in texts and "Funds count as one position" in texts
 
 
-def test_analyze_needs_enough_shared_history():
+def test_holding_without_enough_prices_is_left_out_of_the_backtest():
+    held = portfolio.Portfolio((
+        portfolio.Position("AAA", "AAA CORP", 10, 50.0, 600.0, 400.0),
+        portfolio.Position("BBB", "BBB CORP", 10, 30.0, 200.0, 300.0),
+        portfolio.Position("CCC", "CCC CORP", 10, 30.0, 200.0, 300.0),
+    ), None)
+
+    def patchy(symbol, start, end):
+        if symbol == "CCC":
+            raise AnalysisError("Yahoo Finance has no prices for CCC")
+        series = _closes(symbol, start, end)
+        return series.tail(20) if symbol == "BBB" else series          # 19 months: too few
+
+    report = portfolio.analyze(held, date(2025, 12, 31), patchy)
+    assert [symbol for symbol, _ in report.backtest.excluded] == ["BBB", "CCC"]
+    assert report.backtest.portfolio_metrics.beta.raw == pytest.approx(2.0, abs=0.01)   # AAA alone, scaled to 100%
+    by_symbol = {h.position.symbol: h for h in report.holdings}
+    assert by_symbol["AAA"].risk_share == pytest.approx(1.0) and by_symbol["CCC"].risk_share is None
+    assert "no prices for CCC" in by_symbol["CCC"].beta and "AAA is 60.0%" in " ".join(w.text for w in report.warnings)
+
+
+def test_no_backtest_without_market_prices_but_holdings_shown():
     held = portfolio.Portfolio((portfolio.Position("AAA", "AAA CORP", 1, 1.0, 1.0, 1.0),), None)
 
-    def short(symbol, start, end):
-        series = _closes(symbol, start, end)
-        return series.tail(20) if symbol == "AAA" else series
+    def no_market(symbol, start, end):
+        if symbol == "SPY":
+            raise AnalysisError("Yahoo Finance is rate limiting")
+        return _closes(symbol, start, end)
 
-    with pytest.raises(AnalysisError, match="AAA has the fewest"):
-        portfolio.analyze(held, date(2025, 12, 31), short)
+    report = portfolio.analyze(held, date(2025, 12, 31), no_market)
+    assert report.backtest is None and "rate limiting" in report.backtest_note
+    assert report.holdings[0].weight == 1.0 and report.holdings[0].beta == report.backtest_note
+    assert report.effective_positions == pytest.approx(1.0)
+
+
+def test_value_at_risk_is_not_negative():
+    from draupnir.services import market
+
+    calm = market.monthly_returns(_daily([0.01, 0.02] * 24))
+    spy = market.monthly_returns(_daily(MARKET))
+    assert portfolio.metrics("calm", calm, spy, spy * 0).var_95 == 0.0
 
 
 def test_short_position_gain_is_proceeds_less_cost_to_buy_back():

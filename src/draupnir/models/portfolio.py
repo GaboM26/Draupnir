@@ -97,13 +97,26 @@ class Holding:
     weight: float                   # fraction of the portfolio's value
     is_fund: bool                   # an ETF or mutual fund: one position, but many securities
     beta: Beta | str | None         # its own beta, why there is none (str), or None for cash
-    risk_share: float | None        # its share of the portfolio's return variance (sums to 1 over the holdings)
+    risk_share: float | None        # its share of the backtest's return variance (sums to 1 over those in it)
 
 
 @dataclass(frozen=True)
 class PortfolioWarning:
     level: str      # "high" or "note"
     text: str
+
+
+@dataclass(frozen=True)
+class Backtest:
+    """Today's weights held over the window's months."""
+
+    portfolio_metrics: Metrics
+    market_metrics: Metrics             # the same measures for the market (SPY), to compare with
+    months: int
+    first: date                         # first and last month-end of the window
+    last: date
+    risk_free: float                    # average T-bill yield over the window, annual fraction
+    excluded: tuple[tuple[str, str], ...] = ()   # (symbol, why) of holdings left out; the rest re-weighted
 
 
 @dataclass(frozen=True)
@@ -114,12 +127,8 @@ class PortfolioReport:
     herfindahl: float                   # sum of squared weights of the securities (cash left out), 0-1
     top_five_weight: float              # of the whole portfolio
     warnings: tuple[PortfolioWarning, ...]
-    portfolio_metrics: Metrics
-    market_metrics: Metrics             # the same measures for the market (SPY), to compare with
-    months: int
-    first: date                         # first and last month-end of the window
-    last: date
-    risk_free: float                    # average T-bill yield over the window, annual fraction
+    backtest: Backtest | None           # None when it cannot be run: see backtest_note
+    backtest_note: str = ""
 
     @property
     def effective_positions(self) -> float | None:

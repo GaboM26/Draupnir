@@ -134,12 +134,13 @@ default share; credit quality from Yahoo (N-PORT has no ratings). BND 2026-09-30
 Other funds: a "Not supported" flag with price, NAV, costs and beta only (page and `!summary` card).
 
 Portfolio page (`/portfolio`, since 2026-12-10): upload a Fidelity positions export (CSV, read in memory, kept
-nowhere; lots of one symbol across accounts summed, money market / pending activity = cash, BRKB + "CLASS B" ->
-BRK.B, options refused). Shows holdings with weight, gain, own beta and share of variance; concentration warnings
+nowhere, at most 100 securities; lots of one symbol across accounts summed, money market / pending activity = cash,
+BRKB + "CLASS B" -> BRK.B only when BRKB is not a SEC-listed ticker and BRK.B is (META stays META), options refused). Shows holdings with weight, gain, own beta and share of variance; concentration warnings
 (a company >10% note, >20% high; under 10 effective positions = 1/HHI; one position >50% of variance); and today's
 weights backtested over 60 months of monthly total returns (cash at the T-bill rate, ^IRX): return, volatility,
 Sharpe, Sortino, beta, Jensen's alpha, Treynor, correlation/R², tracking error, information ratio, max drawdown,
-95% monthly VaR, beside SPY (services/portfolio.py). Funds (Yahoo quoteType ETF/MUTUALFUND) are one position and
+95% monthly VaR, beside SPY (services/portfolio.py). A holding Yahoo cannot price or with under 36 months is left
+out of the backtest (named; the rest scaled up to its weight); without SPY/^IRX prices the page shows no backtest. Funds (Yahoo quoteType ETF/MUTUALFUND) are one position and
 not warned about; a look-through of their holdings is deferred (owner, 2026-12-10: "start small").
 
 ### Next steps (in order)

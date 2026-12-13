@@ -29,7 +29,7 @@ def create_app(companies: CompanyStore, price: PriceLookup, quote: QuoteLookup, 
                warrant_price: WarrantLookup | None = None,
                industry_companies: IndustryCompanies | None = None,
                consensus: ConsensusLookup | None = None, capm: CapmLookup | None = None,
-               aaa_yield: AaaYieldLookup | None = None, funds: Store[FundHoldings] | None = None,
+               aaa_yield: AaaYieldLookup | None = None, funds: Store[FundHoldings | None] | None = None,
                fund_profile: FundProfileLookup | None = None) -> Flask:
     """`companies` holds company data in memory and fetches it from SEC on demand; `price` (close on
     a date), `quote` (latest price) and `listing` (trading record) come from Yahoo; `tickers` lists

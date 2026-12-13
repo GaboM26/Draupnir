@@ -239,3 +239,25 @@ def test_summary_of_a_fund_is_its_fund_card():
     assert "Expense ratio **0.09%**" in reply and "(1.00% below)" in reply and "2 positions" in reply
     assert "P/E **22.2x** · P/B n/a" in reply
     assert "60.00%` Apple Inc (AAPL)" in reply and "Cash fund · Short-term investment vehicle" in reply
+
+
+def test_bond_and_unsupported_fund_cards():
+    from draupnir.models.errors import FundTickerError
+
+    from tests.api.test_app import BOND_FUND, CAPM, FUND_PROFILES
+
+    def fetch(ticker):
+        raise FundTickerError(ticker)
+
+    fund_sources = Sources(storage.CompanyStore(fetch), price=lambda ticker, day: 50.0,
+                           quote=lambda ticker: (99.0, date(2026, 12, 4)), listing=lambda ticker: None,
+                           funds=storage.Store(lambda ticker: BOND_FUND if ticker == "bond" else None),
+                           fund_profile=lambda ticker: FUND_PROFILES[ticker], capm=lambda ticker, day: CAPM)
+    bond = text(respond(fund_sources, "!summary bond"))
+    for line in ("Yield to maturity **", "Expected return (Bogle) **", "Duration **5.0 years (fund)**", "3-5 years",
+                 "Credit quality", "BBB 40.0%", "**0.12** (adjusted 0.41)", "4.00% 2031"):
+        assert line in bond, line
+    assert "P/E" not in bond
+    gold = text(respond(fund_sources, "!summary gld"))
+    assert "Not supported" in gold and "holds a commodity or crypto asset directly" in gold
+    assert "**$99.00**" in gold and "**0.12** (adjusted 0.41)" in gold and "Largest holdings" not in gold

@@ -8,6 +8,7 @@ navigation links carry it, so moving between pages keeps the company loaded.
 """
 
 import re
+from datetime import date
 
 from flask import Blueprint, Response, abort, current_app, redirect, render_template, request, url_for
 
@@ -16,7 +17,7 @@ from draupnir.models.errors import AnalysisError, FundTickerError
 from draupnir.models.financial import split_fiscal_period
 from draupnir.models.fund import BOND_FUND, OTHER_FUND
 from draupnir.models.valuation import verdict
-from draupnir.services import bonds, financial_summary, fund, graham, ratios, storage
+from draupnir.services import bonds, financial_summary, fund, graham, portfolio, ratios, storage
 from draupnir.services.valuation import MODELS
 
 bp = Blueprint("main", __name__)
@@ -283,6 +284,37 @@ def fund_page():
                            summary=fund.summarize(holdings) if kind != OTHER_FUND else None,
                            bond=bond, expected=bonds.expected_return(bond, profile.expense_ratio if profile else None)
                            if bond else None, profile=profile, profile_note=profile_note, quote=quote, premium=premium, capm=capm)
+
+
+@bp.route("/portfolio", methods=["GET", "POST"])
+def portfolio_page():
+    """An uploaded positions export analyzed: holdings, concentration warnings, beta, Sharpe and other risk measures.
+    The file is read in memory and kept nowhere."""
+    if request.method == "GET":
+        return render_template("portfolio.html")
+    analyze = current_app.config["DRAUPNIR_PORTFOLIO"]
+    upload = request.files.get("positions")
+    try:
+        if analyze is None:
+            raise AnalysisError("No portfolio analysis on this server.")
+        if upload is None or not upload.filename:
+            raise AnalysisError("Choose a positions export (CSV) to upload.")
+        try:
+            text = upload.read().decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise AnalysisError("The file is not a text (CSV) positions export.") from exc
+        listed = {entry["ticker"] for entry in current_app.config["DRAUPNIR_TICKERS"]()}
+        held = portfolio.parse_positions(text, lambda symbol: symbol.lower().replace(".", "-") in listed)
+        report = analyze(held, date.today())
+    except AnalysisError as exc:
+        return render_template("portfolio.html", message=str(exc)), 422
+    return render_template("portfolio.html", report=report, filename=upload.filename)
+
+
+@bp.app_errorhandler(413)
+def upload_too_large(exc):
+    """An upload over MAX_CONTENT_LENGTH (only the portfolio page takes uploads)."""
+    return render_template("portfolio.html", message="The file is too large for a positions export (1 MB at most)."), 413
 
 
 @bp.get("/data_manual")

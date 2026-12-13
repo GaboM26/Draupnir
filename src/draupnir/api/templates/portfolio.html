@@ -88,7 +88,6 @@ well above the weight means the position moves the portfolio more than its size 
 
 <h3>Risk measures (backtest)</h3>
 {% if not b %}<p>Not available: {{ report.backtest_note }}</p>{% else %}
-<h3>Risk measures (backtest)</h3>
 <p><small>Today's positions held at today's weights over {{ b.months }} months ({{ b.first }} to
 {{ b.last }}), monthly total returns (dividends reinvested), cash earning the T-bill rate. This describes the
 portfolio as it stands, not the account's past trades. Risk-free rate: 13-week Treasury bill, {{ pct(b.risk_free, 2) }}

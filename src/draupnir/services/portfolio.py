@@ -181,6 +181,8 @@ def analyze(portfolio: Portfolio, day: date, closes: market.CloseHistory, is_fun
             raise AnalysisError(f"The holdings and the market share {len(joined)} months of prices; "
                                 f"the backtest needs at least {market.MIN_MONTHS}.")
         priced = sum(weights[symbol] for symbol in returns)
+        if priced <= 0:     # shorts offsetting the priced longs: nothing to scale up
+            raise AnalysisError("The holdings with enough prices net to no long position; no backtest.")
         scaled = {symbol: weights[symbol] * sum(weights.values()) / priced for symbol in returns}
         held = joined[list(scaled)]
         portfolio_returns = held.mul(pd.Series(scaled)).sum(axis=1) + cash_weight * joined["__rf"]

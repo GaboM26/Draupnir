@@ -486,3 +486,4 @@ def test_portfolio_upload():
     berkshire = client.post("/portfolio", data={"positions": (io.BytesIO(EXPORT.encode("utf-8")), "p.csv")},
                             content_type="multipart/form-data").data.decode()
     assert "BRK.B" in berkshire and "Left out of the backtest" in berkshire      # _closes has no BRK.B prices
+    assert berkshire.count("Risk measures (backtest)") == 1

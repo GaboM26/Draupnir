@@ -52,6 +52,8 @@ rate for bonds, the same bar for every company (whether or not it has bonds of i
                   offers the last 5 fiscal years (all 5 reported). Past earnings only: no projection.
   margin a year   earning power / price - Y   (Y = Moody's Aaa yield, as above)
   over ten years  10 x the margin a year, a share of the price paid (Graham: 9% vs 4% -> about 50%)
+  target price    earning power / (Y + 5%): the highest price leaving Graham's example margin of 5 points a
+                  year (about 50% over ten years). Choice: his example as the bar, the same for every company.
 
 Per share: book value = stockholders' equity / shares outstanding; tangible book value = (equity -
 goodwill - other intangibles) / shares outstanding; all from the year-t balance sheet.
@@ -535,15 +537,17 @@ def _margin_of_safety(eps: dict[int, float], t: int, aaa_yield: AaaYieldLookup |
     if earning_power is None:
         reason = (f"Earning power needs EPS for at least {fewest} of the fiscal years FY{t - span + 1}-FY{t}; "
                   f"{len(reported)} reported.")
-    elif not price:
-        reason = "No price today."
     elif aaa_yield is None:
         reason = "No Aaa bond yield on this server."
     else:
+        problems = []
         try:
-            bond_yield, bond_date = aaa_yield()
+            bond_yield, bond_date = aaa_yield()      # also without a price: the target price needs only this
         except AnalysisError as exc:
-            reason = str(exc)
+            problems.append(str(exc))
+        if not price:
+            problems.append("No price today.")
+        reason = " ".join(problems)
     return MarginOfSafety(earning_power, described, price, bond_yield, bond_date, reason, basis)
 
 

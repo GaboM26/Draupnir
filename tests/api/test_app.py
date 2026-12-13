@@ -302,10 +302,52 @@ def test_graham_page_margin_of_safety_options():
     client = app.test_client()
     page = client.get("/graham?ticker=abc").data.decode()
     assert "+8.00 points a year" in page and 'value="past10" checked' in page      # (3.9 / 30 - 5%), Graham's default
+    assert "Price for Graham's margin of safety: $39.00" in page and "P/E 10.0" in page   # 3.9 / (5% + 5%)
+    assert " ".join(page.split()).count("Today's price is 23.1% below it.") == 1        # 30 vs 39
     five = client.get("/graham?ticker=abc&margin=past5").data.decode()
     assert "+9.67 points a year" in five and 'value="past5" checked' in five        # 4.4 / 30 - 5%
     other = client.get("/graham?ticker=abc&margin=projected")
     assert other.status_code == 404 and b"basis must be one of past10, past5" in other.data
+
+
+def _graham_page(quote, financials=None, warrant_price=None):
+    from tests.services.test_graham import AAA, _company
+
+    rows = _company() if financials is None else financials
+
+    def today(ticker):
+        if quote is None:
+            raise AnalysisError("No price today for ABC on Yahoo Finance.")
+        return quote, date(2026, 12, 2)
+
+    app = create_app(storage.CompanyStore(lambda ticker: (COMPANY, rows)), price=lambda ticker, day: 50.0,
+                     quote=today, listing=lambda ticker: ListingHistory(date(1990, 3, 1), {}),
+                     tickers=lambda: [], aaa_yield=AAA, warrant_price=warrant_price)
+    return " ".join(app.test_client().get("/graham?ticker=abc").data.decode().split())
+
+
+def test_graham_page_target_price_above_at_and_with_warrants():
+    from tests.services.test_graham import _company, _listed, _with_warrants
+
+    assert "Today's price is 28.2% above it." in _graham_page(50.0)                  # 50 vs 39
+    assert "Today's price is at it." in _graham_page(39.0)
+    page = _graham_page(24.50, _with_warrants(_company()), _listed())               # adjusted 43.30 = 24.50 + 18.80
+    assert "Today's warrant-adjusted price is 11.0% above it." in page
+    assert "As a quoted price: $20.20 (less $18.80 of warrants per share at today's warrant value)." in page
+    dear = _graham_page(24.50, _with_warrants(_company()), _listed(50.0))           # 47.00 of warrants per share
+    assert "No quoted price leaves the margin: the warrants alone are worth $47.00 per share" in dear
+    assert "As a quoted price" not in dear
+
+
+def test_graham_page_target_price_without_a_price_or_a_warrant_value():
+    from tests.services.test_graham import _company, _unlisted, _with_warrants
+
+    page = _graham_page(None)
+    assert "not measurable: No price today." in page and "Price for Graham's margin of safety: $39.00" in page
+    assert "Today's price" not in page
+    unvalued = _graham_page(24.50, _with_warrants(_company()), _unlisted)
+    assert "Today's price is 37.2% below it." in unvalued                         # 24.50 vs 39, quoted price
+    assert "warrant-adjusted" not in unvalued and "As a quoted price" not in unvalued
 
 
 from draupnir.models.errors import FundTickerError

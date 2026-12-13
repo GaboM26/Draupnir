@@ -155,7 +155,8 @@ class MarginOfSafety:
     @property
     def target_pe(self) -> float | None:
         """The P/E on earning power at the target price: 1 / (bond yield + TARGET_MARGIN)."""
-        return None if self.target_price is None else 1 / (self.bond_yield + self.TARGET_MARGIN)
+        target = self.target_price
+        return None if target is None else target / self.earning_power
 
 
 @dataclass(frozen=True)

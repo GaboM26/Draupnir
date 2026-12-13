@@ -316,3 +316,14 @@ def test_target_price_needs_no_price_today():
 
     margin = graham.rate("abc", "ABC CORP", 3571, _company(), no_price, aaa_yield=AAA).margin_of_safety
     assert margin.margin is None and margin.reason == "No price today." and margin.target_price == pytest.approx(39.0)
+
+
+def test_margin_of_safety_names_both_missing_inputs():
+    def no_price(t):
+        raise AnalysisError("no quote")
+
+    def no_yield():
+        raise AnalysisError("FRED is unreachable.")
+
+    margin = graham.rate("abc", "ABC CORP", 3571, _company(), no_price, aaa_yield=no_yield).margin_of_safety
+    assert margin.reason == "FRED is unreachable. No price today." and margin.target_price is None

@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Portfolio · Draupnir{% endblock %}
+{% macro pct(value, digits=1) -%}
+  {%- if value is none -%}n/a{%- else -%}{{ ('{:,.' ~ digits ~ 'f}%').format(value * 100) }}{%- endif -%}
+{%- endmacro %}
+{% macro usd(value) -%}
+  {%- if value is none -%}n/a{%- else -%}{{ '-' if value < 0 }}${{ '{:,.2f}'.format(value|abs) }}{%- endif -%}
+{%- endmacro %}
+{% macro num(value, digits=2) -%}
+  {%- if value is none -%}n/a{%- else -%}{{ ('{:,.' ~ digits ~ 'f}').format(value) }}{%- endif -%}
+{%- endmacro %}
+{% block content %}
+<h1>Portfolio</h1>
+<p>Upload a brokerage positions export (Fidelity's "Portfolio_Positions" CSV) to see how concentrated it is and how
+it has behaved. The file is read in memory and kept nowhere: upload it again to see it again.</p>
+<form method="post" action="{{ url_for('main.portfolio_page') }}" enctype="multipart/form-data">
+  <label>Positions export <input type="file" name="positions" accept=".csv,text/csv" required></label>
+  <button type="submit">Analyze</button>
+</form>
+
+{% if report %}
+{% set p = report.portfolio_metrics %}{% set m = report.market_metrics %}
+<h2>{{ filename }}</h2>
+{% if report.warnings %}<div class="message" role="alert"><strong>Concentration:</strong>
+<ul>{% for warning in report.warnings %}<li>{% if warning.level == 'high' %}<strong>{{ warning.text }}</strong>{% else %}{{ warning.text }}{% endif %}</li>{% endfor %}</ul></div>{% endif %}
+
+<dl class="summary">
+  <dt>Value</dt><dd>{{ usd(report.portfolio.value) }}{% if report.portfolio.skipped %} <small>(without the rows not included)</small>{% endif %}{% if report.portfolio.as_of %} <small>(export of {{ report.portfolio.as_of }}, its prices)</small>{% endif %}</dd>
+  <dt>Your gain on cost</dt><dd>{{ usd(report.portfolio.gain) }} on {{ usd(report.portfolio.cost_basis) }}
+    ({{ pct(report.portfolio.gain_rate, 2) }}) <small>(unrealized, from the export: the brokerage's total gain/loss; not a
+    yearly rate, as the export does not say when each lot was bought)</small></dd>
+  <dt>Positions</dt><dd>{{ report.holdings|rejectattr('position.is_cash')|list|length }} securities; cash {{ pct(report.cash_weight) }}</dd>
+  <dt>Largest five</dt><dd>{{ pct(report.top_five_weight) }} of the portfolio</dd>
+  <dt>Effective positions</dt><dd>{{ num(report.effective_positions, 1) }}
+    <small>(1 / Herfindahl index {{ num(report.herfindahl, 3) }}, cash left out: how many equal positions would be as concentrated; a fund counts as one)</small></dd>
+</dl>
+
+<h3>Holdings</h3>
+<table>
+  <thead><tr><th>Symbol</th><th>Description</th><th>Quantity</th><th>Price</th><th>Value</th><th>Weight</th>
+    <th>Cost basis</th><th>Gain</th><th>Beta</th><th>Share of risk</th></tr></thead>
+  <tbody>
+  {% for h in report.holdings %}{% set pos = h.position %}
+  <tr>
+    <td>{% if pos.is_cash %}Cash{% else %}<a href="{{ url_for('main.fund_page', ticker=pos.symbol|lower) if h.is_fund else url_for('main.index', ticker=pos.symbol|lower) }}">{{ pos.symbol }}</a>{% if h.is_fund %} <small>(fund)</small>{% endif %}{% endif %}</td>
+    <td>{{ pos.description }}</td>
+    <td class="num">{{ '{:,.10g}'.format(pos.quantity) if pos.quantity is not none else '' }}</td>
+    <td class="num">{{ usd(pos.price) if pos.price is not none else '' }}</td>
+    <td class="num">{{ usd(pos.value) }}</td>
+    <td class="num">{{ pct(h.weight) }}</td>
+    <td class="num">{{ usd(pos.cost_basis) if pos.cost_basis is not none else '' }}</td>
+    <td class="num">{% if pos.gain is not none %}{{ usd(pos.gain) }} <small>({{ pct(pos.gain_rate) }})</small>{% endif %}</td>
+    <td class="num">{% if h.beta is none %}{% elif h.beta is string %}<small title="{{ h.beta }}">n/a</small>{% else %}{{ num(h.beta.raw) }}{% endif %}</td>
+    <td class="num">{{ pct(h.risk_share) if h.risk_share is not none else '' }}</td>
+  </tr>
+  {% endfor %}
+  {% for pos in report.portfolio.skipped %}
+  <tr>
+    <td>{{ pos.symbol }} <small>(not included)</small></td>
+    <td>{{ pos.description }}</td>
+    <td class="num">{{ '{:,.10g}'.format(pos.quantity) if pos.quantity is not none else '' }}</td>
+    <td class="num">{{ usd(pos.price) if pos.price is not none else '' }}</td>
+    <td class="num">{{ usd(pos.value) }}</td>
+    <td></td>
+    <td class="num">{{ usd(pos.cost_basis) if pos.cost_basis is not none else '' }}</td>
+    <td class="num">{% if pos.gain is not none %}{{ usd(pos.gain) }} <small>({{ pct(pos.gain_rate) }})</small>{% endif %}</td>
+    <td></td><td></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+  <tfoot>
+  <tr class="total">
+    <th colspan="4">Total{% if report.portfolio.skipped %} <small>(without the rows not included)</small>{% endif %}</th>
+    <th class="num">{{ usd(report.portfolio.value) }}</th>
+    <th class="num">{{ pct(1.0) }}</th>
+    <th class="num">{{ usd(report.portfolio.cost_basis) }}</th>
+    <th class="num">{{ usd(report.portfolio.gain) }} <small>({{ pct(report.portfolio.gain_rate) }})</small></th>
+    <th class="num">{{ num(p.beta.raw) }}</th>
+    <th class="num">{{ pct(report.holdings|rejectattr('risk_share', 'none')|sum(attribute='risk_share')) }}</th>
+  </tr>
+  </tfoot>
+</table>
+{% if report.portfolio.skipped %}<p><small>Not included: options and other contracts ({{ usd(report.portfolio.skipped|sum(attribute='value')) }}).
+They are left out of the value, the weights and every measure on this page.</small></p>{% endif %}
+<p><small>Beta: each holding's own, from up to five years of monthly total returns against SPY. Share of risk: the holding's
+share of the portfolio's variance (weight x its covariance with the portfolio / the portfolio's variance); a share
+well above the weight means the position moves the portfolio more than its size suggests.</small></p>
+
+<h3>Risk measures (backtest)</h3>
+<p><small>Today's positions held at today's weights over {{ report.months }} months ({{ report.first }} to
+{{ report.last }}), monthly total returns (dividends reinvested), cash earning the T-bill rate. This describes the
+portfolio as it stands, not the account's past trades. Risk-free rate: 13-week Treasury bill, {{ pct(report.risk_free, 2) }}
+a year on average over the window.</small></p>
+<table>
+  <thead><tr><th>Measure</th><th>Portfolio</th><th>S&amp;P 500 (SPY)</th><th>What it says</th></tr></thead>
+  <tbody>
+  <tr><td>Volatility</td><td class="num">{{ pct(p.volatility) }}</td><td class="num">{{ pct(m.volatility) }}</td><td>Annualized standard deviation of monthly returns.</td></tr>
+  <tr><td>Sharpe ratio</td><td class="num">{{ num(p.sharpe) }}</td><td class="num">{{ num(m.sharpe) }}</td><td>Return over T-bills per unit of total risk. Above 1 is good, above 2 very good; the stock market's long-run figure is about 0.4.</td></tr>
+  <tr><td>Sortino ratio</td><td class="num">{{ num(p.sortino) }}</td><td class="num">{{ num(m.sortino) }}</td><td>Like Sharpe, but only months below T-bills count as risk.</td></tr>
+  <tr><td>Beta</td><td class="num">{{ num(p.beta.raw) }} <small>(adj. {{ num(p.beta.adjusted) }})</small></td><td class="num">1.00</td><td>How much the portfolio moves with the market: 1.2 = 12% for the market's 10%. Adjusted = 2/3 raw + 1/3 (betas drift toward 1).</td></tr>
+  <tr><td>Jensen's alpha</td><td class="num">{{ pct(p.alpha) }}</td><td class="num">{{ pct(m.alpha) }}</td><td>Return a year beyond what its beta earned from the market (CAPM). Positive = added value.</td></tr>
+  <tr><td>Treynor ratio</td><td class="num">{{ pct(p.treynor) }}</td><td class="num">{{ pct(m.treynor) }}</td><td>Return over T-bills per unit of market risk (beta): Sharpe for a portfolio that is one part of a larger one.</td></tr>
+  <tr><td>Correlation (R²)</td><td class="num">{{ num(p.correlation) }} <small>({{ pct(p.r_squared, 0) }})</small></td><td class="num">1.00</td><td>R² is the share of the portfolio's swings the market explains; the rest is its own (company-specific) risk.</td></tr>
+  <tr><td>Tracking error</td><td class="num">{{ pct(p.tracking_error) }}</td><td class="num">n/a</td><td>How far the portfolio strays from the market a year (standard deviation of the difference).</td></tr>
+  <tr><td>Information ratio</td><td class="num">{{ num(p.information_ratio) }}</td><td class="num">n/a</td><td>Return over the market per unit of tracking error. Above 0.5 is good for an active manager.</td></tr>
+  <tr><td>Maximum drawdown</td><td class="num">{{ pct(p.max_drawdown) }}</td><td class="num">{{ pct(m.max_drawdown) }}</td><td>Largest fall from a month-end peak in the window.</td></tr>
+  <tr><td>Value at risk (95%, monthly)</td><td class="num">{{ pct(p.var_95) }}</td><td class="num">{{ pct(m.var_95) }}</td><td>In one month out of twenty, the loss was at least this (historical, from the window's months); on {{ usd(report.portfolio.value) }}, {{ usd(p.var_95 * report.portfolio.value) }}.</td></tr>
+  </tbody>
+</table>
+
+<h3>Backtest returns</h3>
+<p><small>What today's holdings, at today's weights, would have earned over the same {{ report.months }} months
+({{ report.first }} to {{ report.last }}), dividends reinvested. Not what your account earned: that depends on
+when you bought, and is "Your gain on cost" above.</small></p>
+<table>
+  <thead><tr><th>Measure</th><th>Portfolio</th><th>S&amp;P 500 (SPY)</th><th>What it says</th></tr></thead>
+  <tbody>
+  <tr><td>Annual return</td><td class="num">{{ pct(p.annual_return) }}</td><td class="num">{{ pct(m.annual_return) }}</td><td>Compound growth a year over the window.</td></tr>
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,124 @@
+import math
+import statistics
+from datetime import date
+
+import pandas as pd
+import pytest
+
+from draupnir.models.errors import AnalysisError
+from draupnir.services import portfolio
+
+EXPORT = "﻿" + """Account number,Account name,Symbol,Description,Quantity,Last price,Last price change,Current value,Today's gain/loss dollar,Today's gain/loss percent,Total gain/loss dollar,Total gain/loss percent,Percent of account,Cost basis total,Average cost basis,Type
+X1,Main,SPAXX**,HELD IN MONEY MARKET,,,,$500.00,,,,,5.00%,,,Cash,
+X1,Main,BRKB,BERKSHIRE HATHAWAY INC COM USD0.0033 CLASS B,4,$500.00,+$7.49,$2000.00,+$29.96,+1.30%,+$200.00,+10.00%,20.00%,$1800.00,$450.00,Cash,
+X1,Main,AAA,AAA CORP,10,$300.00,-$0.81,$3000.00,-$12.96,-0.23%,-$100.00,-3.23%,30.00%,$3100.00,$310.00,Cash,
+X2,IRA,AAA,AAA CORP,10,$300.00,-$0.81,$3000.00,-$12.96,-0.23%,+$500.00,+20.00%,30.00%,$2500.00,$250.00,Cash,
+X2,IRA,Pending activity,,,,,$1500.00,,,,,,,,,
+
+"The data and information in this spreadsheet is provided to you solely for your use."
+
+"Date downloaded Dec-06-2026 12:23 p.m ET"
+"""
+
+
+def test_parse_positions_sums_accounts_and_reads_cash_and_classes():
+    found = portfolio.parse_positions(EXPORT)
+    assert found.as_of == date(2026, 12, 6)
+    assert found.value == 10_000
+    by_symbol = {p.symbol: p for p in found.positions}
+    assert set(by_symbol) == {"AAA", "BRK.B", None}
+    assert by_symbol["AAA"].quantity == 20 and by_symbol["AAA"].value == 6000 and by_symbol["AAA"].cost_basis == 5600
+    assert by_symbol["BRK.B"].gain == 200 and by_symbol["BRK.B"].gain_rate == pytest.approx(200 / 1800)
+    assert by_symbol[None].value == 2000 and by_symbol[None].cost_basis is None   # money market + pending activity
+    assert found.positions[0].symbol == "AAA"     # largest first
+    assert found.cost_basis == 7400 and found.gain == 600 and found.gain_rate == pytest.approx(600 / 7400)
+
+
+def test_parse_positions_rejects_other_files_and_sets_options_aside():
+    with pytest.raises(AnalysisError, match="not a positions export"):
+        portfolio.parse_positions("a,b\n1,2\n")
+    option = EXPORT.replace("X1,Main,AAA,AAA CORP", "X1,Main, -AAA270115C300,AAA JAN 15 2027 $300 CALL", 1)
+    found = portfolio.parse_positions(option)
+    assert [p.symbol for p in found.skipped] == ["-AAA270115C300"] and found.skipped[0].value == 3000
+    assert found.value == 7000 and "-AAA270115C300" not in {p.symbol for p in found.positions}
+
+
+def test_plain_ticker_ending_in_a_letter_is_not_a_share_class():
+    text = EXPORT.replace("BRKB,BERKSHIRE HATHAWAY INC COM USD0.0033 CLASS B", "GOOGL,ALPHABET INC CAP STK CL A")
+    assert "GOOGL" in {p.symbol for p in portfolio.parse_positions(text).positions}
+
+
+def _daily(monthly: list[float]) -> pd.Series:
+    """Month-end closes (plus a starting close) as a daily series that monthly_returns turns back into `monthly`."""
+    ends = pd.date_range("2021-12-31", periods=len(monthly) + 1, freq="ME")
+    closes = [100.0]
+    for r in monthly:
+        closes.append(closes[-1] * (1 + r))
+    return pd.Series(closes, index=[d.date() for d in ends])
+
+
+MONTHS = 48
+MARKET = [0.02 if i % 3 else -0.03 for i in range(MONTHS)]
+STOCK_A = [2 * r for r in MARKET]                                    # beta 2
+STOCK_B = [0.01 if i % 2 else -0.01 for i in range(MONTHS)]          # its own swings
+T_BILL = 3.6                                                         # percent a year: 0.3% a month
+
+
+def _closes(symbol, start, end):
+    if symbol == portfolio.RISK_FREE:
+        index = pd.date_range("2021-12-01", periods=MONTHS + 1, freq="MS").date
+        return pd.Series(T_BILL, index=index)
+    return _daily({"SPY": MARKET, "AAA": STOCK_A, "BBB": STOCK_B}[symbol])
+
+
+def test_metrics_worked_example():
+    market = pd.Series(MARKET, index=pd.period_range("2022-01", periods=MONTHS, freq="M"))
+    rf = pd.Series(0.003, index=market.index)
+    result = portfolio.metrics("aaa", market * 2, market, rf)
+    excess = [2 * r - 0.003 for r in MARKET]
+    assert result.beta.raw == 2.0
+    assert result.sharpe == pytest.approx(statistics.mean(excess) * 12 / (statistics.stdev(excess) * math.sqrt(12)))
+    downside = math.sqrt(sum(min(x, 0) ** 2 for x in excess) / MONTHS) * math.sqrt(12)
+    assert result.sortino == pytest.approx(statistics.mean(excess) * 12 / downside)
+    market_excess = statistics.mean(MARKET) * 12 - 0.036
+    assert result.alpha == pytest.approx(statistics.mean(excess) * 12 - 2 * market_excess)
+    assert result.correlation == pytest.approx(1.0)
+    assert result.max_drawdown == pytest.approx(0.06)          # one -6% month, recovered by the next two
+    itself = portfolio.metrics("spy", market, market, rf)
+    assert itself.tracking_error is None and itself.information_ratio is None and itself.alpha == pytest.approx(0)
+
+
+def test_analyze_weights_cash_and_risk_shares():
+    held = portfolio.Portfolio((
+        portfolio.Position("AAA", "AAA CORP", 10, 50.0, 500.0, 400.0),
+        portfolio.Position("BBB", "BBB CORP", 10, 30.0, 300.0, 300.0),
+        portfolio.Position(None, "Cash and money market", None, None, 200.0, None),
+    ), None)
+    report = portfolio.analyze(held, date(2025, 12, 31), _closes, is_fund=lambda symbol: symbol == "BBB")
+    assert report.months == MONTHS and report.cash_weight == pytest.approx(0.2)
+    assert report.risk_free == pytest.approx(0.036)
+    assert report.herfindahl == pytest.approx((5 / 8) ** 2 + (3 / 8) ** 2)
+    shares = [h.risk_share for h in report.holdings if h.risk_share is not None]
+    assert sum(shares) == pytest.approx(1.0, abs=1e-3)          # cash adds almost nothing (a constant rate)
+    expected = [0.5 * a + 0.3 * b + 0.2 * 0.003 for a, b in zip(STOCK_A, STOCK_B)]
+    assert report.portfolio_metrics.beta.raw == pytest.approx(
+        pd.Series(expected).cov(pd.Series(MARKET)) / pd.Series(MARKET).var(), abs=0.01)
+    texts = " ".join(w.text for w in report.warnings)
+    assert "AAA is 50.0%" in texts and "BBB is" not in texts     # a fund is not one company
+    assert "effective positions" in texts and "Funds count as one position" in texts
+
+
+def test_analyze_needs_enough_shared_history():
+    held = portfolio.Portfolio((portfolio.Position("AAA", "AAA CORP", 1, 1.0, 1.0, 1.0),), None)
+
+    def short(symbol, start, end):
+        series = _closes(symbol, start, end)
+        return series.tail(20) if symbol == "AAA" else series
+
+    with pytest.raises(AnalysisError, match="AAA has the fewest"):
+        portfolio.analyze(held, date(2025, 12, 31), short)
+
+
+def test_short_position_gain_is_proceeds_less_cost_to_buy_back():
+    short = portfolio.Position("AAA", "AAA CORP", -12, 352.27, -4227.24, 4269.08)
+    assert short.is_short and short.gain == pytest.approx(41.84) and short.gain_rate == pytest.approx(41.84 / 4269.08)

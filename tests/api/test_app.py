@@ -439,3 +439,35 @@ def test_fund_ticker_on_company_pages(fund_client):
     assert page.status_code == 302 and page.headers["Location"].endswith("/fund?ticker=etf")
     ratios = fund_client.get("/ratios?ticker=etf")
     assert ratios.status_code == 404 and b"ETF is a fund, not an operating company" in ratios.data
+
+
+def test_portfolio_page(client):
+    assert b"Positions export" in client.get("/portfolio").data
+    missing = client.post("/portfolio", data={})
+    assert missing.status_code == 422 and b"No portfolio analysis on this server" in missing.data
+
+
+def test_portfolio_upload():
+    import io
+
+    from tests.services.test_portfolio import EXPORT, _closes
+
+    from draupnir.services import portfolio
+
+    app = create_app(storage.CompanyStore(lambda t: (COMPANY, FINANCIALS)), price=lambda t, d: 1.0,
+                     quote=lambda t: (1.0, date(2025, 12, 31)), listing=lambda t: None, tickers=lambda: [],
+                     portfolio=lambda held, day: portfolio.analyze(held, date(2025, 12, 31), _closes))
+    client = app.test_client()
+    export = EXPORT.replace("BRKB,BERKSHIRE HATHAWAY INC COM USD0.0033 CLASS B", "BBB,BBB CORP").replace(
+        "X2,IRA,Pending", "X2,IRA, -AAA270115C300,AAA JAN 15 2027 $300 CALL,1,$5.00,,$500.00,,,,,,$400.00,,Cash,\nX2,IRA,Pending")
+    page = client.post("/portfolio", data={"positions": (io.BytesIO(export.encode("utf-8")), "positions.csv")},
+                       content_type="multipart/form-data")
+    body = page.data.decode()
+    assert page.status_code == 200, body
+    for text in ("AAA is 60.0% of the portfolio", "Sharpe ratio", "Jensen", "Value at risk", "$10,000.00",
+                 "export of 2026-12-06", "Cash", "-AAA270115C300 <small>(not included)</small>",
+                 "Your gain on cost", "<h3>Backtest returns</h3>", "Total <small>(without the rows not included)</small>"):
+        assert text in body, text
+    bad = client.post("/portfolio", data={"positions": (io.BytesIO(b"a,b\n1,2\n"), "x.csv")},
+                      content_type="multipart/form-data")
+    assert bad.status_code == 422 and b"not a positions export" in bad.data

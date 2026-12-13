@@ -3,7 +3,7 @@
 Fundamental stock analysis on SEC EDGAR data: pull a company's financial statements,
 normalize them into quarterly figures, and estimate intrinsic value (DCF and P/E models).
 Served to the owner through a small localhost web UI (enter a ticker, see statements, valuations,
-the Graham rating, key ratios with benchmarks, Graham's chapter-18 financial summary table, and for an ETF its fund page) and a Discord bot (`!summary`, `!compare`, `!dcf`, `!pe`, `!ratios`, `!explain`, `!graham`, `!email`, `!help`).
+the Graham rating, key ratios with benchmarks, Graham's chapter-18 financial summary table, for an ETF its fund page, and an uploaded portfolio's risk) and a Discord bot (`!summary`, `!compare`, `!dcf`, `!pe`, `!ratios`, `!explain`, `!graham`, `!email`, `!help`).
 
 ## Known bugs
 
@@ -133,26 +133,46 @@ duration = the fund's own N-PORT DV01 (|DV01| x 10,000 / net assets; filers diff
 default share; credit quality from Yahoo (N-PORT has no ratings). BND 2026-09-30: YTM 5.4%, duration 5.5.
 Other funds: a "Not supported" flag with price, NAV, costs and beta only (page and `!summary` card).
 
+Portfolio page (`/portfolio`, since 2026-12-10): upload a Fidelity positions export (CSV, read in memory, kept
+nowhere; lots of one symbol across accounts summed, money market / pending activity = cash, BRKB + "CLASS B" ->
+BRK.B, options refused). Shows holdings with weight, gain, own beta and share of variance; concentration warnings
+(a company >10% note, >20% high; under 10 effective positions = 1/HHI; one position >50% of variance); and today's
+weights backtested over 60 months of monthly total returns (cash at the T-bill rate, ^IRX): return, volatility,
+Sharpe, Sortino, beta, Jensen's alpha, Treynor, correlation/R², tracking error, information ratio, max drawdown,
+95% monthly VaR, beside SPY (services/portfolio.py). Funds (Yahoo quoteType ETF/MUTUALFUND) are one position and
+not warned about; a look-through of their holdings is deferred (owner, 2026-12-10: "start small").
+
 ### Next steps (in order)
 
-0. **DCF page clarity** (offered 2026-12-04, owner confused NVDA's $3.09T exit-multiple value with the
+1. **Foreign filers (owner, 2026-12-10: "very important", BIDU and B named).** Foreign private issuers file
+   20-F (annual) or, Canadians, 40-F, plus 6-K, never 10-K/10-Q, so `ingest.FORMS` skips them all and pages say
+   "SEC has no 10-K or 10-Q figures". BIDU (CIK 1329099): 20-F + 6-K, us-gaap, mostly CNY (USD only as
+   convenience translations of recent years), 1 ADS = 8 class A shares (Yahoo prices are per ADS). B / Barrick
+   (CIK 756894): 40-F + 6-K, `ifrs-full` taxonomy, USD; its 6-Ks carry tagged figures (FY2025 revenue in a 6-K
+   too, and a smaller 2025 value that looks year-to-date), so interim periods may be derivable: check. Needed:
+   accept 20-F/40-F as annual filings (and 6-K values where tagged); convert non-USD units at each period's
+   rate (Yahoo FX) instead of dropping them (keep dropping a foreign unit when the same value exists in USD:
+   Berkshire's EUR/JPY notes); `ifrs-full` tags in tag_map.csv; per-ADS share counts and EPS from the ADS
+   ratio; models that need four quarters (DCF TTM) run on the annual figures when there are no quarters,
+   said on the page.
+2. **DCF page clarity** (offered 2026-12-04, owner confused NVDA's $3.09T exit-multiple value with the
    headline): label which value the verdict uses (forever-growth terminal), add a verdict for the
    exit-multiple value, and a "company value vs market cap" line. Not decided yet. Also offered: whether
    `fade` should default to 5 (standard practice; raises growth companies' values, NVDA $158 -> $201).
 
-1. **Successor registrants.** XOM's companyfacts under its current CIK holds only 2026; its history is
+3. **Successor registrants.** XOM's companyfacts under its current CIK holds only 2026; its history is
    under an earlier registrant. Detect and merge a predecessor CIK, or say so on the page.
-2. **CAPEX-TAGS and TAG-OR.** Drop the non-cash/net capex concepts and make every name in a lookup list
+4. **CAPEX-TAGS and TAG-OR.** Drop the non-cash/net capex concepts and make every name in a lookup list
    respect the statement. Small; changes some DCF results.
-3. **DCF refuses companies with no long-term debt line.** Graham already counts a filed balance sheet
+5. **DCF refuses companies with no long-term debt line.** Graham already counts a filed balance sheet
    without a debt line as zero debt; decide whether the DCF does the same. (Debt stated only per
    segment is now read from the rendered balance sheet, so this is left for genuinely debt-free filers.)
-4. **Tests for display units.** Statement and valuation pages show millions (USD m / shares m); add an
+6. **Tests for display units.** Statement and valuation pages show millions (USD m / shares m); add an
    assertion that a USD row renders in millions and an EPS row does not.
-5. **Tag map coverage.** Check a few sectors (banks, insurers, REITs, utilities) for model inputs missing
+7. **Tag map coverage.** Check a few sectors (banks, insurers, REITs, utilities) for model inputs missing
    from tag_map.csv; banks and insurers often lack current assets/liabilities and capex lines.
-6. **Graham extras** (only if wanted): NCAV grade, utility/financial substitute tests.
-7. **Deployment** (later): the math is pure; a Vercel serverless function could proxy SEC/Yahoo (see
+8. **Graham extras** (only if wanted): NCAV grade, utility/financial substitute tests.
+9. **Deployment** (later): the math is pure; a Vercel serverless function could proxy SEC/Yahoo (see
    Deployment note).
 
 ### Open decisions (decide)
@@ -224,6 +244,7 @@ src/draupnir/
     ratios.py            #   Ratio, RatioGroup, RatioReport
     financial_summary.py #   Figure, FinancialSummary (chapter 18 table rows)
     fund.py              #   FundId, Holding, FundHoldings, FundProfile, FundSummary
+    portfolio.py         #   Position, Portfolio, Metrics, Holding, PortfolioWarning, PortfolioReport
   bot.py                 # Discord bot: chat commands over the same services; answers DRAUPNIR_DISCORD_USERS only
   api/                   # localhost Flask UI + HTTP API: app factory (create_app) + blueprint
     routes.py            #   thin handlers: parse request, call services, render/serialize
@@ -241,6 +262,7 @@ src/draupnir/
     nport.py             #   SEC Form N-PORT XML -> a fund's holdings (pure)
     fund.py              #   a fund's holdings summarized: largest, asset mix, countries; stock/bond/other kind (pure; page /fund)
     bonds.py             #   a bond fund's yield to maturity, duration, maturities, issuers (pure)
+    portfolio.py         #   positions export -> holdings, concentration warnings, Sharpe/beta/alpha... (pure; page /portfolio)
     ratios.py            #   key ratios + market-wide benchmarks (Graham, practice) at today's price (pure; page /ratios, bot !ratios)
     financial_summary.py #   Intelligent Investor ch. 18 comparison table, one column per ticker (pure; page /financial_summary)
     valuation/           #   the valuation calculator. Pure: no DB, no network.

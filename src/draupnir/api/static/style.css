@@ -25,6 +25,7 @@ button { font: inherit; padding: 5px 14px; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 0.9em; }
 th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tfoot th { border-top: 2px solid var(--line); }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 tr.total td { font-weight: 600; }
 td.formula { font-family: ui-monospace, monospace; font-size: 0.85em; color: var(--muted); }

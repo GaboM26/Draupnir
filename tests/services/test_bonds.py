@@ -43,6 +43,8 @@ def test_summary_weights_yields_and_buckets_the_debt():
                                         "20 years or more": pytest.approx(0.05)}
     assert summary.issuers[0] == ("US Treasury", pytest.approx(0.6))
     assert bonds.expected_return(summary, 0.001) == pytest.approx(summary.yield_to_maturity - 0.001)
+    assert bonds.expected_return(summary, None) is None                  # no expense ratio: costs unknown
+    assert summary.average_coupon == pytest.approx((600 * 0.04 + 300 * 0.08 + 50 * 0.02) / 950)
 
 
 def test_fund_dv01_gives_the_duration_whatever_its_sign():
@@ -57,3 +59,24 @@ def test_distressed_bond_is_left_out_of_the_yield():
                  bond("Near default", 50.0, 100.0, 0.06, date(2026, 10, 15), 0.05))     # half its principal, two weeks out
     summary = bonds.summarize(FundHoldings("F", REPORT, 1000.0, positions, "a"))
     assert summary.yield_to_maturity == pytest.approx(0.04, abs=1e-3) and summary.priced_weight == pytest.approx(0.9)
+
+
+def test_par_bond_yields_its_coupon_between_coupon_dates():
+    # within a few basis points: accrued interest is linear, the discount compounds (street convention)
+    for years in (9.75, 9.6, 0.3):
+        assert bonds.yield_to_maturity(1.0, 0.05, years) == pytest.approx(0.05, abs=3e-4)
+    assert bonds.yield_to_maturity(1.0, 0.05, 9.6) == pytest.approx(0.05, abs=1e-5)
+
+
+def test_yield_noise_close_to_maturity_is_left_out():
+    positions = (bond("Treasury 2031", 900.0, 900.0, 0.04, date(2031, 3, 31), 0.9, issuer="UST"),
+                 bond("Due in days", 101.0, 100.0, 0.05, date(2026, 10, 10), 0.1))      # above par, ten days out
+    assert bonds.yield_to_maturity(1.01, 0.05, 10 / 365.25) < -0.05
+    summary = bonds.summarize(FundHoldings("F", REPORT, 1000.0, positions, "a"))
+    assert summary.yield_to_maturity == pytest.approx(0.04, abs=1e-3) and summary.priced_weight == pytest.approx(0.9)
+
+
+def test_long_zero_coupon_bond_is_priced():
+    positions = (bond("Strip 2056", 196.0, 1000.0, 0.0, date(2056, 9, 30), 1.0, issuer="UST"),)   # ~5.5% for 30 years
+    summary = bonds.summarize(FundHoldings("F", REPORT, 196.0, positions, "a"))
+    assert summary.yield_to_maturity == pytest.approx(0.055, abs=1e-3) and summary.priced_weight == pytest.approx(1.0)

@@ -50,9 +50,9 @@ def _exchange_traded_trust(ticker: str, submissions: dict) -> bool:
         return False
     try:
         return yahoo.quote_type(ticker) == "ETF"
-    except AnalysisError as exc:
-        log.warning("%s: files under the commodity-pool code; taken as a company (%s)", ticker, exc)
-        return False
+    except AnalysisError as exc:      # raised, not answered: a company or fund answer would be cached for hours
+        raise AnalysisError(f"{ticker.upper()} files under the commodity-pool code and Yahoo Finance cannot say "
+                            f"whether it is an ETF; try again later ({exc}).") from exc
 
 
 def load_fund(ticker: str, sec: SecClient, ticker_lookup: fund.TickerLookup | None = None) -> FundHoldings | None:

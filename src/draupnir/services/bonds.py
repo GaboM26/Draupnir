@@ -15,9 +15,12 @@ paying its coupon twice a year (the US convention):
 
 Mortgage- and asset-backed pools are left out of the yield and the computed duration: they repay principal along
 the way (so their final maturity overstates their life) and some filers report their original principal, not
-what is left (BND's pools priced that way yield 8-10%). A bond yielding over DISTRESSED_YIELD is left out too: priced near default (often close to maturity), its yield is
-not what it will pay, and a few such lines would pull the fund's yield up. Fund figures are value-weighted.
-Bogle's expected return for a bond fund is its starting yield less its costs (`expected_return`).
+what is left (BND's pools priced that way yield 8-10%). A bond whose yield falls outside YIELD_RANGE is left out
+too: above it, priced near default (often close to maturity), its yield is not what it will pay; below it, days
+from maturity or filed with its accrued interest, the yield is price noise. A few such lines would pull the fund's
+yield up or down. Fund figures are value-weighted.
+Bogle's expected return for a bond fund is its starting yield less its costs (`expected_return`); none when Yahoo
+gives no expense ratio.
 """
 
 from datetime import date
@@ -27,8 +30,10 @@ from draupnir.services.fund import mix
 
 MATURITY_BUCKETS = ((1, "Under 1 year"), (3, "1-3 years"), (5, "3-5 years"), (10, "5-10 years"),
                     (20, "10-20 years"), (float("inf"), "20 years or more"))
-PRICE_RANGE = (0.2, 2.0)    # per 1 of principal; outside it the line is not a plain bond position (or misfiled)
-DISTRESSED_YIELD = 0.5
+PRICE_RANGE = (0.05, 2.0)   # per 1 of principal; outside it the line is not a plain bond position (or misfiled).
+                            # The floor admits a 30-year zero-coupon bond up to a ~10% yield.
+YIELD_RANGE = (-0.05, 0.5)  # outside it the yield is price noise (days from maturity, value filed with accrued
+                            # interest) or a distressed bond's, not the fund's: left out of the yield and duration
 
 
 def summarize(holdings: FundHoldings) -> BondSummary:
@@ -41,7 +46,7 @@ def summarize(holdings: FundHoldings) -> BondSummary:
             price = h.value_usd / h.balance
             if PRICE_RANGE[0] <= price <= PRICE_RANGE[1]:
                 y = yield_to_maturity(price, h.coupon, years)
-                if y <= DISTRESSED_YIELD:
+                if YIELD_RANGE[0] <= y <= YIELD_RANGE[1]:
                     priced.append((h.value_usd, y, modified_duration(h.coupon, years, y)))
     priced_value = sum(value for value, _, _ in priced)
     if holdings.dv01 and holdings.net_assets > 0:
@@ -54,7 +59,8 @@ def summarize(holdings: FundHoldings) -> BondSummary:
         debt_weight=sum(h.weight for h in debt),
         yield_to_maturity=sum(value * y for value, y, _ in priced) / priced_value if priced_value else None,
         priced_weight=priced_value / holdings.net_assets if holdings.net_assets > 0 else 0.0,
-        average_coupon=_weighted([(h.value_usd, h.coupon) for h in debt if h.coupon is not None]),
+        average_coupon=_weighted([(h.value_usd, h.coupon) for h in debt if h.coupon is not None
+                                  and (h.maturity is None or h.maturity > holdings.report_date)]),   # matured left out, as below
         average_maturity=_weighted([(h.value_usd, years) for h, years in dated]),
         duration=duration,
         duration_source=source,
@@ -66,10 +72,10 @@ def summarize(holdings: FundHoldings) -> BondSummary:
 
 
 def expected_return(summary: BondSummary, expense_ratio: float | None) -> float | None:
-    """Bogle's expected return for bonds: the starting yield, less the fund's costs."""
-    if summary.yield_to_maturity is None:
+    """Bogle's expected return for bonds: the starting yield, less the fund's costs. None when either is unknown."""
+    if summary.yield_to_maturity is None or expense_ratio is None:
         return None
-    return summary.yield_to_maturity - (expense_ratio or 0.0)
+    return summary.yield_to_maturity - expense_ratio
 
 
 def yield_to_maturity(price: float, coupon: float, years: float) -> float:

@@ -64,4 +64,5 @@ def test_kind_follows_category_then_the_majority_of_holdings():
     assert fund.kind(fund_of(holding("A", 0.4), holding("B", 0.6, "EP")), None) == OTHER_FUND
     assert fund.kind(bills, "Commodities Broad Basket") == OTHER_FUND
     assert fund.kind(stocks, "Trading--Leveraged Equity") == OTHER_FUND
+    assert fund.kind(stocks, "Moderate Allocation") == OTHER_FUND
     assert fund.kind(None, None) == OTHER_FUND                         # a trust with no holdings report

@@ -143,6 +143,12 @@ def test_commodity_trust_is_a_fund_with_no_holdings_report(monkeypatch):
     assert load_fund("gld", _TrustSec()) is None
     with pytest.raises(FundTickerError):
         load_company("gld", _TrustSec())
+    def unreachable(ticker):
+        raise AnalysisError("Yahoo Finance is rate limiting")
+
+    monkeypatch.setattr(yahoo, "quote_type", unreachable)              # not cached as a company: raised
+    with pytest.raises(AnalysisError, match="cannot say whether it is an ETF"):
+        load_company("gld", _TrustSec())
     monkeypatch.setattr(yahoo, "quote_type", lambda ticker: "EQUITY")     # a broker under the same code
     with pytest.raises(AnalysisError, match="not a fund SEC lists"):
         load_fund("abc", _TrustSec())

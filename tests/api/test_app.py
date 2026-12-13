@@ -77,6 +77,8 @@ def test_valuation_page(client):
     assert b"millions of USD" in page.data
     bad = client.get("/valuation/dcf?ticker=abc&period=2010Q2&growth=lots")
     assert bad.status_code == 422 and b"growth must be a number" in bad.data
+    failed = client.get("/valuation/dcf?ticker=abc&years=2&growth=0.1&decline=0.5&discount=0.1&terminal_growth=0.2")
+    assert failed.status_code == 422 and b'name="period" value="2010Q2"' in failed.data   # blank period filled in
     assert client.get("/valuation/nope").status_code == 404
 
 

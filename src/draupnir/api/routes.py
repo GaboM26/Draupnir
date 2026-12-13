@@ -11,7 +11,7 @@ import re
 
 from flask import Blueprint, Response, abort, current_app, redirect, render_template, request, url_for
 
-from draupnir.api import pages, serializers
+from draupnir.api import endpoints, pages, serializers
 from draupnir.models.errors import AnalysisError, FundTickerError
 from draupnir.services import graham, ratios
 from draupnir.services.valuation import MODELS
@@ -126,7 +126,6 @@ def valuation(name: str):
         page = pages.valuation(model, form)
     except AnalysisError as exc:
         return render_template("valuation.html", message=str(exc), **context), 422
-    form["period"] = page["result"].fiscal_period
     return render_template("valuation.html", **page, **context)
 
 
@@ -182,9 +181,10 @@ def portfolio_page():
 
 @bp.app_errorhandler(413)
 def upload_too_large(exc):
-    """An upload over MAX_CONTENT_LENGTH (only the portfolio page takes uploads)."""
+    """An upload over MAX_CONTENT_LENGTH (only the portfolio page takes uploads). A handler for one status code wins
+    over endpoints.http_error, so this one answers /api itself; any other app-wide status handler must do the same."""
     message = "The file is too large for a positions export (1 MB at most)."
-    if request.path.startswith("/api/"):
+    if endpoints.is_api(request.path):
         return {"error": message}, 413
     return render_template("portfolio.html", message=message), 413
 

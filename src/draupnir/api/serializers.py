@@ -41,7 +41,8 @@ def statements_json(company: dict, ticker: str, fiscal_period: str, statements: 
 def to_json(value):
     """A model (dataclass) as JSON-ready data: its fields and its properties (gain, verdict, ...), so the frontend
     reads computed values instead of recomputing them. Dates are ISO text, enums their value, NaN and infinities
-    null. Anything else raises TypeError: a new type gets a rule here, never a silent str()."""
+    null, integer mapping keys text (JSON keys are). Anything else raises TypeError: a new type gets a rule here,
+    never a silent str()."""
     if value is None or value is pd.NA or value is pd.NaT:
         return None
     if is_dataclass(value) and not isinstance(value, type):
@@ -52,6 +53,8 @@ def to_json(value):
         return value.value
     if isinstance(value, date):
         return value.isoformat()
+    if isinstance(value, np.datetime64):
+        return to_json(pd.Timestamp(value))
     if isinstance(value, np.generic):
         value = value.item()
     if isinstance(value, float):
@@ -59,12 +62,20 @@ def to_json(value):
     if isinstance(value, (str, int)):
         return value
     if isinstance(value, Mapping):
-        return {str(key): to_json(item) for key, item in value.items()}
+        return {_key(key): to_json(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [to_json(item) for item in value]
     if isinstance(value, pd.DataFrame):
         return [{column: to_json(item) for column, item in row.items()} for row in value.to_dict("records")]
     raise TypeError(f"No JSON form for {type(value).__name__}")
+
+
+def _key(key) -> str:
+    if isinstance(key, np.generic):
+        key = key.item()
+    if isinstance(key, bool) or not isinstance(key, (str, int)):
+        raise TypeError(f"No JSON key form for {type(key).__name__}")
+    return str(key)
 
 
 def _properties(cls: type) -> list[str]:

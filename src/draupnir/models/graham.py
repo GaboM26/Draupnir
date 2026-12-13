@@ -219,6 +219,15 @@ class GrahamRating:
     margin_of_safety: MarginOfSafety | None = None
 
     @property
+    def target_quoted_price(self) -> float | None:
+        """With warrants valued, the quoted price that leaves Graham's margin: the target price less the warrants per
+        share. None without warrants valued, without a target, or when the warrants alone are worth more."""
+        target = self.margin_of_safety.target_price if self.margin_of_safety else None
+        if target is None or self.warrants is None or self.warrants.per_share is None:
+            return None
+        return target - self.warrants.per_share if target > self.warrants.per_share else None
+
+    @property
     def grade(self) -> str:
         """GrahamValue's ladder (without its NCAV grade): the best category whose quality criteria
         all pass. "Undetermined" when nothing passes yet but missing data could still change that."""

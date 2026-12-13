@@ -111,7 +111,7 @@ chapters 14 and 15), applied to the latest fiscal year loaded. Each criterion is
     Today's {% if w %}warrant-adjusted {% endif %}price
     {% if '%.1f'|format(gap|abs * 100) == '0.0' %}is at it.{% else %}is {{ '%.1f'|format(gap|abs * 100) }}%
     {{ 'below' if gap > 0 else 'above' }} it.{% endif %}{% endwith %}{% endif %}
-    {% if w %}{% if ms.target_price > w.per_share %}As a quoted price: ${{ '%.2f'|format(ms.target_price - w.per_share) }}
+    {% if w %}{% if rating.target_quoted_price is not none %}As a quoted price: ${{ '%.2f'|format(rating.target_quoted_price) }}
     (less ${{ '%.2f'|format(w.per_share) }} of warrants per share at today's warrant value).{% else %}No quoted
     price leaves the margin: the warrants alone are worth ${{ '%.2f'|format(w.per_share) }} per share at today's
     value.{% endif %}{% endif %}

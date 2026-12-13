@@ -38,8 +38,11 @@ def test_to_json_gives_fields_and_properties():
     assert data == {"day": "2026-01-02", "amount": 1.5, "count": 3, "color": "Red", "pairs": [["a", 0.5]],
                     "double": 3.0}
     assert serializers.to_json({"x": float("nan"), "y": float("inf"), "z": pd.NA}) == {"x": None, "y": None, "z": None}
+    assert serializers.to_json({1991: 1.0, "x": np.datetime64("2026-01-02")}) == {"1991": 1.0, "x": "2026-01-02T00:00:00"}
     with pytest.raises(TypeError):
         serializers.to_json(object())
+    with pytest.raises(TypeError):
+        serializers.to_json({(1, 2): 1.0})
 
 
 def test_tickers(client):
@@ -66,8 +69,17 @@ def test_errors_are_json(client):
     assert blank.status_code == 400 and blank.get_json() == {"error": "Give a ticker."}
     unknown = client.get("/api/nothing")
     assert unknown.status_code == 404 and "error" in unknown.get_json()
-    assert client.post("/api/tickers").get_json()["error"]                     # wrong method: 405, still JSON
+    wrong = client.post("/api/tickers")
+    assert wrong.status_code == 405 and wrong.get_json()["error"] and "GET" in wrong.headers["Allow"]
+    assert client.get("/api").get_json()["error"]
     assert client.get("/nothing").mimetype == "text/html"                      # pages keep Flask's error page
+
+
+def test_a_crash_is_a_json_500(client):
+    client.application.testing = False
+    client.application.config["DRAUPNIR_TICKERS"] = lambda: 1 / 0
+    crash = client.get("/api/tickers")
+    assert crash.status_code == 500 and crash.get_json() == {"error": "Internal server error."}
 
 
 def test_fund_ticker_is_named(fund_client):
@@ -105,6 +117,18 @@ def test_graham():
     assert client.get("/api/graham?ticker=abc&margin=projected").status_code == 404
 
 
+def test_graham_target_as_a_quoted_price():
+    from tests.services.test_graham import AAA, _company, _listed, _with_warrants
+
+    app = create_app(storage.CompanyStore(lambda ticker: (COMPANY, _with_warrants(_company()))),
+                     price=lambda ticker, day: 50.0, quote=lambda ticker: (24.5, date(2026, 12, 2)),
+                     listing=lambda ticker: ListingHistory(date(1990, 3, 1), {}), tickers=lambda: [], aaa_yield=AAA,
+                     warrant_price=_listed())
+    rating = app.test_client().get("/api/graham?ticker=abc").get_json()["rating"]
+    assert rating["target_quoted_price"] == pytest.approx(20.20)                  # 39.00 - 18.80 of warrants
+    assert rating["listing"]["dividends_by_year"] == {}
+
+
 def test_ratios(client):
     data = client.get("/api/ratios?ticker=abc").get_json()
     ratios = {r["name"]: r for group in data["report"]["groups"] for r in group["ratios"]}
@@ -118,7 +142,7 @@ def test_fund(fund_client):
     assert data["kind"] == "stock" and data["premium"] == pytest.approx(0.01)
     assert "holdings" not in data["holdings"] and "holdings" not in data["summary"]   # the full list is left out
     assert data["summary"]["largest"][0]["ticker"] == "AAPL" and data["profile"]["multiples"][0] == ["P/E", 22.1]
-    assert data["capm"]["beta"]["raw"] == 0.12
+    assert data["capm"]["beta"]["raw"] == 0.12 and data["holdings"]["report_date"] == "2026-09-30"
     bond = fund_client.get("/api/fund?ticker=bond").get_json()
     assert bond["kind"] == "bond" and bond["bond"]["duration_source"] == "fund" and bond["expected"] is not None
     gld = fund_client.get("/api/fund?ticker=gld").get_json()
@@ -144,7 +168,8 @@ def test_portfolio():
     report = data["report"]
     assert report["portfolio"]["value"] == pytest.approx(10_000) and report["effective_positions"] is not None
     assert report["backtest"]["portfolio_metrics"]["r_squared"] is not None
-    assert any(h["position"]["is_cash"] for h in report["holdings"])
+    cash = next(h for h in report["holdings"] if h["position"]["is_cash"])
+    assert cash["beta"] is None and all(h["beta"] is None or isinstance(h["beta"], dict) for h in report["holdings"])
     bad = client.post("/api/portfolio", data={}, content_type="multipart/form-data")
     assert bad.status_code == 422 and bad.get_json()["error"].startswith("Choose a positions export")
     big = client.post("/api/portfolio", data={"positions": (io.BytesIO(b"x" * (2 * 1024 * 1024)), "big.csv")},
@@ -168,7 +193,7 @@ def test_financial_summary():
     client = app.test_client()
     data = client.get("/api/financial_summary?tickers=abc zzz").get_json()
     assert [s["ticker"] for s in data["summaries"]] == ["abc"] and "ZZZ is not in SEC" in data["errors"][0]
-    pe = next(row for row in data["rows"] if row["label"] == "Price/earnings")
-    assert pe["cells"][0]["value"] == pytest.approx(30.0)                            # 60 / 2.0
+    row = next(i for i, row in enumerate(data["rows"]) if row["label"] == "Price/earnings")
+    assert data["summaries"][0]["figures"][row]["value"] == pytest.approx(30.0)      # 60 / 2.0
     assert client.get("/api/financial_summary?tickers=zzz").status_code == 404
     assert client.get("/api/financial_summary").status_code == 400

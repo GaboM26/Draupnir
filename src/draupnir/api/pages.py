@@ -97,12 +97,13 @@ def valuation_form(model: ValuationModel, args) -> dict:
 
 
 def valuation(model: ValuationModel, form: dict) -> dict:
-    """The company valued with the form's parameters (blank period = the latest loaded), and today's price with its
-    verdict."""
+    """The company valued with the form's parameters, and today's price with its verdict. A blank period is filled in
+    the form with the latest loaded, also when the model then has no answer."""
     params = model.parse_params({key: form[key] for key in model.default_params()})
     data = company(form["ticker"])
+    form["period"] = form["period"] or data.latest_period
     config = current_app.config
-    result = model.calculate(form["ticker"], form["period"] or data.latest_period, data.financials,
+    result = model.calculate(form["ticker"], form["period"], data.financials,
                              config["DRAUPNIR_PRICE"], params, config["DRAUPNIR_CONSENSUS"], config["DRAUPNIR_CAPM"])
     today = quote(form["ticker"])
     if "price" in today:

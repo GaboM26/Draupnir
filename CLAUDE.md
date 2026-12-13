@@ -247,9 +247,11 @@ src/draupnir/
     fund.py              #   FundId, Holding, FundHoldings, FundProfile, FundSummary
     portfolio.py         #   Position, Portfolio, Metrics, Holding, PortfolioWarning, PortfolioReport
   bot.py                 # Discord bot: chat commands over the same services; answers DRAUPNIR_DISCORD_USERS only
-  api/                   # localhost Flask UI + HTTP API: app factory (create_app) + blueprint
-    routes.py            #   thin handlers: parse request, call services, render/serialize
-    serializers.py       #   models -> JSON / CSV
+  api/                   # localhost Flask UI + HTTP API: app factory (create_app) + blueprints
+    pages.py             #   what each page shows, gathered from the services (shared by routes and endpoints)
+    routes.py            #   HTML pages: parse request, call pages, render a template (replaced by frontend/, see below)
+    endpoints.py         #   JSON API under /api: the same pages as data; errors are {"error"} with a status
+    serializers.py       #   models -> JSON (fields + properties) / CSV
     templates/, static/
   services/              # business logic. Receives data and clients as arguments.
     ingest.py            #   SEC companyfacts JSON -> company row + FinancialRows; to_quarterly. Pure.
@@ -291,6 +293,10 @@ arguments, so they stay pure, testable, and portable (e.g. to a serverless funct
 To add or replace a valuation model: subclass `services.valuation.base.ValuationModel`, implement
 `default_params` and `calculate`, add an instance to `MODELS` in `services/valuation/__init__.py`;
 it gets a page at `/valuation/<name>` automatically.
+
+Frontend split (owner, 2026-12-13): the Jinja pages move to a Next.js app in `frontend/` (App Router, TypeScript,
+Tailwind; today's plain look kept for now, restyled later; a few Vitest tests) over the JSON API in `api/endpoints.py`,
+page by page; the HTML routes, templates and cookies go once every page has moved. The Discord bot is unaffected.
 
 ## Commands
 

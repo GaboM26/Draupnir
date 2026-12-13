@@ -1,0 +1,206 @@
+"""What each page shows, gathered from the services: shared by the HTML pages (routes.py) and the JSON API
+(endpoints.py). Each function needs a Flask app context (the services wired in by create_app) and raises
+AnalysisError when there is no answer to show."""
+
+from datetime import date
+
+from flask import current_app
+from werkzeug.datastructures import FileStorage
+
+from draupnir.models.errors import AnalysisError
+from draupnir.models.financial import split_fiscal_period
+from draupnir.models.fund import BOND_FUND, OTHER_FUND
+from draupnir.models.portfolio import PortfolioReport
+from draupnir.models.valuation import verdict
+from draupnir.services import bonds, financial_summary as summary_service, fund as fund_service, graham as graham_service
+from draupnir.services import portfolio as portfolio_service, ratios as ratios_service, storage
+from draupnir.services.valuation import ValuationModel
+
+STATEMENT_TITLES = (("BS", "Balance sheet"), ("IS", "Income statement"), ("CF", "Cash flow statement"))
+MAX_SUMMARY_TICKERS = 4
+
+
+def company(ticker: str) -> storage.CompanyData:
+    """The company for `ticker`, from memory or fetched from SEC."""
+    data = current_app.config["DRAUPNIR_COMPANIES"].get(ticker)
+    if data.latest_period is None:
+        raise AnalysisError(f"SEC has no 10-K or 10-Q figures for {ticker.upper()}.")
+    return data
+
+
+def quote(ticker: str) -> dict:
+    """Today's price from Yahoo for the page header: {"price", "date"} or {"error"}."""
+    try:
+        price, day = current_app.config["DRAUPNIR_QUOTE"](ticker)
+    except AnalysisError as exc:
+        return {"error": str(exc)}
+    return {"price": price, "date": day}
+
+
+def capm(ticker: str, day):
+    """Beta and the risk-free rate for `ticker` as of `day` (models/valuation.CapmInputs), or why there are none."""
+    lookup = current_app.config["DRAUPNIR_CAPM"]
+    if lookup is None:
+        return "no market prices on this server"
+    try:
+        return lookup(ticker, day)
+    except AnalysisError as exc:
+        return str(exc)
+
+
+def consensus(ticker: str):
+    """Analysts' EPS estimates for `ticker` (models/valuation.EpsConsensus), or why there are none."""
+    lookup = current_app.config["DRAUPNIR_CONSENSUS"]
+    if lookup is None:
+        return "no analyst estimates on this server"
+    try:
+        return lookup(ticker)
+    except AnalysisError as exc:
+        return str(exc)
+
+
+def consensus_line(ticker: str) -> dict:
+    """The analysts' consensus line: {"figures": {key: Figure}, "analysts"} or {"error"}."""
+    estimate = consensus(ticker)
+    if isinstance(estimate, str):
+        return {"error": estimate}
+    figures = summary_service.consensus_figures(estimate, quote(ticker).get("price"))
+    return {"figures": {f.key: f for f in figures}, "analysts": estimate.analysts}
+
+
+def period_statements(ticker: str, fiscal_period: str) -> tuple[dict, object]:
+    """(company row, its statement rows for `fiscal_period`)."""
+    year, quarter = split_fiscal_period(fiscal_period)
+    data = company(ticker)
+    rows = storage.period_statements(data.financials, year, quarter)
+    if rows.empty:
+        raise AnalysisError(f"No statements loaded for {ticker} in {fiscal_period}.")
+    return data.company, rows
+
+
+def statements(ticker: str, fiscal_period: str) -> dict:
+    """The statements page: the company, today's price, the consensus line and one table per statement."""
+    company_row, rows = period_statements(ticker, fiscal_period)
+    period_end = rows["data_date"].max()
+    return {"company": company_row, "ticker": ticker, "fiscal_period": fiscal_period,
+            "period_end": f"{period_end[:4]}-{period_end[4:6]}-{period_end[6:]}",
+            "quote": quote(ticker), "consensus": consensus_line(ticker),
+            "tables": {stmt: rows[rows["stmt"] == stmt] for stmt, _ in STATEMENT_TITLES}}
+
+
+def valuation_form(model: ValuationModel, args) -> dict:
+    """The valuation form as typed: ticker, period and each parameter (as text; its default when not given)."""
+    form = {"ticker": args.get("ticker", "").strip().lower(), "period": args.get("period", "").strip().upper()}
+    form.update({key: args.get(key, "" if value is None else str(value))
+                 for key, value in model.default_params().items()})
+    return form
+
+
+def valuation(model: ValuationModel, form: dict) -> dict:
+    """The company valued with the form's parameters, and today's price with its verdict. A blank period is filled in
+    the form with the latest loaded, also when the model then has no answer."""
+    params = model.parse_params({key: form[key] for key in model.default_params()})
+    data = company(form["ticker"])
+    form["period"] = form["period"] or data.latest_period
+    config = current_app.config
+    result = model.calculate(form["ticker"], form["period"], data.financials,
+                             config["DRAUPNIR_PRICE"], params, config["DRAUPNIR_CONSENSUS"], config["DRAUPNIR_CAPM"])
+    today = quote(form["ticker"])
+    if "price" in today:
+        today["verdict"] = verdict(result.intrinsic_value, today["price"])
+    return {"company": data.company, "result": result, "quote": today}
+
+
+def graham(ticker: str, basis: str) -> dict:
+    """The Graham rating, with earning power for the margin of safety measured over `basis`."""
+    listing, listing_note = None, None
+    data = company(ticker)
+    config = current_app.config
+    try:
+        listing = config["DRAUPNIR_LISTING"](ticker)
+    except AnalysisError as exc:
+        listing_note = str(exc)
+    rating = graham_service.rate(ticker, data.company["name"], data.company["sic"], data.financials,
+                                 config["DRAUPNIR_QUOTE"], listing, config["DRAUPNIR_WARRANT_PRICE"],
+                                 config["DRAUPNIR_AAA_YIELD"], basis)
+    return {"company": data.company, "rating": rating, "listing_note": listing_note}
+
+
+def ratios(ticker: str, standard: str) -> dict:
+    """Key ratios at today's price against `standard`'s benchmarks, with industry medians when the server has them."""
+    data = company(ticker)
+    price, day = current_app.config["DRAUPNIR_QUOTE"](ticker)
+    report = ratios_service.compute(ticker, data.latest_period, data.financials, price, day, standard,
+                                    current_app.config["DRAUPNIR_WARRANT_PRICE"], capm(ticker, day))
+    industry = current_app.config["DRAUPNIR_INDUSTRY"]
+    if industry is not None:
+        report = ratios_service.with_industry(report, industry.lookup(ticker))
+    return {"company": data.company, "report": report, "consensus": consensus_line(ticker)}
+
+
+def fund(ticker: str) -> dict:
+    """A fund's (ETF's) holdings from its latest N-PORT filing, beside Yahoo's profile of the fund. Stock and bond
+    funds are analyzed; any other fund (commodity, crypto, leveraged, allocation) gets its price, profile and beta."""
+    funds = current_app.config["DRAUPNIR_FUNDS"]
+    if funds is None:
+        raise AnalysisError("No fund data on this server.")
+    holdings = funds.get(ticker)
+    profile, profile_note = None, None
+    lookup = current_app.config["DRAUPNIR_FUND_PROFILE"]
+    if lookup is not None:
+        try:
+            profile = lookup(ticker)
+        except AnalysisError as exc:
+            profile_note = str(exc)
+    kind = fund_service.kind(holdings, profile.category if profile else None)
+    bond = bonds.summarize(holdings) if kind == BOND_FUND else None
+    today = quote(ticker)
+    premium = (today["price"] / profile.nav - 1) if profile and profile.nav and "price" in today else None
+    return {"kind": kind, "holdings": holdings,
+            "summary": fund_service.summarize(holdings) if kind != OTHER_FUND else None,
+            "bond": bond, "expected": bonds.expected_return(bond, profile.expense_ratio if profile else None)
+            if bond else None,
+            "profile": profile, "profile_note": profile_note, "quote": today, "premium": premium,
+            "capm": capm(ticker, today["date"]) if "date" in today else None}
+
+
+def portfolio(upload: FileStorage | None) -> PortfolioReport:
+    """An uploaded positions export analyzed as held today. The file is read in memory and kept nowhere."""
+    analyze = current_app.config["DRAUPNIR_PORTFOLIO"]
+    if analyze is None:
+        raise AnalysisError("No portfolio analysis on this server.")
+    if upload is None or not upload.filename:
+        raise AnalysisError("Choose a positions export (CSV) to upload.")
+    try:
+        text = upload.read().decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise AnalysisError("The file is not a text (CSV) positions export.") from exc
+    listed = {entry["ticker"] for entry in current_app.config["DRAUPNIR_TICKERS"]()}
+    held = portfolio_service.parse_positions(text, lambda symbol: symbol.lower().replace(".", "-") in listed)
+    return analyze(held, date.today())
+
+
+def ticker_list(text: str) -> list[str]:
+    """'ko, pep' -> ['ko', 'pep']: distinct, at most MAX_SUMMARY_TICKERS."""
+    return list(dict.fromkeys(text.replace(",", " ").split()))[:MAX_SUMMARY_TICKERS]
+
+
+def financial_summary(tickers: list[str], compare: list[str]) -> dict:
+    """The Intelligent Investor's chapter 18 table, one column per ticker, each followed by its related
+    company (closest in size in its Yahoo industry), as Graham compared pairs. Companies in `compare`
+    replace the related companies. Companies without figures are left out and listed in `errors`."""
+    result = summary_service.compare(tickers, compare, _summary, current_app.config["DRAUPNIR_INDUSTRY_COMPANIES"])
+    summaries = list(result.summaries)
+    return {"summaries": summaries, "related_to": result.related_to,
+            "rows": summary_service.rows(summaries) if summaries else [], "errors": list(result.errors)}
+
+
+def _summary(ticker: str):
+    data = company(ticker)
+    price, day = current_app.config["DRAUPNIR_QUOTE"](ticker)
+    try:
+        listing = current_app.config["DRAUPNIR_LISTING"](ticker)
+    except AnalysisError:
+        listing = None          # "dividends since" falls back to SEC's fiscal years
+    return summary_service.summarize(ticker, data.company["name"], data.financials, price, day, listing,
+                                     current_app.config["DRAUPNIR_WARRANT_PRICE"], consensus(ticker))

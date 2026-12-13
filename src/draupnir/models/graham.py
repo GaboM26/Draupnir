@@ -158,6 +158,17 @@ class MarginOfSafety:
         target = self.target_price
         return None if target is None else target / self.earning_power
 
+    @property
+    def target_margin(self) -> float:
+        return self.TARGET_MARGIN
+
+    @property
+    def target_gap(self) -> float | None:
+        """How far the price is below the target price, as a share of the target (negative: above it)."""
+        if self.target_price is None or not self.price:
+            return None
+        return 1 - self.price / self.target_price
+
 
 @dataclass(frozen=True)
 class WarrantAdjustment:
@@ -206,6 +217,15 @@ class GrahamRating:
     listing: ListingHistory | None = None   # None when Yahoo had no record
     warrants: WarrantAdjustment | None = None   # None when the latest balance sheet shows no warrants
     margin_of_safety: MarginOfSafety | None = None
+
+    @property
+    def target_quoted_price(self) -> float | None:
+        """With warrants valued, the quoted price that leaves Graham's margin: the target price less the warrants per
+        share. None without warrants valued, without a target, or when the warrants alone are worth more."""
+        target = self.margin_of_safety.target_price if self.margin_of_safety else None
+        if target is None or self.warrants is None or self.warrants.per_share is None:
+            return None
+        return target - self.warrants.per_share if target > self.warrants.per_share else None
 
     @property
     def grade(self) -> str:

@@ -66,7 +66,9 @@ def create_app(companies: CompanyStore, price: PriceLookup, quote: QuoteLookup, 
     app.config["DRAUPNIR_PORTFOLIO"] = portfolio
     app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
 
+    from draupnir.api.endpoints import api
     from draupnir.api.routes import bp
 
     app.register_blueprint(bp)
+    app.register_blueprint(api)
     return app

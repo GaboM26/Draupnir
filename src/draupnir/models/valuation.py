@@ -77,9 +77,9 @@ class ValuationResult:
     """What makes the value less reliable (assumed inputs, a value resting on the terminal value, ...)."""
 
     @property
-    def upside(self) -> float:
-        """Fractional difference of intrinsic value over current price (0.25 = 25% undervalued)."""
-        return self.intrinsic_value / self.current_price - 1
+    def upside(self) -> float | None:
+        """Fractional difference of intrinsic value over current price (0.25 = 25% undervalued); None at a zero price."""
+        return self.intrinsic_value / self.current_price - 1 if self.current_price else None
 
     @property
     def verdict(self) -> str:
@@ -89,6 +89,8 @@ class ValuationResult:
 def verdict(value: float, price: float) -> str:
     """Over/under-valued summary: undervaluation is measured relative to the price,
     overvaluation relative to the intrinsic value."""
+    if not value or not price:
+        return "No verdict: the estimated value or the price is zero."
     if value > price:
         return f"Undervalued by {abs((value / price - 1) * 100):.2f}%."
     if value < price:

@@ -31,8 +31,10 @@ export async function getJson<T>(path: string, query: Record<string, string | un
     // not JSON: the proxy could not reach the API, or it crashed before answering
   }
   if (!response.ok) {
-    const answer = (body ?? {}) as { error?: string; fund_ticker?: string };
-    throw new ApiError(answer.error ?? `The server answered ${response.status}.`, response.status, answer.fund_ticker);
+    const answer = (body ?? {}) as { error?: unknown; fund_ticker?: unknown };
+    const message = typeof answer.error === "string" ? answer.error : `The server answered ${response.status}.`;
+    const fundTicker = typeof answer.fund_ticker === "string" ? answer.fund_ticker : undefined;
+    throw new ApiError(message, response.status, fundTicker);
   }
   if (body === null) {
     throw new ApiError("The server's answer could not be read.", response.status);

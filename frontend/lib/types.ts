@@ -37,6 +37,8 @@ export interface Consensus {
 export interface StatementRow {
   tag_sec: string | null;
   label_sec: string | null;
+  report: number | null;
+  line: number | null;
   stmt: "BS" | "IS" | "CF";
   data_date: string;
   fy: string;

@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import "./styles/globals.css";
-import NavBar from "./components/NavBar";
+import NavBar, { NavLinks } from "./components/NavBar";
 
 export { metadata } from "@/lib/metadata";
 
@@ -12,7 +12,8 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body>
-        <Suspense>
+        {/* static pages are prerendered without a query: the same links, nothing carried over */}
+        <Suspense fallback={<NavLinks query="" />}>
           <NavBar />
         </Suspense>
         <main>{children}</main>

@@ -8,7 +8,7 @@ export default function Industry({ company }: { company: Company }) {
     <p className="industry">
       {company.sector ?? "Sector not classified"}
       {company.sic_description && ` · ${titleCase(company.sic_description)}`}
-      {company.sic && <small> (SIC {company.sic})</small>}
+      {company.sic != null && <small> (SIC {company.sic})</small>}
     </p>
   );
 }

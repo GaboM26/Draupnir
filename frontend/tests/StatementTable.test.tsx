@@ -4,7 +4,7 @@ import StatementTable from "@/app/components/StatementTable";
 import type { StatementRow } from "@/lib/types";
 
 const row = (tag: string, value: number, uom: string, total = false): StatementRow => ({
-  tag_sec: tag, label_sec: null, stmt: "IS", data_date: "20260930", fy: "2026", fq: "Q3", qtrs: "0", uom,
+  tag_sec: tag, label_sec: null, report: null, line: null, stmt: "IS", data_date: "20260930", fy: "2026", fq: "Q3", qtrs: "0", uom,
   tag_renamed: tag, value, line_item: total ? "yes" : null, url: null,
 });
 

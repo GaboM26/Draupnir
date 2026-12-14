@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { amount, dollars, percent, statementUnit, statementValue, titleCase } from "@/lib/format";
+import { amount, dollars, number, percent, statementUnit, statementValue, titleCase } from "@/lib/format";
 
 describe("statement values", () => {
   it("shows USD and share counts in millions, per-share figures as filed", () => {
@@ -23,7 +23,14 @@ describe("amounts", () => {
     expect(amount(null, dollars)).toBe("—");
   });
 
-  it("title-cases SEC's industry titles", () => {
+  it("title-cases SEC's industry titles as Python does", () => {
     expect(titleCase("ELECTRONIC COMPUTERS")).toBe("Electronic Computers");
+    expect(titleCase("3D PRINT")).toBe("3D Print");
+  });
+
+  it("rounds and groups as Python's format specs", () => {
+    expect(number(1.005)).toBe("1.00");
+    expect(number(1234567.891)).toBe("1,234,567.89");
+    expect(amount(12.3456, percent)).toBe("1234.56%");
   });
 });

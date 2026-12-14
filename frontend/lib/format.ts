@@ -1,9 +1,14 @@
 // Number formats shared by the pages.
 
-/** "1,234.50"; null and NaN as "". */
-export function number(value: number | null | undefined, digits = 2): string {
+/** "1,234.50" as Python's "{:,.2f}": rounds the exact binary value (1.005 -> "1.00"); only an exact tie (0.125)
+ * differs, rounded away from zero here and to even in Python. Null and NaN as "". */
+export function number(value: number | null | undefined, digits = 2, grouped = true): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "";
-  return value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  const fixed = value.toFixed(digits);
+  if (!grouped) return fixed;
+  const [whole, fraction] = fixed.split(".");
+  const withCommas = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return fraction === undefined ? withCommas : `${withCommas}.${fraction}`;
 }
 
 /** Units shown in millions on the statements: company-wide amounts and share counts (not per-share figures). */
@@ -28,10 +33,10 @@ export function amount(value: number | null, format: (absolute: number) => strin
 }
 
 export const dollars = (value: number) => `$${number(value)}`;
-export const percent = (value: number) => `${number(value * 100)}%`;
+export const percent = (value: number) => `${number(value * 100, 2, false)}%`;
 export const multiple = (value: number) => number(value, 1);
 
-/** Title Case for SEC's upper-case industry titles ("ELECTRONIC COMPUTERS" -> "Electronic Computers"). */
+/** Title Case as Python's str.title(), for SEC's upper-case industry titles ("3D PRINT" -> "3D Print"). */
 export function titleCase(text: string): string {
-  return text.toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
+  return text.toLowerCase().replace(/(^|[^a-z])([a-z])/g, (_, before: string, letter: string) => before + letter.toUpperCase());
 }

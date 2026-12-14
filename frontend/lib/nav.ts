@@ -3,12 +3,13 @@
 export interface NavItem {
   label: string;
   href: string;
-  keeps: ("ticker" | "period")[]; // query parameters carried over from the page being viewed
+  keeps: ("ticker" | "period")[]; // query parameters carried over, also by pages that do not use them, so the
+  // company stays loaded when moving through them
 }
 
 export const NAV_ITEMS: NavItem[] = [
   { label: "Statements", href: "/", keeps: ["ticker", "period"] },
-  { label: "Tickers", href: "/tickers", keeps: [] },
+  { label: "Tickers", href: "/tickers", keeps: ["ticker", "period"] },
 ];
 
 /** A nav link that keeps the loaded company (and period) when moving between pages. */

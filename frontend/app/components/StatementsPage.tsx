@@ -1,6 +1,7 @@
 "use client";
 import Form from "next/form";
 import Link from "next/link";
+import { type FormEvent, useEffect } from "react";
 import { apiUrl } from "@/lib/api";
 import { dollars } from "@/lib/format";
 import type { StatementsPage as Page } from "@/lib/types";
@@ -18,7 +19,14 @@ const STATEMENTS = [
 
 /** The form to look up a company's statements; with a ticker, its statements for the period. */
 export default function StatementsPage({ ticker, period }: { ticker: string; period: string }) {
-  const state = useApi<Page>(ticker ? "statements" : null, { ticker, period });
+  const [state, retry] = useApi<Page>(ticker ? "statements" : null, { ticker, period });
+
+  // Submitting the same query again (after a failure) navigates to the same URL: ask the API again.
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    const form = new FormData(event.currentTarget);
+    const typed = (name: string) => String(form.get(name) ?? "").trim();
+    if (typed("ticker").toLowerCase() === ticker && typed("period").toUpperCase() === period) retry();
+  }
 
   if (state.status === "done") return <Statements page={state.data} />;
   return (
@@ -30,7 +38,7 @@ export default function StatementsPage({ ticker, period }: { ticker: string; per
         from SEC filings. Single-quarter values are shown; Q4 also shows the full fiscal year.
       </p>
       {/* keyed so a new search resets the inputs to what the URL says */}
-      <Form key={`${ticker} ${period}`} action="/">
+      <Form key={`${ticker} ${period}`} action="/" onSubmit={onSubmit}>
         <label>
           Ticker <input name="ticker" defaultValue={ticker} required autoComplete="off" />
         </label>
@@ -39,7 +47,7 @@ export default function StatementsPage({ ticker, period }: { ticker: string; per
         </label>
         <button type="submit">Show statements</button>
       </Form>
-      {state.status === "loading" && <p className="hint">Loading {ticker.toUpperCase()} from SEC…</p>}
+      {state.status === "loading" && <p className="hint" role="status">Loading {ticker.toUpperCase()} from SEC…</p>}
       <p>
         Not sure of the ticker? See <Link href="/tickers">every listed company</Link>.
       </p>
@@ -50,6 +58,9 @@ export default function StatementsPage({ ticker, period }: { ticker: string; per
 function Statements({ page }: { page: Page }) {
   const { company, ticker, fiscal_period: period, quote } = page;
   const query = { ticker, period };
+  useEffect(() => {
+    document.title = `${ticker.toUpperCase()} ${period} · Draupnir`;
+  }, [ticker, period]);
   return (
     <>
       <h1>
@@ -69,7 +80,7 @@ function Statements({ page }: { page: Page }) {
       </p>
       <ConsensusLine consensus={page.consensus} />
       <p>
-        Fiscal period {period}, period ending {page.period_end}. CIK {company.cik_id}, EIN {company.ein}.{" "}
+        Fiscal period {period}, period ending {page.period_end}. CIK {company.cik_id}{company.ein && `, EIN ${company.ein}`}.{" "}
         <a href={`https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${company.cik_id}`}>
           Filings on EDGAR
         </a>

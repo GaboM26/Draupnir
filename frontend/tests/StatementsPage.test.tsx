@@ -41,6 +41,12 @@ describe("StatementsPage", () => {
     expect(screen.getByRole("button", { name: "Show statements" })).toBeTruthy();
   });
 
+  it("shows a fund's message (its page moves here later)", async () => {
+    answer(404, { error: "SPY is a fund, not an operating company: see its Fund page.", fund_ticker: "spy" });
+    render(<StatementsPage ticker="spy" period="" />);
+    expect((await screen.findByRole("alert")).textContent).toContain("SPY is a fund");
+  });
+
   it("asks nothing until a ticker is given", () => {
     const fetch = answer(200, PAGE);
     render(<StatementsPage ticker="" period="" />);

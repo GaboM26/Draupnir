@@ -37,8 +37,8 @@ export interface Consensus {
 export interface StatementRow {
   tag_sec: string | null;
   label_sec: string | null;
-  report: number | null;
-  line: number | null;
+  report: string | null;
+  line: string | null; // zero-padded position on the statement ("012"), "999" when unmapped
   stmt: "BS" | "IS" | "CF";
   data_date: string;
   fy: string;

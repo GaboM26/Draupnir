@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import StatementsPage from "@/app/components/StatementsPage";
 import type { StatementsPage as Page } from "@/lib/types";
@@ -45,6 +45,18 @@ describe("StatementsPage", () => {
     answer(404, { error: "SPY is a fund, not an operating company: see its Fund page.", fund_ticker: "spy" });
     render(<StatementsPage ticker="spy" period="" />);
     expect((await screen.findByRole("alert")).textContent).toContain("SPY is a fund");
+  });
+
+  it("asks again when the same search is submitted after a failure", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response("<html>Bad gateway</html>", { status: 502 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(PAGE)));
+    vi.stubGlobal("fetch", fetch);
+    render(<StatementsPage ticker="ko" period="" />);
+    expect((await screen.findByRole("alert")).textContent).toBe("The server answered 502.");
+    fireEvent.submit(screen.getByRole("button", { name: "Show statements" }).closest("form")!);
+    expect(await screen.findByText("COCA COLA CO")).toBeTruthy();
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("asks nothing until a ticker is given", () => {

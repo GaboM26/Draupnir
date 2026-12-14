@@ -1,0 +1,41 @@
+// The JSON API, reached through this app's /api proxy (next.config.ts).
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly fundTicker?: string, // the ticker is a fund: show the fund page instead
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+/** The API's URL for `path` with the given query (blank values left out). */
+export function apiUrl(path: string, query: Record<string, string | undefined> = {}): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value) params.set(key, value);
+  }
+  const search = params.toString();
+  return `/api/${path}${search ? `?${search}` : ""}`;
+}
+
+/** GET an API page; an error answer ({error}, any status) throws ApiError with its message. */
+export async function getJson<T>(path: string, query: Record<string, string | undefined> = {}): Promise<T> {
+  const response = await fetch(apiUrl(path, query));
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    // not JSON: the proxy could not reach the API, or it crashed before answering
+  }
+  if (!response.ok) {
+    const answer = (body ?? {}) as { error?: string; fund_ticker?: string };
+    throw new ApiError(answer.error ?? `The server answered ${response.status}.`, response.status, answer.fund_ticker);
+  }
+  if (body === null) {
+    throw new ApiError("The server's answer could not be read.", response.status);
+  }
+  return body as T;
+}

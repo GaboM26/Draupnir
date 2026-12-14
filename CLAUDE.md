@@ -280,6 +280,11 @@ src/draupnir/
   utils/
     helpers.py           # generic helpers with no domain knowledge; only when shared by 2+ modules
 tests/                   # mirrors src/draupnir/ (tests/api/, tests/services/, tests/models/)
+frontend/                # Next.js web UI (App Router, TypeScript, Tailwind) over the JSON API
+  app/                   #   pages (`<route>/page.tsx`), components/, styles/globals.css
+  lib/                   #   api.ts (fetch + ApiError), useApi.ts, types.ts (API shapes), format.ts, nav.ts
+  tests/                 #   Vitest
+  next.config.ts         #   proxies /api/* to DRAUPNIR_API_URL (default http://127.0.0.1:5000): no CORS
 ```
 
 When a module in `services/` grows too large, turn it into a subpackage (as `valuation/` is).
@@ -297,6 +302,7 @@ it gets a page at `/valuation/<name>` automatically.
 Frontend split (owner, 2026-12-13): the Jinja pages move to a Next.js app in `frontend/` (App Router, TypeScript,
 Tailwind; today's plain look kept for now, restyled later; a few Vitest tests) over the JSON API in `api/endpoints.py`,
 page by page; the HTML routes, templates and cookies go once every page has moved. The Discord bot is unaffected.
+Moved so far: statements (`/?ticker=&period=`), tickers. Nav links carry the ticker in the query, not in cookies.
 
 ## Commands
 
@@ -306,6 +312,8 @@ uv run --env-file .env draupnir serve   # http://127.0.0.1:5000; companies are f
 uv run --env-file .env draupnir discord # Discord bot (needs DRAUPNIR_DISCORD_TOKEN and _USERS; Message Content intent on)
 uv run --env-file .env draupnir all     # both in one process, sharing the company cache
 uv run pytest
+cd frontend && npm install && npm run dev   # http://localhost:3000, over `draupnir serve` (pages moved so far)
+cd frontend && npm test && npm run lint && npm run build
 ```
 
 ## Conventions

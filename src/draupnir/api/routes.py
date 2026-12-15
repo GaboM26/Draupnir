@@ -149,7 +149,7 @@ def key_ratios():
     if not ticker:
         return render_template("ratios.html", ticker="", standard=standard)
     try:
-        page = pages.ratios(ticker, standard)
+        page = pages.with_industry(pages.ratios(ticker, standard), ticker)
     except AnalysisError as exc:
         return render_template("ratios.html", ticker=ticker, standard=standard, message=str(exc)), 404
     return render_template("ratios.html", ticker=ticker, standard=standard, **page)

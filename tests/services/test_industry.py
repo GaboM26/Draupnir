@@ -27,3 +27,10 @@ def test_sector(sic, sector):
 def test_no_sector():
     assert industry.sector(None) is None
     assert industry.sector(9995) is None   # non-operating establishments
+
+
+def test_payment_companies_are_financials():
+    assert industry.sector(7389) == "Industrials"                  # business services
+    assert industry.sector(7389, 1403161) == "Financials"          # Visa, filed under it
+    assert industry.sector(7372, 1512673) == "Financials"          # Block, filed under software
+    assert industry.sector(7389, 1) == "Industrials"

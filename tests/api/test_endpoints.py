@@ -13,8 +13,10 @@ from draupnir.api import create_app, serializers
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import FINANCIAL_COLUMNS
 from draupnir.models.graham import ListingHistory
+from draupnir.models.ratios import READY, IndustryComparison
+from draupnir.models.search import STOCK, SearchHit
 from draupnir.services import storage
-from tests.api.test_app import CAPM, COMPANY, FINANCIALS, client, fund_client  # noqa: F401 (fixtures)
+from tests.api.test_app import CAPM, COMPANY, FINANCIALS, _ratios_app, client, fund_client  # noqa: F401 (fixtures)
 
 
 @dataclass(frozen=True)
@@ -197,3 +199,47 @@ def test_financial_summary():
     assert data["summaries"][0]["figures"][row]["value"] == pytest.approx(30.0)      # 60 / 2.0
     assert client.get("/api/financial_summary?tickers=zzz").status_code == 404
     assert client.get("/api/financial_summary").status_code == 400
+
+
+def test_company(client, fund_client):
+    data = client.get("/api/company?ticker=ABC").get_json()
+    assert data["company"]["name"] == "ABC CORP" and data["latest_period"] == "2010Q2"
+    assert data["quote"] == {"price": 60.0, "date": "2026-11-30"} and data["ticker"] == "abc"
+    assert fund_client.get("/api/company?ticker=etf").get_json()["fund_ticker"] == "etf"
+    assert client.get("/api/company?ticker=zzz").status_code == 404
+
+
+def test_search(client):
+    assert client.get("/api/search?q=abc").status_code == 404                  # not wired in: says so
+    client.application.config["DRAUPNIR_SEARCH"] = lambda text: [SearchHit("abc", f"found {text}", STOCK)]
+    assert client.get("/api/search?q= abc ").get_json() == [{"ticker": "abc", "name": "found abc", "kind": "stock"}]
+
+
+def test_industry_medians_are_their_own_request():
+    comparison = IndustryComparison(READY, "Widgets", ("DEF", "GHI", "JKL"), {"FCF yield": (0.05, 3)})
+    client = _ratios_app(comparison)
+    data = client.get("/api/industry?ticker=abc").get_json()
+    assert data["state"] == "ready" and data["medians"] == {"FCF yield": [0.05, 3]}
+    assert client.get("/api/ratios?ticker=abc").get_json()["report"]["industry"] is None
+
+
+def test_industry_without_medians(client):
+    assert client.get("/api/industry?ticker=abc").get_json()["state"] == "unavailable"
+    assert client.get("/api/industry?ticker=zzz").status_code == 404
+
+
+def test_financials_comparison(client):
+    refused = client.get("/api/financials?ticker=abc")
+    assert refused.status_code == 404 and "not in the Financials sector" in refused.get_json()["error"]
+    assert client.get("/api/financials/peers?ticker=abc").status_code == 404
+
+    bank = create_app(storage.CompanyStore(lambda ticker: ({**COMPANY, "sector": "Financials"}, FINANCIALS)),
+                      price=lambda ticker, day: 50.0, quote=lambda ticker: (60.0, date(2026, 11, 30)),
+                      listing=lambda ticker: None, tickers=lambda: []).test_client()
+    data = bank.get("/api/financials?ticker=jpm").get_json()
+    assert data["fiscal_period"] == "2010Q2" and data["period_end"] == "2010-06-30"
+    assert [g["name"] for g in data["groups"]] == ["Financials"]
+    assert [r["name"] for r in data["groups"][0]["ratios"]] == [
+        "Leverage", "ROA", "ROE", "Loan loss provision", "Provision / loans"]
+    assert bank.get("/api/financials/peers?ticker=jpm").get_json() == {
+        "name": "Large US financial companies", "tickers": ["c", "axp", "v", "bac"]}

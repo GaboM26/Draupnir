@@ -6,7 +6,7 @@ Graham rating's price tests use it); `splits` lets ingest restate SEC per-share 
 summary its related company; `warrant_price` prices a listed warrant
 for Graham's warrant adjustment; `eps_consensus` gives the valuation models analysts' expected growth;
 `fund_profile` gives a fund's (ETF's) category, costs, assets, sector weights and credit quality;
-`quote_type` tells an exchange-traded fund from an operating company. Services
+`quote_type` tells an exchange-traded fund from an operating company; `search` finds stocks and ETFs by name. Services
 never import this module; the CLI wires these functions in.
 """
 
@@ -21,6 +21,7 @@ import yfinance as yf
 from draupnir.models.errors import AnalysisError
 from draupnir.models.fund import FundProfile
 from draupnir.models.graham import ListingHistory
+from draupnir.models.search import FUND, STOCK, SearchHit
 from draupnir.models.valuation import EpsConsensus
 
 log = logging.getLogger(__name__)
@@ -251,6 +252,23 @@ def quote_type(ticker: str) -> str:
     if not kind:
         raise AnalysisError(f"Yahoo Finance gives no listing type for {ticker.upper()}.")
     return kind
+
+
+_SEARCH_KINDS = {"EQUITY": STOCK, "ETF": FUND}
+SEARCH_RESULTS = 20     # asked for, since futures, options and foreign listings among them are dropped
+
+
+@functools.lru_cache(maxsize=1024)
+def search(text: str) -> tuple[SearchHit, ...]:
+    """Stocks and ETFs matching a ticker or a name, in Yahoo's order; foreign listings included. AnalysisError (not
+    cached) when Yahoo cannot be reached."""
+    try:
+        quotes = yf.Search(text, max_results=SEARCH_RESULTS, news_count=0, lists_count=0).quotes
+    except Exception as exc:  # yfinance raises many types for network and parsing failures
+        raise AnalysisError(f"Yahoo Finance's search failed: {exc}") from exc
+    return tuple(SearchHit(q["symbol"].lower(), q.get("longname") or q.get("shortname") or q["symbol"],
+                           _SEARCH_KINDS[q["quoteType"]])
+                 for q in quotes if q.get("symbol") and q.get("quoteType") in _SEARCH_KINDS)
 
 
 def fund_profile(ticker: str) -> FundProfile:

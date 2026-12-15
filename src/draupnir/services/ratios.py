@@ -24,8 +24,13 @@ Definitions (all TTM flows):
   Profitability
     Gross / operating margin    gross profit, operating income over revenue
     Net / sales          net income / revenue (return on sales; Graham's "net/sales")
-    Earned on book value net income / equity (ROE; Graham's "earned on book value")
+    ROE                  net income / equity (Graham's "earned on book value")
     ROA                  net income / total assets
+  Financials (banks, insurers, brokers: the Financials sector only; ROA and ROE move here, with their own benchmarks)
+    Leverage             total assets / equity; ROE = ROA x leverage
+    Loan loss provision  the period's charge for expected credit losses; negative when reserves are released. The
+                         filed total, else the provision for loans plus the one for unfunded commitments
+    Provision / loans    loan loss provision / loans net of allowance (else before it) at the period end
   Financial health
     Current ratio        current assets / current liabilities
     Debt / equity        total debt / equity
@@ -56,9 +61,12 @@ import pandas as pd
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
-from draupnir.models.ratios import MULTIPLE, NUMBER, PERCENT, USD, IndustryComparison, Ratio, RatioGroup, RatioReport
+from draupnir.models.ratios import (
+    MULTIPLE, NUMBER, PERCENT, PERCENT_2, USD, USD_MILLIONS, IndustryComparison, Ratio, RatioGroup, RatioReport,
+)
 from draupnir.models.valuation import CapmInputs
 from draupnir.services import graham, market
+from draupnir.services.industry import FINANCIALS
 from draupnir.services.valuation.base import parse_data_date, period_end, total_debt
 from draupnir.services.valuation.pe import annual_eps, average, measured_growth, read_eps_history
 
@@ -84,6 +92,11 @@ TOTAL_ASSETS = ("Total Assets",)                                                
 EQUITY = graham.EQUITY                                                                  # BS
 GOODWILL = graham.GOODWILL                                                              # BS
 INTANGIBLES = graham.INTANGIBLES                                                        # BS
+CREDIT_PROVISION = ("Provision For Credit Losses",)                                     # IS, the total
+LOAN_PROVISION = ("Provision For Loan Losses", "Provision For Credit Losses (Loans Only)")  # IS, a part of it
+COMMITMENTS_PROVISION = ("Provision For Unfunded Commitments",)                         # IS, the rest
+NET_LOANS = ("Loans, Net Of Allowance", "Notes Receivable Net")                         # BS
+GROSS_LOANS = ("Loans, Before Allowance",)                                              # BS
 SHARES = graham.SHARES                                                                  # BS
 
 TTM_QUARTERS = 4
@@ -106,6 +119,9 @@ NOT_GRAHAM = Benchmark("", "Not a Graham measure: he did not use it (EBITDA and 
 PEERS = "Industry-dependent; no general benchmark. Compare with peers."
 NOT_GRAHAM_RISK = Benchmark("", "Not a Graham measure: he judged risk by the business (stable earnings, little "
                                 "debt, the price paid), not by how much the price moves. See the modern standard.")
+
+NOT_GRAHAM_BANK = Benchmark("", "Not a Graham measure: his tests were written for industrial companies. See the "
+                                "modern standard.")
 
 # Benchmarks by standard, then ratio name. A benchmark with no bound is a reference only (no pass/fail).
 BENCHMARKS = {
@@ -140,7 +156,7 @@ BENCHMARKS = {
         "Operating margin": Benchmark("", PEERS),
         "Net / sales": Benchmark("about 10%", "About 10% is the S&P 500's aggregate net margin in recent years. "
                                  "Varies widely by industry (retail low, software high).", at_least=0.10),
-        "Earned on book value": Benchmark("at least 15%", "Common quality bar: ROE of 15% or more, without "
+        "ROE": Benchmark("at least 15%", "Common quality bar: ROE of 15% or more, without "
                                           "heavy debt (Buffett's letters). Buybacks shrink equity and inflate ROE, "
                                           "so read it with debt / equity.", at_least=0.15),
         "ROA": Benchmark("at least 5%", "Rule of thumb for non-financial companies; banks typically earn about "
@@ -193,7 +209,7 @@ BENCHMARKS = {
         "Gross margin": NOT_GRAHAM,
         "Operating margin": NOT_GRAHAM,
         "Net / sales": Benchmark("", "Graham compared companies on net/sales (ch. 13) without a fixed floor."),
-        "Earned on book value": Benchmark("", "Graham compared companies on earnings on book value (ch. 13) "
+        "ROE": Benchmark("", "Graham compared companies on earnings on book value (ch. 13) "
                                           "without a fixed floor."),
         "ROA": NOT_GRAHAM,
         "Current ratio": Benchmark("at least 2.0x", "Defensive investor: current assets at least twice current "
@@ -210,14 +226,38 @@ BENCHMARKS = {
     },
 }
 
+
+# The Financials sector's own measures, and its benchmarks where the general ones do not fit a balance sheet built on
+# borrowed money. Added to the standard's benchmarks for a company in that sector.
+FINANCIALS_BENCHMARKS = {
+    MODERN: {
+        "Leverage": Benchmark("", "Reference: large US banks run about 10-13x, investment banks higher, property "
+                              "insurers about 3-5x, life insurers well above banks. Higher leverage lifts ROE and losses alike (ROE = ROA x leverage, "
+                              "the DuPont identity), so compare with peers."),
+        "ROA": Benchmark("at least 1%", "Long-standing bar for a well-run bank: about 1% on assets. Property "
+                         "insurers and card lenders usually earn more; life insurers, with large policy reserves, less.", at_least=0.01),
+        "ROE": Benchmark("at least 10%", "About a bank's cost of equity: below roughly 10% it earns less than its "
+                         "shareholders require. Read it with leverage, which can lift it without better business.",
+                         at_least=0.10),
+        "Loan loss provision": Benchmark("", "What the year's earnings were charged for expected loan losses. It rises "
+                                         "in downturns and with loan growth; negative means reserves were released."),
+        "Provision / loans": Benchmark("", "Cost of risk. Reference: large diversified banks run about 0.2-0.8% in "
+                                       "ordinary years, card lenders several percent. Compare with peers and with the "
+                                       "bank's own past."),
+    },
+    GRAHAM: {name: NOT_GRAHAM_BANK for name in ("Leverage", "Loan loss provision", "Provision / loans")},
+}
+
+
 def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: float, price_date: date,
             standard: str = MODERN, warrant_price: graham.WarrantLookup | None = None,
-            capm: CapmInputs | str | None = None) -> RatioReport:
+            capm: CapmInputs | str | None = None, sector: str | None = None) -> RatioReport:
     """Ratios for `ticker` from the filing for `fiscal_period` (e.g. '2026Q3') and `price` on `price_date`,
     judged against `standard`'s benchmarks (MODERN or GRAHAM). Under GRAHAM and given `warrant_price`, a
     company with warrants outstanding is priced at Graham's warrant-adjusted price (services/graham.py,
     `warrant_adjustment`). `capm` adds the market-risk group (beta and cost of equity), or says why
-    there is none when it is a reason; None leaves the group out."""
+    there is none when it is a reason; None leaves the group out. `sector` (services/industry.py) adds the
+    Financials group for a company in that sector."""
     if standard not in BENCHMARKS:
         raise AnalysisError(f"Unknown standard {standard!r}; use {' or '.join(BENCHMARKS)}.")
     year, quarter = split_fiscal_period(fiscal_period)
@@ -293,7 +333,7 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
                ("revenue", revenue), positive=True),
         _ratio("Net / sales", PERCENT, "net income / revenue (TTM); return on sales", ("net income", net_income),
                ("revenue", revenue), positive=True),
-        _ratio("Earned on book value", PERCENT, "net income (TTM) / equity; ROE", ("net income", net_income),
+        _ratio("ROE", PERCENT, "net income (TTM) / equity; Graham's earned on book value", ("net income", net_income),
                ("equity", equity), positive=True),
         _ratio("ROA", PERCENT, "net income (TTM) / total assets", ("net income", net_income),
                ("total assets", balance.value(TOTAL_ASSETS)), positive=True),
@@ -308,14 +348,46 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
                ("operating income", operating_income), ("interest expense", flows.value(INTEREST_EXPENSE, "IS")),
                positive=True),
     ))
-    found = single_quarter[single_quarter["data_date"] == end].iloc[0]
+    groups = [valuation, profitability, health, *_market_risk(capm)]
     benchmarks = BENCHMARKS[standard]
+    if sector == FINANCIALS:
+        benchmarks = benchmarks | FINANCIALS_BENCHMARKS[standard]
+        provision, provision_found = _loan_loss_provision(flows)
+        loans, loans_found = balance.value(NET_LOANS), "net of allowance"
+        if loans is None:
+            loans, loans_found = balance.value(GROSS_LOANS), "before allowance"
+        by_name = {r.name: r for r in profitability.ratios}
+        groups[1:2] = [
+            RatioGroup("Financials", (
+                _ratio("Leverage", MULTIPLE, "total assets / equity", ("total assets", balance.value(TOTAL_ASSETS)),
+                       ("equity", equity), positive=True),
+                replace(by_name.pop("ROA"), kind=PERCENT_2),
+                by_name.pop("ROE"),
+                _value("Loan loss provision", USD_MILLIONS, provision_found, provision,
+                       "four quarters of loan loss provision"),
+                _ratio("Provision / loans", PERCENT_2, f"loan loss provision (TTM) / loans {loans_found}",
+                       ("four quarters of loan loss provision", provision), ("loans", loans), positive=True),
+            )),
+            RatioGroup(profitability.name, tuple(by_name.values())),
+        ]
+    found = single_quarter[single_quarter["data_date"] == end].iloc[0]
     groups = tuple(
         RatioGroup(g.name, tuple(_judged(r, benchmarks.get(r.name)) for r in g.ratios
                                  if standard == GRAHAM or r.name not in GRAHAM_ONLY))
-        for g in (valuation, profitability, health, *_market_risk(capm)))
+        for g in groups)
     return RatioReport(ticker, f"{found['fy']}{found['fq']}", parse_data_date(end), quoted_price, price_date,
                        groups, tuple(notes), standard, warrants=warrants)
+
+
+def _loan_loss_provision(flows: "_Trailing") -> tuple[float | None, str]:
+    """(trailing-year provision, what it covers). The total and its parts are never mixed within the year."""
+    total = flows.value(CREDIT_PROVISION, "IS")
+    if total is not None:
+        return total, "provision for credit losses (TTM)"
+    loans, commitments = flows.value(LOAN_PROVISION, "IS"), flows.value(COMMITMENTS_PROVISION, "IS")
+    if loans is None or commitments is None:
+        return loans, "provision for loan losses (TTM); no separate provision for unfunded commitments is filed"
+    return loans + commitments, "provision for loan losses + provision for unfunded commitments (TTM)"
 
 
 def _market_risk(capm: CapmInputs | str | None) -> tuple[RatioGroup, ...]:

@@ -10,6 +10,8 @@ from draupnir.services import industry
     (2834, "Health Care"),               # JNJ, pharmaceutical preparations
     (2080, "Consumer Staples"),          # KO, beverages
     (6021, "Financials"),                # JPM, national commercial banks
+    (6331, "Financials"),                # PGR, property and casualty insurance
+    (6324, "Health Care"),               # UNH, hospital and medical service plans
     (2911, "Energy"),                    # XOM, petroleum refining
     (4911, "Utilities"),                 # NEE, electric services
     (6798, "Real Estate"),               # O, REIT

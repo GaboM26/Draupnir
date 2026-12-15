@@ -46,6 +46,7 @@ _RANGES = (
     (5310, 5331, STAPLES),          # department and variety stores (Walmart, Costco, Target)
     (5400, 5499, STAPLES),          # food stores
     (5912, 5912, STAPLES),          # drug stores
+    (6324, 6324, HEALTH_CARE),      # health insurers and managed care (UnitedHealth, Cigna)
     (6500, 6599, REAL_ESTATE),      # real estate
     (6798, 6798, REAL_ESTATE),      # real estate investment trusts
     (7310, 7319, COMMUNICATION),    # advertising

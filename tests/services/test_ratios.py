@@ -41,7 +41,7 @@ def test_worked_example():
     assert found == pytest.approx({            # modern standard: no Graham-only lines
         "P/E": 20.0, "P/B": 2.0, "Book value (NAV) / share": 20.0, "P/tangible book": 2.5,   # tangible (400-80)/20 = 16
         "EV/EBITDA": 8.7, "P/S": 2.0, "EV/Sales": 2.175, "FCF yield": 0.05, "Dividend yield": 0.025, "Payout ratio": 0.5,
-        "Gross margin": 0.4, "Operating margin": 0.2, "Net / sales": 0.1, "Earned on book value": 0.1, "ROA": 0.04,
+        "Gross margin": 0.4, "Operating margin": 0.2, "Net / sales": 0.1, "ROE": 0.1, "ROA": 0.04,
         "Current ratio": 2.0, "Debt / equity": 0.3, "Net debt / EBITDA": 0.7, "Interest coverage": 10.0,
     })
 
@@ -156,3 +156,59 @@ def test_market_risk_group():
     assert "Market risk" not in [g.name for g in ratios.compute("abc", "2010Q2", financials(), 40.0, date(2026, 11, 30)).groups]
     graham = ratios.compute("abc", "2010Q2", financials(), 40.0, date(2026, 11, 30), ratios.GRAHAM, capm=capm).groups[-1]
     assert all("Not a Graham measure" in r.literature for r in graham.ratios)
+
+
+def test_financials_group_only_for_the_financials_sector():
+    # TTM provision 4 x 2 = 8; loans 400; assets 1000 / equity 400 = 2.5; net income 40: ROA 4%, ROE 10% = 4% x 2.5.
+    rows = financials([*PER_QUARTER, ("IS", "Provision For Loan Losses", 2.0)], balance=[*BALANCE, ("Loans, Net Of Allowance", 400.0)])
+
+    def report(sector, standard="modern", rows=rows):
+        return ratios.compute("abc", "2010Q2", rows, 40.0, date(2026, 11, 30), standard, sector=sector)
+
+    bank = report("Financials")
+    assert [g.name for g in bank.groups] == ["Valuation", "Financials", "Profitability", "Financial health"]
+    group = {r.name: r for r in bank.groups[1].ratios}
+    assert {name: r.value for name, r in group.items()} == pytest.approx(
+        {"Leverage": 2.5, "ROA": 0.04, "ROE": 0.1, "Loan loss provision": 8.0, "Provision / loans": 0.02})
+    assert (group["ROA"].benchmark, group["ROE"].benchmark) == ("at least 1%", "at least 10%")
+    assert not {"ROA", "ROE"} & {r.name for r in bank.groups[2].ratios}              # moved, not repeated
+    assert all(r.literature for r in report("Financials", "graham").groups[1].ratios)
+
+    for sector in ("Information Technology", None):
+        other = report(sector)
+        assert "Financials" not in [g.name for g in other.groups] and "Leverage" not in values(other)
+        assert {r.name: r for g in other.groups for r in g.ratios}["ROA"].benchmark == "at least 5%"
+
+    insurer = {r.name: r for r in report("Financials", rows=financials()).groups[1].ratios}
+    assert insurer["Leverage"].value == 2.5
+    assert insurer["Loan loss provision"].missing == insurer["Provision / loans"].missing \
+        == "four quarters of loan loss provision not reported"
+
+
+def test_a_release_of_loan_loss_reserves_is_a_negative_provision():
+    rows = financials([*PER_QUARTER, ("IS", "Provision For Credit Losses", -2.0)], balance=[*BALANCE, ("Notes Receivable Net", 400.0)])
+    found = values(ratios.compute("abc", "2010Q2", rows, 40.0, date(2026, 11, 30), sector="Financials"))
+    assert (found["Loan loss provision"], found["Provision / loans"]) == (-8.0, -0.02)
+
+
+def test_the_provision_is_the_filed_total_or_loans_plus_unfunded_commitments():
+    def provision(*lines, rows=None):
+        rows = financials([*PER_QUARTER, *(("IS", n, v) for n, v in lines)]) if rows is None else rows
+        report = ratios.compute("abc", "2010Q2", rows, 40.0, date(2026, 11, 30), sector="Financials")
+        return next(r for r in report.groups[1].ratios if r.name == "Loan loss provision")
+
+    loans, commitments = ("Provision For Credit Losses (Loans Only)", 2.0), ("Provision For Unfunded Commitments", -0.5)
+    assert provision(("Provision For Credit Losses", 3.0), loans, commitments).value == 12.0      # the total wins
+    assert provision(loans, commitments).value == 6.0
+    alone = provision(loans)
+    assert alone.value == 8.0 and "no separate provision for unfunded commitments" in alone.formula
+
+    rows = financials([*PER_QUARTER, ("IS", "Provision For Credit Losses", 3.0), ("IS", *loans)])
+    dropped = rows[~((rows["tag_renamed"] == "Provision For Credit Losses") & (rows["data_date"] == "20100331"))]
+    assert provision(rows=dropped).value == 8.0      # the total lacks a quarter: the loans' alone, not a mix
+
+
+def test_provision_over_gross_loans_when_net_loans_are_not_filed():
+    rows = financials([*PER_QUARTER, ("IS", "Provision For Credit Losses", 2.0)], balance=[*BALANCE, ("Loans, Before Allowance", 800.0)])
+    ratio = ratios.compute("abc", "2010Q2", rows, 40.0, date(2026, 11, 30), sector="Financials").groups[1].ratios[-1]
+    assert ratio.value == 0.01 and "before allowance" in ratio.formula

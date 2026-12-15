@@ -8,7 +8,9 @@ from draupnir.models.graham import WarrantAdjustment
 
 MULTIPLE = "x"      # shown as 12.3x
 PERCENT = "%"       # stored as a fraction, shown as 12.3%
+PERCENT_2 = "%2"   # the same shown as 1.23%, where a tenth of a percent matters (a bank's return on assets)
 USD = "$"           # per-share amount, shown as $12.34
+USD_MILLIONS = "$m" # company-wide amount, stored in USD, shown as $1,234 m
 NUMBER = "#"        # plain number, shown as 1.23 (beta)
 
 
@@ -16,7 +18,7 @@ NUMBER = "#"        # plain number, shown as 1.23 (beta)
 class Ratio:
     name: str
     value: float | None     # None when an input is missing or the ratio is meaningless (e.g. P/E on a loss)
-    kind: str               # MULTIPLE / PERCENT / USD
+    kind: str               # MULTIPLE / PERCENT / PERCENT_2 / USD / USD_MILLIONS / NUMBER
     formula: str            # how it is computed, in words
     missing: str = ""       # why `value` is None
     benchmark: str = ""     # the reference it is judged against, e.g. "at most 15x"; "" when there is none

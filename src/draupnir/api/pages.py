@@ -131,7 +131,8 @@ def ratios(ticker: str, standard: str) -> dict:
     data = company(ticker)
     price, day = current_app.config["DRAUPNIR_QUOTE"](ticker)
     report = ratios_service.compute(ticker, data.latest_period, data.financials, price, day, standard,
-                                    current_app.config["DRAUPNIR_WARRANT_PRICE"], capm(ticker, day))
+                                    current_app.config["DRAUPNIR_WARRANT_PRICE"], capm(ticker, day),
+                                    data.company.get("sector"))
     industry = current_app.config["DRAUPNIR_INDUSTRY"]
     if industry is not None:
         report = ratios_service.with_industry(report, industry.lookup(ticker))

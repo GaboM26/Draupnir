@@ -120,7 +120,7 @@ def peer_ratios(ticker: str, sec: SecClient) -> ratios.RatioReport:
     if period is None:
         raise AnalysisError(f"SEC has no 10-K or 10-Q figures for {ticker.upper()}.")
     price, day = yahoo.latest_price(ticker)
-    return ratios.compute(ticker, period, financials, price, day, ratios.GRAHAM)
+    return ratios.compute(ticker, period, financials, price, day, ratios.GRAHAM, sector=company.get("sector"))
 
 
 @dataclass(frozen=True)

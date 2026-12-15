@@ -10,6 +10,8 @@ BS,AssetsCurrent,Total Current Assets,yes
 BS,PropertyPlantAndEquipmentNet,"Property, Plant And Equipment, Net",no
 BS,Goodwill,Goodwill,no
 BS,IntangibleAssetsNetExcludingGoodwill,"Intangible Assets, Net",no
+BS,FinancingReceivableExcludingAccruedInterestAfterAllowanceForCreditLoss,"Loans, Net Of Allowance",no
+BS,NotesReceivableNet,Notes Receivable Net,no
 BS,OtherAssetsNoncurrent,Other Assets (Non-current),no
 BS,Assets,Total Assets,yes
 BS,AccountsPayableCurrent,Accounts Payable (Current),no
@@ -51,6 +53,9 @@ IS,SellingGeneralAndAdministrativeExpense,"Selling, General And Administrative",
 IS,OperatingExpenses,Total Operating Expenses,yes
 IS,OperatingIncomeLoss,Operating Income,yes
 IS,InterestExpense,Interest Expense,no
+IS,ProvisionForLoanLeaseAndOtherLosses,Provision For Credit Losses,no
+IS,ProvisionForLoanLossesExpensed,Provision For Loan Losses,no
+IS,FinancingReceivableExcludingAccruedInterestCreditLossExpenseReversal,Provision For Credit Losses (Loans Only),no
 IS,PreferredStockDividendsIncomeStatementImpact,Preferred Dividends,no
 IS,DividendsPreferredStock,Preferred Dividends Declared,no
 IS,PreferredStockDividendsAndOtherAdjustments,Preferred Dividends And Other Adjustments,no

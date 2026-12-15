@@ -5,7 +5,9 @@
 {% macro amount(value, kind) -%}
   {%- if value is none -%}n/a
   {%- elif kind == '%' -%}{{ '{:,.1f}%'.format(value * 100) }}
+  {%- elif kind == '%2' -%}{{ '{:,.2f}%'.format(value * 100) }}
   {%- elif kind == '$' -%}{{ '${:,.2f}'.format(value) }}
+  {%- elif kind == '$m' -%}{{ '-' if value < 0 }}{{ '${:,.0f} m'.format(value|abs / 1000000) }}
   {%- elif kind == '#' -%}{{ '{:,.2f}'.format(value) }}
   {%- else -%}{{ '{:,.1f}x'.format(value) }}{%- endif -%}
 {%- endmacro %}

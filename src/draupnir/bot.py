@@ -28,7 +28,7 @@ import discord
 from draupnir.api import FundProfileLookup, IndustryCompanies, ListingLookup
 from draupnir.models.errors import AnalysisError, FundTickerError
 from draupnir.models.fund import BOND_FUND, OTHER_FUND, STOCK_FUND, FundHoldings
-from draupnir.models.ratios import LOADING, NUMBER, PERCENT, READY, USD, IndustryComparison
+from draupnir.models.ratios import LOADING, NUMBER, PERCENT, PERCENT_2, READY, USD, USD_MILLIONS, IndustryComparison
 from draupnir.models import financial_summary as fs
 from draupnir.models.graham import (Criterion, GrahamCategory, GrahamRating, GrowthValue, MarginOfSafety, Outcome,
                                    WarrantAdjustment)
@@ -278,7 +278,7 @@ def _value_text(name: str, value: float | None, verdict: str | None, price: floa
 
 # ---- !ratios ------------------------------------------------------------------------------------
 
-GROUP_MARK = {"Valuation": "🏷️", "Profitability": "💵", "Financial health": "🏦"}
+GROUP_MARK = {"Valuation": "🏷️", "Financials": "🏛️", "Profitability": "💵", "Financial health": "🏦"}
 
 
 def ratios_embed(sources: Sources, args: list[str]) -> discord.Embed:
@@ -287,7 +287,8 @@ def ratios_embed(sources: Sources, args: list[str]) -> discord.Embed:
     data = _company(sources, ticker)
     price, day = sources.quote(ticker)
     report = _with_industry(sources, ticker, ratios.compute(ticker, data.latest_period, data.financials, price, day, standard,
-                                                            sources.warrant_price, _capm(sources, ticker, day)))
+                                                            sources.warrant_price, _capm(sources, ticker, day),
+                                                            data.company.get("sector")))
     title = "Graham evaluation" if report.standard == ratios.GRAHAM else "Key ratios"
     embed = _embed(data.company, ticker, f"{title} · {report.fiscal_period}",
                    f"Price today **${price:,.2f}** · {day}\n-# Balance sheet at {report.period_end}; "
@@ -341,7 +342,7 @@ def _median_text(ratio) -> str:
 
 # ---- !explain -----------------------------------------------------------------------------------
 
-RATIO_ALIASES = {"roe": "Earned on book value", "ros": "Net / sales", "netmargin": "Net / sales",
+RATIO_ALIASES = {"earnedonbookvalue": "ROE", "ros": "Net / sales", "netmargin": "Net / sales",
                  "pb": "P/B", "ps": "P/S", "pricetosales": "P/S", "ptb": "P/tangible book", "de": "Debt / equity", "pe3": "P/E (3-year avg EPS)",
                  "grahamnumber": "P/E x P/B"}
 
@@ -362,7 +363,8 @@ def explain_embed(sources: Sources, args: list[str]) -> discord.Embed:
     data = _company(sources, ticker)
     price, day = sources.quote(ticker)
     report = _with_industry(sources, ticker, ratios.compute(ticker, data.latest_period, data.financials, price, day, standard,
-                                                            sources.warrant_price, _capm(sources, ticker, day)))
+                                                            sources.warrant_price, _capm(sources, ticker, day),
+                                                            data.company.get("sector")))
     found = {_key(r.name): r for g in report.groups for r in g.ratios}
     ratio = found.get(wanted) or found.get(_key(RATIO_ALIASES.get(wanted, "")))
     if ratio is None:
@@ -401,8 +403,12 @@ def _ratio_text(ratio) -> str:
         return "n/a"
     if ratio.kind == PERCENT:
         return f"{ratio.value * 100:,.1f}%"
+    if ratio.kind == PERCENT_2:
+        return f"{ratio.value * 100:,.2f}%"
     if ratio.kind == USD:
         return f"${ratio.value:,.2f}"
+    if ratio.kind == USD_MILLIONS:
+        return f"{'-' if ratio.value < 0 else ''}${abs(ratio.value) / 1e6:,.0f} m"
     if ratio.kind == NUMBER:
         return f"{ratio.value:,.2f}"
     return f"{ratio.value:,.1f}x"
@@ -410,7 +416,7 @@ def _ratio_text(ratio) -> str:
 
 # ---- !summary -----------------------------------------------------------------------------------
 
-SUMMARY_RATIOS = ("EV/EBITDA", "P/E", "P/S", "PEG", "FCF yield", "Earned on book value", "Net debt / EBITDA")
+SUMMARY_RATIOS = ("EV/EBITDA", "P/E", "P/S", "PEG", "FCF yield", "ROE", "Net debt / EBITDA")   # a financial company adds its Financials group
 
 def summary_embed(sources: Sources, args: list[str]) -> discord.Embed:
     """One field per model; a model that cannot value the company shows why instead. A fund gets its fund card."""
@@ -436,15 +442,17 @@ def summary_embed(sources: Sources, args: list[str]) -> discord.Embed:
     if quote.price is not None:
         try:
             report = _with_industry(sources, ticker, ratios.compute(ticker, data.latest_period, data.financials,
-                                                                     quote.price, quote.day))
+                                                                     quote.price, quote.day,
+                                                                     sector=data.company.get("sector")))
         except AnalysisError as exc:
             embed.add_field(name="Key ratios", value=f"❔ {exc}")
         else:
             by_name = {r.name: r for g in report.groups for r in g.ratios}
+            financials = [r.name for g in report.groups if g.name == "Financials" for r in g.ratios]
             lines = [f"{_meets_mark(r)} {name} **{_ratio_text(r)}**"
                      + (f" · industry {_median_text(r)}" if r.industry_median is not None else "")
                      + (f" · {r.benchmark}" if r.benchmark else "")
-                     for name in SUMMARY_RATIOS if (r := by_name.get(name))]
+                     for name in dict.fromkeys([*SUMMARY_RATIOS, *financials]) if (r := by_name.get(name))]
             embed.add_field(name="Key ratios", value="\n".join(lines), inline=False)
     _add_consensus(embed, sources, ticker, quote.price)
     try:

@@ -89,6 +89,11 @@ thresholds (owner, 2026-12-01: "let's not make everything Graham-centric"). Ever
 company's sector (GICS names, our own SIC-range map in services/industry.py; approximate) and SEC's
 industry title.
 
+Financials (since 2026-12-15, owner): for companies in the Financials sector only, the ratios page, `!ratios` and
+`!summary` add leverage (total assets / equity), ROA and ROE on bank benchmarks (1%, 10%), the loan loss provision (TTM)
+and provision / net loans. Three provision tags and two net-loan tags are read; banks that tag only the loans'
+provision leave out unfunded commitments (a few percent). Some lenders file no mapped loan total (n/a then).
+
 Email reports (since 2026-12-03): `!email TICKER [ADDRESS]` in Discord sends the `!summary`, `!dcf`, `!pe`, `!graham`,
 `!ratios` and `!compare` cards as one email to ADDRESS, else `DRAUPNIR_EMAIL_TO` (HTML + plain text; waits for industry medians first) over SMTP
 with STARTTLS (clients/mail.py). Settings `DRAUPNIR_SMTP_USER`, `_PASSWORD` (Gmail: an app password),

@@ -38,7 +38,7 @@ export interface StatementRow {
   tag_sec: string | null;
   label_sec: string | null;
   report: string | null;
-  line: string | null; // zero-padded position on the statement ("012"), "999" when unmapped
+  line: string | null; // zero-padded position on the statement ("012"), "999" for the cover page's shares outstanding
   stmt: "BS" | "IS" | "CF";
   data_date: string;
   fy: string;

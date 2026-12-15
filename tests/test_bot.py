@@ -77,7 +77,7 @@ def test_explain_one_ratio():
     assert "What the literature says" in reply and "How it is computed" in reply
     reply = text(respond(sources(), "!explain abc EV/EBITDA graham"))
     assert "Graham evaluation" in reply and "Not a Graham measure" in reply
-    assert "Earned on book value" in text(respond(sources(), "!explain abc roe"))      # alias
+    assert "ROE" in text(respond(sources(), "!explain abc earned on book value"))      # alias
     reply = text(respond(sources(), "!explain abc pe3"))                                # Graham-only line
     assert "No ratio" in reply and "add `graham`" in reply
     assert "Usage" in text(respond(sources(), "!explain abc"))

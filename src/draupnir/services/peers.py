@@ -8,7 +8,7 @@ disk: an industry is loaded on first request, kept for `max_age`, then reloaded 
 
 Choices: the company itself is left out of its own median; a ratio needs MIN_PEERS peers with a value
 for a median; at most MAX_PEERS peers per industry, in Yahoo's order (largest first); per-share dollar
-amounts (book value per share) get no median, since they do not compare across companies.
+amounts (book value per share) and company-wide ones (loan loss provision) get no median, since they do not compare across companies.
 """
 
 import logging
@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.ratios import LOADING, READY, UNAVAILABLE, USD, IndustryComparison, RatioReport
+from draupnir.models.ratios import LOADING, READY, UNAVAILABLE, USD, USD_MILLIONS, IndustryComparison, RatioReport
 
 log = logging.getLogger(__name__)
 
@@ -90,7 +90,7 @@ class IndustryMedians:
         for ticker, report in zip(entry.tickers, self._pool.map(self._peer, entry.tickers)):
             if report is not None:
                 values[ticker] = {r.name: r.value for g in report.groups for r in g.ratios
-                                  if r.value is not None and r.kind != USD}
+                                  if r.value is not None and r.kind not in (USD, USD_MILLIONS)}
         log.info("industry %s: figures for %d of %d companies", entry.name, len(values), len(entry.tickers))
         with self._lock:
             entry.values, entry.loaded_at, entry.loading = values, self._now(), False

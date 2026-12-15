@@ -1,0 +1,26 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import type { ComponentType } from "react";
+import Bonds from "@/app/components/fund/Bonds";
+import Holdings from "@/app/components/fund/Holdings";
+import Overview from "@/app/components/fund/Overview";
+import { FUND_TOOLS } from "@/lib/tools";
+
+const PAGES: Record<string, ComponentType> = {
+  overview: Overview,
+  bonds: Bonds,
+  holdings: Holdings,
+};
+
+export async function generateMetadata({ params }: PageProps<"/fund/[ticker]/[tool]">): Promise<Metadata> {
+  const { ticker, tool } = await params;
+  const label = FUND_TOOLS.find((entry) => entry.slug === tool)?.label;
+  return { title: label ? `${ticker.toUpperCase()} ${label} · Draupnir` : "Draupnir" };
+}
+
+export default async function FundTool({ params }: PageProps<"/fund/[ticker]/[tool]">) {
+  const { tool } = await params;
+  if (!Object.hasOwn(PAGES, tool)) notFound();
+  const Page = PAGES[tool];
+  return <Page />;
+}

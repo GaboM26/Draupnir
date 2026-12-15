@@ -251,6 +251,7 @@ src/draupnir/
     ratios.py            #   Ratio, RatioGroup, RatioReport
     financial_summary.py #   Figure, FinancialSummary (chapter 18 table rows)
     fund.py              #   FundId, Holding, FundHoldings, FundProfile, FundSummary
+    search.py            #   SearchHit
     portfolio.py         #   Position, Portfolio, Metrics, Holding, PortfolioWarning, PortfolioReport
   bot.py                 # Discord bot: chat commands over the same services; answers DRAUPNIR_DISCORD_USERS only
   api/                   # localhost Flask UI + HTTP API: app factory (create_app) + blueprints
@@ -273,6 +274,8 @@ src/draupnir/
     bonds.py             #   a bond fund's yield to maturity, duration, maturities, issuers (pure)
     portfolio.py         #   positions export -> holdings, concentration warnings, Sharpe/beta/alpha... (pure; page /portfolio)
     ratios.py            #   key ratios + market-wide benchmarks (Graham, practice) at today's price (pure; page /ratios, bot !ratios)
+    financials.py        #   whom a financial company is compared with, and on which measures (pure; /stock/<t>/financials)
+    search.py            #   stocks and ETFs by ticker or name: Yahoo's matches held to SEC's lists (pure)
     financial_summary.py #   Intelligent Investor ch. 18 comparison table, one column per ticker (pure; page /financial_summary)
     valuation/           #   the valuation calculator. Pure: no DB, no network.
       base.py            #     ValuationModel ABC, PriceLookup, ConsensusLookup, consensus_growth
@@ -288,7 +291,7 @@ src/draupnir/
 tests/                   # mirrors src/draupnir/ (tests/api/, tests/services/, tests/models/)
 frontend/                # Next.js web UI (App Router, TypeScript, Tailwind) over the JSON API
   app/                   #   pages (`<route>/page.tsx`), components/, styles/globals.css
-  lib/                   #   api.ts (fetch + ApiError), useApi.ts, types.ts (API shapes), format.ts, nav.ts
+  lib/                   #   api.ts (fetch + ApiError), useApi.ts, types.ts (API shapes), format.ts, tools.ts (sub-navs), releases.ts
   tests/                 #   Vitest
   next.config.ts         #   proxies /api/* to DRAUPNIR_API_URL (default http://127.0.0.1:5000): no CORS
 ```
@@ -306,9 +309,19 @@ To add or replace a valuation model: subclass `services.valuation.base.Valuation
 it gets a page at `/valuation/<name>` automatically.
 
 Frontend split (owner, 2026-12-13): the Jinja pages move to a Next.js app in `frontend/` (App Router, TypeScript,
-Tailwind; today's plain look kept for now, restyled later; a few Vitest tests) over the JSON API in `api/endpoints.py`,
+Tailwind; a few Vitest tests) over the JSON API in `api/endpoints.py`,
 page by page; the HTML routes, templates and cookies go once every page has moved. The Discord bot is unaffected.
-Moved so far: statements (`/?ticker=&period=`), tickers. Nav links carry the ticker in the query, not in cookies.
+Still to move: the portfolio page, the data manual and compounding pages.
+Layout (owner, 2026-12-15): `/` = search plus the latest release notes (`lib/releases.ts`, add an entry per release);
+`/stock/<ticker>/<tool>` and `/fund/<ticker>/<tool>` = one sub-nav per kind, built from `lib/tools.ts` (a new analysis is an
+entry there plus its component in `[tool]/page.tsx`). `/api/search` = Yahoo's search held to what SEC lists (services/search.py).
+Financials comparison (owner, 2026-12-15): a sub-nav page for Financials only, beside JPM, C, AXP, V, BAC. Which measures
+(`GROUPS`) and which peers (`peer_set`) are decided in services/financials.py only; the page shows any groups it is given.
+Planned: small banks against banks of similar market value; a factor model that takes valuation into account. Each column is its
+own request and shows its period: SEC's companyfacts has none of Citigroup's 2026 10-Qs (seen 2026-12-15), so C stops at FY2025.
+Visa, Mastercard and other payment companies are Financials by CIK (services/industry._COMPANIES; GICS since March 2023).
+Vercel: no work after the response in the JSON API; industry medians are `/api/industry`, which waits at most 50 s and is
+asked again while "loading". The old HTML ratios page still loads them in a background thread.
 
 ## Commands
 
@@ -318,7 +331,7 @@ uv run --env-file .env draupnir serve   # http://127.0.0.1:5000; companies are f
 uv run --env-file .env draupnir discord # Discord bot (needs DRAUPNIR_DISCORD_TOKEN and _USERS; Message Content intent on)
 uv run --env-file .env draupnir all     # both in one process, sharing the company cache
 uv run pytest
-cd frontend && npm install && npm run dev   # http://localhost:3000, over `draupnir serve` (pages moved so far)
+cd frontend && npm install && npm run dev   # http://localhost:3000, over `draupnir serve`
 cd frontend && npm test && npm run lint && npm run build
 ```
 

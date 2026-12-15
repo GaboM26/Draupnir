@@ -65,3 +65,235 @@ export interface TickerRow {
   ticker: string;
   name: string;
 }
+
+export interface SearchHit {
+  ticker: string;
+  name: string;
+  kind: "stock" | "fund";
+}
+
+/** What every page of a company shows at its top (/api/company). */
+export interface CompanyOverview {
+  company: Company;
+  ticker: string;
+  latest_period: string;
+  quote: Quote | Reason;
+}
+
+export interface Ratio {
+  name: string;
+  value: number | null;
+  kind: string; // how `value` is shown: lib/format.ts `ratio`
+  formula: string;
+  missing: string; // why `value` is null
+  benchmark: string;
+  meets: boolean | null;
+  literature: string;
+}
+
+export interface RatioGroup {
+  name: string;
+  ratios: Ratio[];
+}
+
+export interface Warrants {
+  warrants: number;
+  as_of: string;
+  shares: number | null;
+  value: number | null;
+  source: string;
+  quoted_price: number;
+  per_share: number | null;
+  adjusted_price: number | null;
+}
+
+export interface RatiosPage {
+  company: Company;
+  consensus: Consensus | Reason;
+  report: {
+    ticker: string;
+    fiscal_period: string;
+    period_end: string;
+    price: number;
+    price_date: string;
+    groups: RatioGroup[];
+    notes: string[];
+    standard: "modern" | "graham";
+    warrants: Warrants | null;
+  };
+}
+
+export interface IndustryComparison {
+  state: "loading" | "ready" | "unavailable";
+  industry: string | null;
+  peers: string[];
+  medians: Record<string, [median: number, count: number]>; // by ratio name
+  message: string;
+}
+
+/** One company's column of the Financials comparison (/api/financials). */
+export interface FinancialsColumn {
+  ticker: string;
+  name: string;
+  fiscal_period: string;
+  period_end: string;
+  groups: RatioGroup[];
+}
+
+export interface PeerSet {
+  name: string;
+  tickers: string[];
+}
+
+export interface Step {
+  label: string;
+  shown_value: number;
+  in_millions: boolean;
+  formula: string;
+  unit: string;
+}
+
+export interface ValuationModel {
+  name: string;
+  label: string;
+  params: Record<string, number | null>; // null: worked out from the company when left blank
+}
+
+export interface ValuationPage {
+  model: ValuationModel;
+  company: Company;
+  result: {
+    fiscal_period: string;
+    price_date: string;
+    current_price: number;
+    intrinsic_value: number;
+    verdict: string;
+    steps: Step[];
+    warnings: string[];
+  };
+  quote: (Quote & { verdict: string }) | Reason;
+}
+
+export type Outcome = "Pass" | "Fail" | "Not enough data" | "Not applicable";
+
+export interface Criterion {
+  number: string;
+  rule: string;
+  benchmark: string;
+  observed: string;
+  outcome: Outcome;
+}
+
+export interface GrahamCategory {
+  name: string;
+  quality: Criterion[];
+  price: Criterion[];
+  quality_outcome: Outcome;
+  price_outcome: Outcome;
+  intrinsic_value_name: string;
+  intrinsic_value: number | null;
+  intrinsic_value_formula: string;
+  current_price: number | null;
+  verdict: string | null;
+}
+
+export interface MarginOfSafety {
+  basis: "past10" | "past5";
+  basis_text: string;
+  earning_power: number | null;
+  price: number | null;
+  bond_yield: number | null;
+  bond_date: string | null;
+  reason: string;
+  earnings_yield: number | null;
+  margin: number | null;
+  ten_year_margin: number | null;
+  target_margin: number;
+  target_price: number | null;
+  target_pe: number | null;
+  target_gap: number | null;
+}
+
+export interface GrahamPage {
+  company: Company;
+  listing_note: string | null;
+  rating: {
+    fiscal_year: number;
+    years_loaded: number[];
+    price_date: string | null;
+    current_price: number | null;
+    grade: string;
+    defensive: GrahamCategory;
+    enterprising: GrahamCategory;
+    growth_value: { value: number | null; formula: string; growth: string; verdict: string | null };
+    notes: string[];
+    listing: { first_trade_date: string; records_start_before_listing: boolean } | null;
+    warrants: Warrants | null;
+    margin_of_safety: MarginOfSafety | null;
+    target_quoted_price: number | null;
+  };
+}
+
+export interface SummaryPage {
+  summaries: { ticker: string; company_name: string; fiscal_year: number; figures: Figure[]; notes: string[] }[];
+  related_to: Record<string, string>; // ticker -> why it is there
+  rows: { key: string; label: string; section: string }[];
+  errors: string[];
+}
+
+export type Share = [name: string, fraction: number];
+
+export interface Holding {
+  name: string;
+  security: string;
+  ticker: string | null;
+  asset_type: string;
+  is_common_stock: boolean;
+  coupon: number | null;
+  maturity: string | null;
+  value_usd: number;
+  weight: number;
+}
+
+export interface FundPage {
+  kind: "stock" | "bond" | "other";
+  holdings: { fund_name: string; report_date: string; net_assets: number; accession: string; filed: string | null } | null;
+  summary: {
+    count: number;
+    top_ten_weight: number;
+    largest: Holding[];
+    shown_asset_mix: Share[];
+    shown_countries: Share[];
+  } | null;
+  bond: {
+    yield_to_maturity: number | null;
+    priced_weight: number;
+    debt_weight: number;
+    average_coupon: number | null;
+    average_maturity: number | null;
+    duration: number | null;
+    duration_source: "fund" | "holdings" | null;
+    maturities: Share[];
+    issuers: Share[];
+    in_default: number;
+  } | null;
+  expected: number | null;
+  profile: {
+    name: string | null;
+    category: string | null;
+    family: string | null;
+    expense_ratio: number | null;
+    turnover: number | null;
+    total_assets: number | null;
+    nav: number | null;
+    distribution_yield: number | null;
+    multiples: [name: string, value: number | null][];
+    sectors: Share[];
+    credit_quality: Share[];
+    us_government: number | null;
+  } | null;
+  profile_note: string | null;
+  quote: Quote | Reason;
+  premium: number | null;
+  capm: { beta: { raw: number; adjusted: number; months: number; market: string } } | Reason | null;
+}

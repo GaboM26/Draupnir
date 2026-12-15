@@ -10,12 +10,13 @@ export type ApiState<T> =
 
 type Settled<T> = { request: string } & ({ data: T; error?: never } | { error: ApiError; data?: never });
 
-/** An API page for a client component, and a function that asks again; `path` null = nothing to ask yet. A newer
+/** An API page for a client component, a function that asks again and how many times it was
+ * asked; `path` null = nothing to ask yet. A newer
  * request replaces an older one: an older answer that arrives late is dropped. */
 export function useApi<T>(
   path: string | null,
   query: Record<string, string | undefined> = {},
-): [ApiState<T>, () => void] {
+): [state: ApiState<T>, retry: () => void, asks: number] {
   const url = path === null ? null : apiUrl(path, query);
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
@@ -39,7 +40,10 @@ export function useApi<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request]);
 
-  if (url === null) return [{ status: "idle" }, retry];
-  if (settled === null || settled.request !== request) return [{ status: "loading" }, retry];
-  return [settled.error ? { status: "failed", error: settled.error } : { status: "done", data: settled.data as T }, retry];
+  if (url === null) return [{ status: "idle" }, retry, 0];
+  if (settled === null || settled.request !== request) return [{ status: "loading" }, retry, attempt + 1];
+  const state: ApiState<T> = settled.error
+    ? { status: "failed", error: settled.error }
+    : { status: "done", data: settled.data as T };
+  return [state, retry, attempt + 1];
 }

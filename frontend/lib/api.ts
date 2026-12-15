@@ -31,8 +31,9 @@ export async function getJson<T>(path: string, query: Record<string, string | un
     // not JSON: the proxy could not reach the API, or it crashed before answering
   }
   if (!response.ok) {
-    const answer = (body ?? {}) as { error?: unknown; fund_ticker?: unknown };
-    const message = typeof answer.error === "string" ? answer.error : `The server answered ${response.status}.`;
+    const answer = (body ?? {}) as { error?: unknown; errors?: unknown; fund_ticker?: unknown };
+    const errors = Array.isArray(answer.errors) ? answer.errors.join(" ") : ""; // the financial summary's
+    const message = typeof answer.error === "string" ? answer.error : errors || `The server answered ${response.status}.`;
     const fundTicker = typeof answer.fund_ticker === "string" ? answer.fund_ticker : undefined;
     throw new ApiError(message, response.status, fundTicker);
   }

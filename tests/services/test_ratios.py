@@ -201,7 +201,7 @@ def test_the_provision_is_the_filed_total_or_loans_plus_unfunded_commitments():
     assert provision(("Provision For Credit Losses", 3.0), loans, commitments).value == 12.0      # the total wins
     assert provision(loans, commitments).value == 6.0
     alone = provision(loans)
-    assert alone.value == 8.0 and "none for unfunded commitments" in alone.formula
+    assert alone.value == 8.0 and "no separate provision for unfunded commitments" in alone.formula
 
     rows = financials([*PER_QUARTER, ("IS", "Provision For Credit Losses", 3.0), ("IS", *loans)])
     dropped = rows[~((rows["tag_renamed"] == "Provision For Credit Losses") & (rows["data_date"] == "20100331"))]

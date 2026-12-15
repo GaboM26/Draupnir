@@ -92,7 +92,7 @@ industry title.
 Financials (since 2026-12-15, owner): for companies in the Financials sector only, the ratios page, `!ratios` and
 `!summary` add leverage (total assets / equity), ROA and ROE on bank benchmarks (1%, 10%), the loan loss provision (TTM)
 and provision / loans. The provision is the filed total, else the loans' plus the unfunded commitments' (each in its
-own tag: BAC, C, PNC, MS); the formula says so when there is none for commitments. WFC and AXP file no usable loan
+own tag: BAC, C, PNC, MS); the formula says so when no separate one for commitments is filed. WFC and AXP file no usable loan
 total and BRK only year-to-date provisions (n/a then). Health insurers (SIC 6324) count as Health Care, as in GICS.
 
 Email reports (since 2026-12-03): `!email TICKER [ADDRESS]` in Discord sends the `!summary`, `!dcf`, `!pe`, `!graham`,

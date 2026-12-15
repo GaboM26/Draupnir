@@ -386,7 +386,7 @@ def _loan_loss_provision(flows: "_Trailing") -> tuple[float | None, str]:
         return total, "provision for credit losses (TTM)"
     loans, commitments = flows.value(LOAN_PROVISION, "IS"), flows.value(COMMITMENTS_PROVISION, "IS")
     if loans is None or commitments is None:
-        return loans, "provision for loan losses (TTM); none for unfunded commitments is included"
+        return loans, "provision for loan losses (TTM); no separate provision for unfunded commitments is filed"
     return loans + commitments, "provision for loan losses + provision for unfunded commitments (TTM)"
 
 

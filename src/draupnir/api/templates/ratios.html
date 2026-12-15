@@ -7,7 +7,7 @@
   {%- elif kind == '%' -%}{{ '{:,.1f}%'.format(value * 100) }}
   {%- elif kind == '%2' -%}{{ '{:,.2f}%'.format(value * 100) }}
   {%- elif kind == '$' -%}{{ '${:,.2f}'.format(value) }}
-  {%- elif kind == '$m' -%}{{ '-' if value < 0 }}{{ '${:,.0f} m'.format(value|abs / 1000000) }}
+  {%- elif kind == '$m' -%}{% set millions = (value / 1000000)|round|int %}{{ '-' if millions < 0 }}{{ '${:,} m'.format(millions|abs) }}
   {%- elif kind == '#' -%}{{ '{:,.2f}'.format(value) }}
   {%- else -%}{{ '{:,.1f}x'.format(value) }}{%- endif -%}
 {%- endmacro %}

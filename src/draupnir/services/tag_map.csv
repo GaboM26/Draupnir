@@ -12,6 +12,7 @@ BS,Goodwill,Goodwill,no
 BS,IntangibleAssetsNetExcludingGoodwill,"Intangible Assets, Net",no
 BS,FinancingReceivableExcludingAccruedInterestAfterAllowanceForCreditLoss,"Loans, Net Of Allowance",no
 BS,NotesReceivableNet,Notes Receivable Net,no
+BS,FinancingReceivableExcludingAccruedInterestBeforeAllowanceForCreditLoss,"Loans, Before Allowance",no
 BS,OtherAssetsNoncurrent,Other Assets (Non-current),no
 BS,Assets,Total Assets,yes
 BS,AccountsPayableCurrent,Accounts Payable (Current),no
@@ -56,6 +57,7 @@ IS,InterestExpense,Interest Expense,no
 IS,ProvisionForLoanLeaseAndOtherLosses,Provision For Credit Losses,no
 IS,ProvisionForLoanLossesExpensed,Provision For Loan Losses,no
 IS,FinancingReceivableExcludingAccruedInterestCreditLossExpenseReversal,Provision For Credit Losses (Loans Only),no
+IS,OffBalanceSheetCreditLossLiabilityCreditLossExpenseReversal,Provision For Unfunded Commitments,no
 IS,PreferredStockDividendsIncomeStatementImpact,Preferred Dividends,no
 IS,DividendsPreferredStock,Preferred Dividends Declared,no
 IS,PreferredStockDividendsAndOtherAdjustments,Preferred Dividends And Other Adjustments,no

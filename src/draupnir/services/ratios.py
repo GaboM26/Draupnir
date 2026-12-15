@@ -28,8 +28,9 @@ Definitions (all TTM flows):
     ROA                  net income / total assets
   Financials (banks, insurers, brokers: the Financials sector only; ROA and ROE move here, with their own benchmarks)
     Leverage             total assets / equity; ROE = ROA x leverage
-    Loan loss provision  the period's charge for expected loan losses; negative when reserves are released
-    Provision / loans    loan loss provision / loans net of allowance at the period end
+    Loan loss provision  the period's charge for expected credit losses; negative when reserves are released. The
+                         filed total, else the provision for loans plus the one for unfunded commitments
+    Provision / loans    loan loss provision / loans net of allowance (else before it) at the period end
   Financial health
     Current ratio        current assets / current liabilities
     Debt / equity        total debt / equity
@@ -91,9 +92,11 @@ TOTAL_ASSETS = ("Total Assets",)                                                
 EQUITY = graham.EQUITY                                                                  # BS
 GOODWILL = graham.GOODWILL                                                              # BS
 INTANGIBLES = graham.INTANGIBLES                                                        # BS
-LOAN_LOSS_PROVISION = ("Provision For Credit Losses", "Provision For Loan Losses",
-                       "Provision For Credit Losses (Loans Only)")  # IS; the last leaves out unfunded commitments
-LOANS = ("Loans, Net Of Allowance", "Notes Receivable Net")                             # BS
+CREDIT_PROVISION = ("Provision For Credit Losses",)                                     # IS, the total
+LOAN_PROVISION = ("Provision For Loan Losses", "Provision For Credit Losses (Loans Only)")  # IS, a part of it
+COMMITMENTS_PROVISION = ("Provision For Unfunded Commitments",)                         # IS, the rest
+NET_LOANS = ("Loans, Net Of Allowance", "Notes Receivable Net")                         # BS
+GROSS_LOANS = ("Loans, Before Allowance",)                                              # BS
 SHARES = graham.SHARES                                                                  # BS
 
 TTM_QUARTERS = 4
@@ -229,10 +232,10 @@ BENCHMARKS = {
 FINANCIALS_BENCHMARKS = {
     MODERN: {
         "Leverage": Benchmark("", "Reference: large US banks run about 10-13x, investment banks higher, property "
-                              "insurers about 3-5x. Higher leverage lifts ROE and losses alike (ROE = ROA x leverage, "
+                              "insurers about 3-5x, life insurers well above banks. Higher leverage lifts ROE and losses alike (ROE = ROA x leverage, "
                               "the DuPont identity), so compare with peers."),
-        "ROA": Benchmark("at least 1%", "Long-standing bar for a well-run bank: about 1% on assets. Insurers and "
-                         "card lenders usually earn more, investment banks less.", at_least=0.01),
+        "ROA": Benchmark("at least 1%", "Long-standing bar for a well-run bank: about 1% on assets. Property "
+                         "insurers and card lenders usually earn more; life insurers, with large policy reserves, less.", at_least=0.01),
         "ROE": Benchmark("at least 10%", "About a bank's cost of equity: below roughly 10% it earns less than its "
                          "shareholders require. Read it with leverage, which can lift it without better business.",
                          at_least=0.10),
@@ -330,7 +333,7 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
                ("revenue", revenue), positive=True),
         _ratio("Net / sales", PERCENT, "net income / revenue (TTM); return on sales", ("net income", net_income),
                ("revenue", revenue), positive=True),
-        _ratio("ROE", PERCENT, "net income (TTM) / equity; ROE", ("net income", net_income),
+        _ratio("ROE", PERCENT, "net income (TTM) / equity; Graham's earned on book value", ("net income", net_income),
                ("equity", equity), positive=True),
         _ratio("ROA", PERCENT, "net income (TTM) / total assets", ("net income", net_income),
                ("total assets", balance.value(TOTAL_ASSETS)), positive=True),
@@ -349,7 +352,10 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
     benchmarks = BENCHMARKS[standard]
     if sector == FINANCIALS:
         benchmarks = benchmarks | FINANCIALS_BENCHMARKS[standard]
-        provision = flows.value(LOAN_LOSS_PROVISION, "IS")
+        provision, provision_found = _loan_loss_provision(flows)
+        loans, loans_found = balance.value(NET_LOANS), "net of allowance"
+        if loans is None:
+            loans, loans_found = balance.value(GROSS_LOANS), "before allowance"
         by_name = {r.name: r for r in profitability.ratios}
         groups[1:2] = [
             RatioGroup("Financials", (
@@ -357,10 +363,10 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
                        ("equity", equity), positive=True),
                 replace(by_name.pop("ROA"), kind=PERCENT_2),
                 by_name.pop("ROE"),
-                _value("Loan loss provision", USD_MILLIONS, "provision for loan and credit losses (TTM)", provision,
+                _value("Loan loss provision", USD_MILLIONS, provision_found, provision,
                        "four quarters of loan loss provision"),
-                _ratio("Provision / loans", PERCENT_2, "loan loss provision (TTM) / loans net of allowance",
-                       ("four quarters of loan loss provision", provision), ("loans", balance.value(LOANS)), positive=True),
+                _ratio("Provision / loans", PERCENT_2, f"loan loss provision (TTM) / loans {loans_found}",
+                       ("four quarters of loan loss provision", provision), ("loans", loans), positive=True),
             )),
             RatioGroup(profitability.name, tuple(by_name.values())),
         ]
@@ -371,6 +377,17 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
         for g in groups)
     return RatioReport(ticker, f"{found['fy']}{found['fq']}", parse_data_date(end), quoted_price, price_date,
                        groups, tuple(notes), standard, warrants=warrants)
+
+
+def _loan_loss_provision(flows: "_Trailing") -> tuple[float | None, str]:
+    """(trailing-year provision, what it covers). The total and its parts are never mixed within the year."""
+    total = flows.value(CREDIT_PROVISION, "IS")
+    if total is not None:
+        return total, "provision for credit losses (TTM)"
+    loans, commitments = flows.value(LOAN_PROVISION, "IS"), flows.value(COMMITMENTS_PROVISION, "IS")
+    if loans is None or commitments is None:
+        return loans, "provision for loan losses (TTM); none for unfunded commitments is included"
+    return loans + commitments, "provision for loan losses + provision for unfunded commitments (TTM)"
 
 
 def _market_risk(capm: CapmInputs | str | None) -> tuple[RatioGroup, ...]:

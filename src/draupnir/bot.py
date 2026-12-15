@@ -301,9 +301,10 @@ def ratios_embed(sources: Sources, args: list[str]) -> discord.Embed:
         rows = [(r.name, _ratio_text(r), _median_text(r) if medians else "", _meets_mark(r), r.benchmark)
                 for r in group.ratios]
         width = max(len(name) for name, *_ in rows)
-        table = "\n".join(f"{name:<{width}} {text:>8} {median:>8} {mark} {benchmark}".rstrip()
+        column = max(8, *(len(text) for _, text, *_ in rows))
+        table = "\n".join(f"{name:<{width}} {text:>{column}} {median:>8} {mark} {benchmark}".rstrip()
                           for name, text, median, mark, benchmark in rows)
-        header = f"{'':<{width}} {'value':>8} {'industry':>8}\n" if medians else ""
+        header = f"{'':<{width}} {'value':>{column}} {'industry':>8}\n" if medians else ""
         embed.add_field(name=f"{GROUP_MARK.get(group.name, '')} {group.name}", value=f"```\n{header}{table}\n```", inline=False)
     _add_consensus(embed, sources, ticker, price)
     missing = [f"{r.name}: {r.missing}" for g in report.groups for r in g.ratios if r.value is None]
@@ -386,6 +387,8 @@ def explain_embed(sources: Sources, args: list[str]) -> discord.Embed:
         if ratio.industry_median is not None:
             text = (f"{industry.industry} median: **{_median_text(ratio)}** across {ratio.industry_count} peers\n"
                     f"-# {_clip(', '.join(industry.peers), 300)}")
+        elif ratio.kind in (USD, USD_MILLIONS):
+            text = "No industry median: dollar amounts do not compare across companies"
         elif industry.state == READY:
             text = f"{industry.industry}: too few peers with this ratio for a median"
         else:
@@ -408,7 +411,8 @@ def _ratio_text(ratio) -> str:
     if ratio.kind == USD:
         return f"${ratio.value:,.2f}"
     if ratio.kind == USD_MILLIONS:
-        return f"{'-' if ratio.value < 0 else ''}${abs(ratio.value) / 1e6:,.0f} m"
+        millions = round(ratio.value / 1e6)
+        return f"{'-' if millions < 0 else ''}${abs(millions):,} m"
     if ratio.kind == NUMBER:
         return f"{ratio.value:,.2f}"
     return f"{ratio.value:,.1f}x"

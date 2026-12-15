@@ -189,3 +189,26 @@ def test_a_release_of_loan_loss_reserves_is_a_negative_provision():
     rows = financials([*PER_QUARTER, ("IS", "Provision For Credit Losses", -2.0)], balance=[*BALANCE, ("Notes Receivable Net", 400.0)])
     found = values(ratios.compute("abc", "2010Q2", rows, 40.0, date(2026, 11, 30), sector="Financials"))
     assert (found["Loan loss provision"], found["Provision / loans"]) == (-8.0, -0.02)
+
+
+def test_the_provision_is_the_filed_total_or_loans_plus_unfunded_commitments():
+    def provision(*lines, rows=None):
+        rows = financials([*PER_QUARTER, *(("IS", n, v) for n, v in lines)]) if rows is None else rows
+        report = ratios.compute("abc", "2010Q2", rows, 40.0, date(2026, 11, 30), sector="Financials")
+        return next(r for r in report.groups[1].ratios if r.name == "Loan loss provision")
+
+    loans, commitments = ("Provision For Credit Losses (Loans Only)", 2.0), ("Provision For Unfunded Commitments", -0.5)
+    assert provision(("Provision For Credit Losses", 3.0), loans, commitments).value == 12.0      # the total wins
+    assert provision(loans, commitments).value == 6.0
+    alone = provision(loans)
+    assert alone.value == 8.0 and "none for unfunded commitments" in alone.formula
+
+    rows = financials([*PER_QUARTER, ("IS", "Provision For Credit Losses", 3.0), ("IS", *loans)])
+    dropped = rows[~((rows["tag_renamed"] == "Provision For Credit Losses") & (rows["data_date"] == "20100331"))]
+    assert provision(rows=dropped).value == 8.0      # the total lacks a quarter: the loans' alone, not a mix
+
+
+def test_provision_over_gross_loans_when_net_loans_are_not_filed():
+    rows = financials([*PER_QUARTER, ("IS", "Provision For Credit Losses", 2.0)], balance=[*BALANCE, ("Loans, Before Allowance", 800.0)])
+    ratio = ratios.compute("abc", "2010Q2", rows, 40.0, date(2026, 11, 30), sector="Financials").groups[1].ratios[-1]
+    assert ratio.value == 0.01 and "before allowance" in ratio.formula

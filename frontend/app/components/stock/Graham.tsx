@@ -18,7 +18,9 @@ const signed = (value: number, digits: number) => `${value >= 0 ? "+" : ""}${num
 
 export default function Graham() {
   const { ticker } = useStock();
-  const margin = useSearchParams().get("margin") === "past5" ? "past5" : "past10";
+  const query = useSearchParams();
+  const margin = query.get("margin") === "past5" ? "past5" : "past10";
+  const investor = query.get("investor") === "enterprising" ? "enterprising" : "defensive";
   const [state, retry] = useApi<GrahamPage>("graham", { ticker, margin });
   return (
     <>
@@ -44,8 +46,19 @@ export default function Graham() {
                   : "n/a"}
               </Fact>
             </Facts>
-            <Category category={rating.defensive} />
-            <Category category={rating.enterprising} />
+            <nav className="switch" aria-label="Investor">
+              {(["defensive", "enterprising"] as const).map((key) => (
+                <Link
+                  key={key}
+                  href={withParam(query, "investor", key === "defensive" ? null : key)}
+                  scroll={false}
+                  aria-current={investor === key ? "true" : undefined}
+                >
+                  {rating[key].name} <OutcomeBadge outcome={rating[key].quality_outcome} />
+                </Link>
+              ))}
+            </nav>
+            <Category category={rating[investor]} />
             <section>
               <h2>Growth formula (1974)</h2>
               <p>
@@ -84,9 +97,7 @@ export default function Graham() {
 function Category({ category: c }: { category: GrahamCategory }) {
   return (
     <section>
-      <h2>
-        {c.name} investor <OutcomeBadge outcome={c.quality_outcome} />
-      </h2>
+      <h2>{c.name} investor</h2>
       <Criteria title="Quality (decides the grade)" criteria={c.quality} />
       <Criteria title="Price" criteria={c.price} outcome={c.price_outcome} />
       <p>

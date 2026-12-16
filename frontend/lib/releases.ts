@@ -13,7 +13,8 @@ export const RELEASES: Release[] = [
     notes: [
       "Search US stocks and ETFs by ticker or name from the home page, or from the top of every other page. Foreign companies that file no 10-K or 10-Q are not covered yet.",
       "Each stock and each fund has its own menu with the analysis that applies to it.",
-      "Financial companies get a comparison page: leverage, ROA, ROE and loan losses beside JPMorgan, Citigroup, American Express, Visa and Bank of America.",
+      "Financial companies get a comparison page: leverage, ROA, ROE and loan losses beside JPMorgan, Citigroup, Bank of America, Wells Fargo, American Express and Visa (Visa is not counted in the peer median).",
+      "The Graham rating shows the defensive and the enterprising investor on separate tabs.",
       "Cleaner statements: a fiscal year's last quarter and the full year sit side by side.",
       "Visa, Mastercard and other payment companies now count as Financials.",
     ],

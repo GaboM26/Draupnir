@@ -15,7 +15,7 @@ const column = (ticker: string, leverage: number, loss: number | null = 1e9, end
 });
 
 function show(pages: Record<string, unknown>) {
-  answers({ company: company("jpm", "Financials"), "financials/peers": { name: "Large US", tickers: ["c", "v", "bac"] }, ...pages });
+  answers({ company: company("jpm", "Financials"), "financials/peers": { name: "Large US", tickers: ["c", "v", "bac", "wfc"], outside_median: ["v"] }, ...pages });
   render(<StockShell ticker="jpm"><Financials /></StockShell>);
 }
 const cells = async (name: string) =>
@@ -24,16 +24,18 @@ const cells = async (name: string) =>
 describe("Financials", () => {
   it("sets the company beside its peers with their median", async () => {
     show({ "financials?ticker=jpm": column("jpm", 13.7), "financials?ticker=c": column("c", 12.5, 1e9, "2025-12-31"),
-           "financials?ticker=v": column("v", 3, null), "financials?ticker=bac": column("bac", 11.6) });
+           "financials?ticker=v": column("v", 3, null), "financials?ticker=bac": column("bac", 11.6),
+           "financials?ticker=wfc": column("wfc", 12.8) });
     expect(await screen.findByText(/older figures than the/)).toBeTruthy(); // Citigroup's last filing in SEC's feed
-    expect(await cells("Leverage")).toEqual(["13.7x", "12.5x", "3.0x", "11.6x", "11.6x"]);
-    expect(await cells("Loss")).toEqual(["$1,000 m", "$1,000 m", "n/a", "$1,000 m", "—"]);
+    expect(await cells("Leverage")).toEqual(["13.7x", "12.5x", "3.0x", "11.6x", "12.8x", "12.5x"]);
+    expect(await cells("Loss")).toEqual(["$1,000 m", "$1,000 m", "n/a", "$1,000 m", "$1,000 m", "—"]);
     expect(screen.getByText("V Loss: not filed")).toBeTruthy();
   });
 
   it("still compares the others when one company fails", async () => {
     show({ "financials?ticker=jpm": column("jpm", 13.7), "financials?ticker=c": [404, { error: "No price for C." }],
-           "financials?ticker=v": column("v", 3), "financials?ticker=bac": column("bac", 11.6) });
+           "financials?ticker=v": column("v", 3), "financials?ticker=bac": column("bac", 11.6),
+           "financials?ticker=wfc": column("wfc", 12.8) });
     expect((await screen.findByRole("alert")).textContent).toContain("C: No price for C.");
     expect((await cells("Leverage"))[0]).toBe("13.7x");
   });

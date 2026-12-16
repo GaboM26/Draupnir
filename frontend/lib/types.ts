@@ -143,6 +143,7 @@ export interface FinancialsColumn {
 export interface PeerSet {
   name: string;
   tickers: string[];
+  outside_median: string[]; // shown, but not counted in the peer median
 }
 
 export interface Step {

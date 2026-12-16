@@ -242,7 +242,8 @@ def test_financials_comparison(client):
     assert [r["name"] for r in data["groups"][0]["ratios"]] == [
         "Leverage", "ROA", "ROE", "Loan loss provision", "Provision / loans"]
     assert bank.get("/api/financials/peers?ticker=jpm").get_json() == {
-        "name": "Large US financial companies", "tickers": ["c", "axp", "v", "bac"]}
+        "name": "Large US financial companies", "tickers": ["c", "bac", "wfc", "axp", "v"],
+        "outside_median": ["v"]}
 
 
 def test_financials_comparison_without_a_price():

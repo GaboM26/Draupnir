@@ -315,7 +315,8 @@ Still to move: the portfolio page, the data manual and compounding pages.
 Layout (owner, 2026-12-15): `/` = search plus the latest release notes (`lib/releases.ts`, add an entry per release);
 `/stock/<ticker>/<tool>` and `/fund/<ticker>/<tool>` = one sub-nav per kind, built from `lib/tools.ts` (a new analysis is an
 entry there plus its component in `[tool]/page.tsx`). `/api/search` = Yahoo's search held to what SEC lists (services/search.py).
-Financials comparison (owner, 2026-12-15): a sub-nav page for Financials only, beside JPM, C, AXP, V, BAC. Which measures
+Financials comparison (owner, 2026-12-15): a sub-nav page for Financials only, beside JPM, C, BAC, WFC, AXP, V (V shown
+but not in the peer median: owner, 2026-12-16). Which measures
 (`GROUPS`) and which peers (`peer_set`) are decided in services/financials.py only; the page shows any groups it is given.
 Planned: small banks against banks of similar market value; a factor model that takes valuation into account. Each column is its
 own request and shows its period: SEC's companyfacts has none of Citigroup's 2026 10-Qs (seen 2026-12-15), so C stops at FY2025.

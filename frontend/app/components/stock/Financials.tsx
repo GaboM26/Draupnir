@@ -24,6 +24,8 @@ export default function Financials() {
 
 function Comparison({ ticker, peers }: { ticker: string; peers: PeerSet }) {
   const tickers = [ticker, ...peers.tickers];
+  const uncounted = peers.tickers.filter((t) => peers.outside_median.includes(t));
+  const counted = peers.tickers.filter((t) => !uncounted.includes(t));
   const [states, retryFailed] = useApis<FinancialsColumn>("financials", tickers);
   const columns = states.flatMap((state) => (state.status === "done" ? [state.data] : []));
   const loading = tickers.filter((_, i) => states[i].status === "loading");
@@ -75,6 +77,7 @@ function Comparison({ ticker, peers }: { ticker: string; peers: PeerSet }) {
                   <th key={t} scope="col" className={t === ticker ? "num own" : "num"} title={byTicker.get(t)?.name}>
                     {t === ticker ? t.toUpperCase() : <Link href={securityHref("stock", t, "financials")}>{t.toUpperCase()}</Link>}
                     <small className={stale.includes(t) ? "stale" : undefined}>{byTicker.get(t)?.fiscal_period ?? (loading.includes(t) ? "…" : "no figures")}</small>
+                    {uncounted.includes(t) && <small>not in median</small>}
                   </th>
                 ))}
                 <th scope="col" className="num">
@@ -85,7 +88,7 @@ function Comparison({ ticker, peers }: { ticker: string; peers: PeerSet }) {
             <tbody>
               {rows.map((row, i) => {
                 const any = row.cells.get(ticker) ?? [...row.cells.values()][0];
-                const median = peerMedian(row, peers.tickers);
+                const median = peerMedian(row, counted);
                 return (
                   <Fragment key={`${row.group}|${row.name}`}>
                     {manyGroups && row.group !== rows[i - 1]?.group && (
@@ -123,10 +126,10 @@ function Comparison({ ticker, peers }: { ticker: string; peers: PeerSet }) {
         {missing.map((text) => (
           <li key={text}>{text}</li>
         ))}
-        <li>The median is over the peers with a value, at least 3; dollar amounts follow a company&apos;s size, so they get none.</li>
+        <li>The median is over the peers with a value, at least 3{uncounted.length > 0 && `, without ${uncounted.map((t) => t.toUpperCase()).join(", ")}`}; dollar amounts follow a company&apos;s size, so they get none.</li>
         {tickers.includes("v") && (
           <li>Visa is a payment network: it lends little, so it has no loan loss provision, its leverage is not a bank&apos;s, and its
-            returns are far above one&apos;s (they lift the median where it is a peer).</li>
+            returns are far above one&apos;s.</li>
         )}
       </ul>
     </>

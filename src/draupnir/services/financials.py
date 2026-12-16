@@ -7,13 +7,17 @@ measures and whatever peers they are given:
               of similar market value (owner, 2026-12-15).
 """
 
+from dataclasses import replace
+
 from draupnir.models.errors import AnalysisError
 from draupnir.models.ratios import PeerSet, RatioGroup, RatioReport
 from draupnir.services.industry import FINANCIALS
 
 GROUPS = ("Financials",)
 
-LARGE_US = PeerSet("Large US financial companies", ("jpm", "c", "axp", "v", "bac"))
+# Visa is shown but not in the median (owner, 2026-12-16): it is a payment network, not a lender, and its returns are far
+# above a bank's.
+LARGE_US = PeerSet("Large US financial companies", ("jpm", "c", "bac", "wfc", "axp", "v"), outside_median=("v",))
 
 
 def require_financial(ticker: str, sector: str | None) -> None:
@@ -23,7 +27,7 @@ def require_financial(ticker: str, sector: str | None) -> None:
 
 def peer_set(ticker: str) -> PeerSet:
     """Whom `ticker` is compared with, itself left out."""
-    return PeerSet(LARGE_US.name, tuple(t for t in LARGE_US.tickers if t != ticker.lower()))
+    return replace(LARGE_US, tickers=tuple(t for t in LARGE_US.tickers if t != ticker.lower()))
 
 
 def compared(report: RatioReport) -> tuple[RatioGroup, ...]:

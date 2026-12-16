@@ -46,6 +46,7 @@ class PeerSet:
     """Companies another one is compared with."""
     name: str                   # what they have in common, e.g. "Large US financial companies"
     tickers: tuple[str, ...]
+    outside_median: tuple[str, ...] = ()    # those shown but not counted in the peer median
 
 
 @dataclass(frozen=True)

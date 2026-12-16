@@ -46,6 +46,9 @@ describe("SearchBox", () => {
     submit();
     navigation.path = "/releases";
     rerender(<SearchBox />);
+    expect(screen.getByRole<HTMLInputElement>("combobox").readOnly).toBe(false);
+    navigation.path = "/"; // back on the same page: still a later visit
+    rerender(<SearchBox />);
     await act(async () => answer(new Response(JSON.stringify([JPM]))));
     expect(navigation.push).not.toHaveBeenCalled();
   });

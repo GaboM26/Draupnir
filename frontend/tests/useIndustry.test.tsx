@@ -19,7 +19,7 @@ describe("useIndustry", () => {
     expect(fetch).toHaveBeenCalledTimes(10);
     expect(result.current[0]).toMatchObject({ status: "failed" });
 
-    pages.industry = { state: "done", industry: "Banks" };
+    pages.industry = { state: "ready", industry: "Banks" };
     act(() => result.current[1]());
     await wait(0);
     expect(result.current[0]).toMatchObject({ status: "done", data: { industry: "Banks" } });

@@ -18,18 +18,20 @@ SymbolSearch = Callable[[str], tuple[SearchHit, ...]]
 """text -> matching listings, best first; AnalysisError when the search cannot be reached."""
 
 MAX_HITS = 8
+MAX_TEXT = 60           # longer texts are cut: no ticker or fund name needs more
 _PREFERRED = re.compile(r"-P[A-Z]?$", re.IGNORECASE)    # BAC-PL: SEC lists it, but its price is not the common stock's
 
 
 def find(text: str, companies: Iterable[dict], is_listed_fund: Callable[[str], bool],
          symbols: SymbolSearch) -> list[SearchHit]:
     """At most MAX_HITS matches for `text`, best first. `companies` is SEC's list as {"ticker", "name"} dicts."""
+    text = text.strip()[:MAX_TEXT]
     wanted = _normal(text)
     if not wanted:
         return []
     names = {_normal(entry["ticker"]): entry["name"] for entry in companies}
     try:
-        found = [hit for hit in symbols(text.strip())
+        found = [hit for hit in symbols(text)
                  if (_normal(hit.ticker) in names or is_listed_fund(hit.ticker)) and not _PREFERRED.search(hit.ticker)]
     except AnalysisError as exc:
         log.warning("search without Yahoo: %s", exc)

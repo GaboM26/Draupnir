@@ -8,7 +8,7 @@ export default function Home() {
     <div className="home">
       <section className="hero">
         <h1>What is it worth?</h1>
-        <p className="lead">Statements, valuations and ratios for any US-listed stock or ETF, from its own SEC filings.</p>
+        <p className="lead">Statements, valuations and ratios for US companies and ETFs, from their own SEC filings.</p>
         <SearchBox large />
       </section>
       <section aria-labelledby="latest">

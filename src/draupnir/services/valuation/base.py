@@ -87,11 +87,17 @@ class ValuationModel(ABC):
         return params
 
 
-def whole_number(params: Mapping[str, float | None], key: str) -> int:
-    """params[key] as an int; a fractional or non-finite value is an AnalysisError, never truncated."""
+MAX_YEARS = 50      # no projection is longer: each year is a line of the answer, and anyone can ask
+
+
+def whole_years(params: Mapping[str, float | None], key: str) -> int:
+    """params[key], a number of years, as an int; a fractional or non-finite value or one over MAX_YEARS is an
+    AnalysisError, never truncated."""
     value = params[key]
     if not math.isfinite(value) or value != int(value):
         raise AnalysisError(f"{key} must be a whole number, got {value}.")
+    if value > MAX_YEARS:
+        raise AnalysisError(f"{key} can be at most {MAX_YEARS}, got {int(value)}.")
     return int(value)
 
 

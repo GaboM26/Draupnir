@@ -1,6 +1,6 @@
 "use client";
-import { useRouter } from "next/navigation";
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { pick, search } from "@/lib/search";
 import { securityHref } from "@/lib/tools";
 import type { SearchHit } from "@/lib/types";
@@ -17,6 +17,16 @@ export default function SearchBox({ large = false }: { large?: boolean }) {
   const [active, setActive] = useState(-1);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+
+  // the page the box is on, null once it is gone: an answer to Enter that comes after leaving it opens nothing
+  const path = usePathname();
+  const here = useRef<string | null>(null);
+  useEffect(() => {
+    here.current = path;
+    return () => {
+      here.current = null;
+    };
+  }, [path]);
 
   useEffect(() => {
     const typed = text.trim();
@@ -58,8 +68,10 @@ export default function SearchBox({ large = false }: { large?: boolean }) {
     if (open && hits[active]) return go(hits[active]);
     // the suggestions on screen may be for an earlier text: ask for this one
     setBusy(true);
+    const asked = here.current;
     const hit = pick(await search(typed).catch(() => []), typed);
     setBusy(false);
+    if (here.current !== asked) return;
     if (hit) go(hit);
     else setProblem(`No stock or ETF matches "${typed}".`);
   }

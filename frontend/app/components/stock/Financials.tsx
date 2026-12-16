@@ -74,7 +74,7 @@ function Comparison({ ticker, peers }: { ticker: string; peers: PeerSet }) {
                 {tickers.map((t) => (
                   <th key={t} scope="col" className={t === ticker ? "num own" : "num"} title={byTicker.get(t)?.name}>
                     {t === ticker ? t.toUpperCase() : <Link href={securityHref("stock", t, "financials")}>{t.toUpperCase()}</Link>}
-                    <small className={stale.includes(t) ? "stale" : undefined}>{byTicker.get(t)?.fiscal_period ?? "…"}</small>
+                    <small className={stale.includes(t) ? "stale" : undefined}>{byTicker.get(t)?.fiscal_period ?? (loading.includes(t) ? "…" : "no figures")}</small>
                   </th>
                 ))}
                 <th scope="col" className="num">
@@ -84,7 +84,7 @@ function Comparison({ ticker, peers }: { ticker: string; peers: PeerSet }) {
             </thead>
             <tbody>
               {rows.map((row, i) => {
-                const any = [...row.cells.values()][0];
+                const any = row.cells.get(ticker) ?? [...row.cells.values()][0];
                 const median = peerMedian(row, peers.tickers);
                 return (
                   <Fragment key={`${row.group}|${row.name}`}>
@@ -98,6 +98,7 @@ function Comparison({ ticker, peers }: { ticker: string; peers: PeerSet }) {
                         <details>
                           <summary>{row.name}</summary>
                           {any.benchmark && <p>Benchmark: {any.benchmark}.</p>}
+                          {any.formula && <p className="formula">{any.formula}</p>}
                           {any.literature && <p>{any.literature}</p>}
                         </details>
                       </th>
@@ -105,7 +106,7 @@ function Comparison({ ticker, peers }: { ticker: string; peers: PeerSet }) {
                         const cell = row.cells.get(t);
                         return (
                           <td key={t} className={t === ticker ? "num own" : "num"} title={cell?.missing || cell?.formula}>
-                            {cell ? ratio(cell.value, cell.kind) : "…"}
+                            {cell ? ratio(cell.value, cell.kind) : loading.includes(t) ? "…" : "—"}
                           </td>
                         );
                       })}
@@ -124,7 +125,8 @@ function Comparison({ ticker, peers }: { ticker: string; peers: PeerSet }) {
         ))}
         <li>The median is over the peers with a value, at least 3; dollar amounts follow a company&apos;s size, so they get none.</li>
         {tickers.includes("v") && (
-          <li>Visa is a payment network: it lends little, so it has no loan loss provision and its leverage is not a bank&apos;s.</li>
+          <li>Visa is a payment network: it lends little, so it has no loan loss provision, its leverage is not a bank&apos;s, and its
+            returns are far above one&apos;s (they lift the median where it is a peer).</li>
         )}
       </ul>
     </>

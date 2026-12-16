@@ -249,11 +249,11 @@ FINANCIALS_BENCHMARKS = {
 }
 
 
-def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: float, price_date: date,
+def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: float | None, price_date: date | None,
             standard: str = MODERN, warrant_price: graham.WarrantLookup | None = None,
             capm: CapmInputs | str | None = None, sector: str | None = None) -> RatioReport:
     """Ratios for `ticker` from the filing for `fiscal_period` (e.g. '2026Q3') and `price` on `price_date`,
-    judged against `standard`'s benchmarks (MODERN or GRAHAM). Under GRAHAM and given `warrant_price`, a
+    judged against `standard`'s benchmarks (MODERN or GRAHAM). Without a price, the ratios that need one have no value. Under GRAHAM and given `warrant_price`, a
     company with warrants outstanding is priced at Graham's warrant-adjusted price (services/graham.py,
     `warrant_adjustment`). `capm` adds the market-risk group (beta and cost of equity), or says why
     there is none when it is a reason; None leaves the group out. `sector` (services/industry.py) adds the
@@ -267,7 +267,7 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
     flows = _Trailing(single_quarter, end)
     notes = []
     warrants = (graham.warrant_adjustment(ticker, financials, price, warrant_price)
-                if standard == GRAHAM and warrant_price is not None else None)
+                if standard == GRAHAM and warrant_price is not None and price is not None else None)
     quoted_price = price
     if warrants is not None:
         price = warrants.price
@@ -294,14 +294,14 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
 
     eps3 = _average_eps(financials, fiscal_period)
     growth, growth_found = measured_growth(financials, end)
-    market_cap = None if shares is None else price * shares
+    market_cap = None if shares is None or price is None else price * shares
     enterprise_value = None if None in (market_cap, debt, cash) else market_cap + debt - cash
     net_debt = None if debt is None or cash is None else debt - cash
     book_per_share = _divide(equity, shares)
     tangible_book_per_share = _divide(tangible_equity, shares)
 
     price_in = ("price", price)
-    ev_in = _input("enterprise value", enterprise_value, ("shares", shares), ("debt", debt), ("cash", cash))
+    ev_in = _input("enterprise value", enterprise_value, ("price", price), ("shares", shares), ("debt", debt), ("cash", cash))
     ebitda_in = _input("EBITDA", ebitda, ("operating income", operating_income), ("depreciation and amortization", depreciation))
     fcf_in = _input("free cash flow", free_cash_flow, ("operating cash flow", operating_cash_flow), ("capital expenditures", capex))
     net_debt_in = _input("net debt", net_debt, ("debt", debt), ("cash", cash))
@@ -317,11 +317,11 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
                ("tangible book value", tangible_book_per_share), positive=True),
         _ratio("EV/EBITDA", MULTIPLE, "(market cap + debt - cash) / (operating income + D&A), TTM",
                ev_in, ebitda_in, positive=True),
-        _ratio("P/S", MULTIPLE, "market cap / revenue (TTM)", _input("market cap", market_cap, ("shares", shares)),
+        _ratio("P/S", MULTIPLE, "market cap / revenue (TTM)", _input("market cap", market_cap, ("price", price), ("shares", shares)),
                ("revenue", revenue), positive=True),
         _ratio("EV/Sales", MULTIPLE, "enterprise value / revenue (TTM)", ev_in, ("revenue", revenue), positive=True),
         _ratio("FCF yield", PERCENT, "(operating cash flow - capex) / market cap, TTM",
-               fcf_in, _input("market cap", market_cap, ("shares", shares)), positive=True),
+               fcf_in, _input("market cap", market_cap, ("price", price), ("shares", shares)), positive=True),
         _ratio("Dividend yield", PERCENT, "dividends per share (TTM) / price", ("dividends", dividends_per_share), price_in),
         _ratio("Payout ratio", PERCENT, "dividends per share / diluted EPS, TTM", ("dividends", dividends_per_share),
                ("EPS", eps), positive=True),
@@ -417,10 +417,12 @@ def with_industry(report: RatioReport, comparison: IndustryComparison) -> RatioR
     return replace(report, groups=groups, industry=comparison)
 
 
-def _peg(price: float, eps: float | None, growth: float | None, growth_found: str) -> Ratio:
+def _peg(price: float | None, eps: float | None, growth: float | None, growth_found: str) -> Ratio:
     """P/E (TTM) / growth in percent; meaningless on a loss or without growth."""
     name, kind = "PEG", MULTIPLE
     formula = "P/E (TTM) / past annual EPS growth in percent"
+    if price is None:
+        return Ratio(name, None, kind, formula, "price not reported")
     if eps is None or eps <= 0:
         return Ratio(name, None, kind, formula, "EPS not reported" if eps is None else "EPS is not positive")
     if growth is None:
@@ -431,10 +433,10 @@ def _peg(price: float, eps: float | None, growth: float | None, growth_found: st
     return Ratio(name, (price / eps) / (growth * 100), kind, formula)
 
 
-def _graham_product(price: float, eps3: float | None, book_per_share: float | None) -> Ratio:
+def _graham_product(price: float | None, eps3: float | None, book_per_share: float | None) -> Ratio:
     """P/E (on 3-year average EPS) x P/B; meaningless unless both are positive."""
     name, formula = "P/E x P/B", "(price / 3-year avg EPS) x (price / book value per share)"
-    for label, value in (("3-year EPS", eps3), ("book value", book_per_share)):
+    for label, value in (("price", price), ("3-year EPS", eps3), ("book value", book_per_share)):
         if value is None:
             return Ratio(name, None, MULTIPLE, formula, f"{label} not reported")
         if value <= 0:

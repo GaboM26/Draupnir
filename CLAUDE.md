@@ -320,8 +320,10 @@ Financials comparison (owner, 2026-12-15): a sub-nav page for Financials only, b
 Planned: small banks against banks of similar market value; a factor model that takes valuation into account. Each column is its
 own request and shows its period: SEC's companyfacts has none of Citigroup's 2026 10-Qs (seen 2026-12-15), so C stops at FY2025.
 Visa, Mastercard and other payment companies are Financials by CIK (services/industry._COMPANIES; GICS since March 2023).
-Vercel: no work after the response in the JSON API; industry medians are `/api/industry`, which waits at most 50 s and is
-asked again while "loading". The old HTML ratios page still loads them in a background thread.
+Before the public Vercel deploy (owner's decisions open: login, rate limits): `/api/industry` waits at most 50 s and is asked
+again while "loading", but the loading itself goes on in a background thread (services/peers.py), which a serverless host
+may freeze or lose: it needs a shared cache, precomputed medians or one request per peer. Every search is a Yahoo request and
+an industry up to 20 SEC loads, with no rate limit or cache headers yet. Some error messages name server settings (the FRED key).
 
 ## Commands
 

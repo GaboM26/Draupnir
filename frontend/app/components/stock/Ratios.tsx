@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { dollars } from "@/lib/format";
+import { withParam } from "@/lib/params";
 import type { RatiosPage } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 import { useIndustry } from "@/lib/useIndustry";
@@ -14,26 +15,34 @@ import { WarrantFacts } from "./WarrantFacts";
 
 export default function Ratios() {
   const { ticker } = useStock();
-  const standard = useSearchParams().get("standard") === "graham" ? "graham" : "modern";
+  const query = useSearchParams();
+  const standard = query.get("standard") === "graham" ? "graham" : "modern";
   const [state, retry] = useApi<RatiosPage>("ratios", { ticker, standard });
-  const industry = useIndustry(ticker);
+  const [industry, retryIndustry] = useIndustry(ticker);
   return (
     <>
       <div className="toolbar">
         <nav className="switch" aria-label="Benchmarks">
-          <Link href="?" aria-current={standard === "modern" ? "true" : undefined}>
+          <Link href={withParam(query, "standard", null)} aria-current={standard === "modern" ? "true" : undefined}>
             Modern benchmarks
           </Link>
-          <Link href="?standard=graham" aria-current={standard === "graham" ? "true" : undefined}>
+          <Link href={withParam(query, "standard", "graham")} aria-current={standard === "graham" ? "true" : undefined}>
             Graham&apos;s benchmarks
           </Link>
         </nav>
         <p className="hint" role="status">
-          {industry.status === "failed"
-            ? `No industry medians: ${industry.error.message}`
-            : industry.status !== "done"
-              ? "Loading industry medians; the first company of an industry takes a minute or two…"
-              : industry.data.message || `Industry: ${industry.data.industry}, ${industry.data.peers.length} peers`}
+          {industry.status === "failed" ? (
+            <>
+              No industry medians: {industry.error.message}{" "}
+              <button type="button" className="link" onClick={retryIndustry}>
+                Try again
+              </button>
+            </>
+          ) : industry.status !== "done" ? (
+            "Loading industry medians; the first company of an industry takes a minute or two…"
+          ) : (
+            industry.data.message || `Industry: ${industry.data.industry}, ${industry.data.peers.length} peers`
+          )}
         </p>
       </div>
       <Answer state={state} retry={retry} loading="Working out the ratios…">

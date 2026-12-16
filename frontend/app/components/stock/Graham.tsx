@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { dollars, number } from "@/lib/format";
+import { withParam } from "@/lib/params";
 import type { Criterion, GrahamCategory, GrahamPage, MarginOfSafety, Outcome } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 import Answer from "../Answer";
@@ -135,15 +136,16 @@ function Criteria({ title, criteria, outcome }: { title: string; criteria: Crite
 }
 
 function Margin({ ms, rating }: { ms: MarginOfSafety; rating: GrahamPage["rating"] }) {
+  const query = useSearchParams();
   const pct = (value: number | null, digits = 2) => number(value === null ? null : value * 100, digits);
   return (
     <section>
       <h2>Margin of safety</h2>
       <nav className="switch" aria-label="Earning power">
-        <Link href="?" scroll={false} aria-current={ms.basis === "past10" ? "true" : undefined}>
+        <Link href={withParam(query, "margin", null)} scroll={false} aria-current={ms.basis === "past10" ? "true" : undefined}>
           Past 10 years&apos; EPS (Graham)
         </Link>
-        <Link href="?margin=past5" scroll={false} aria-current={ms.basis === "past5" ? "true" : undefined}>
+        <Link href={withParam(query, "margin", "past5")} scroll={false} aria-current={ms.basis === "past5" ? "true" : undefined}>
           Past 5 years&apos; EPS
         </Link>
       </nav>

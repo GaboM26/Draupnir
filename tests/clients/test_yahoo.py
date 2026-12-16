@@ -1,3 +1,5 @@
+import json
+
 import pandas as pd
 import pytest
 
@@ -57,3 +59,26 @@ def test_fund_multiples_are_inverted_from_yahoos_table():
     assert yahoo._multiple(table, "Price/Book") == pytest.approx(5.0)
     assert yahoo._multiple(table, "Price/Sales") is None and yahoo._multiple(table, "Price/Cashflow") is None
     assert yahoo._multiple(None, "Price/Earnings") is None
+
+
+class _Answer:
+    def __init__(self, body):
+        self.text = body
+
+    def json(self):
+        return json.loads(self.text)
+
+
+def test_search_does_not_remember_a_faulty_answer(monkeypatch):
+    good = {"quotes": [{"symbol": "AAPL", "quoteType": "EQUITY", "longname": "Apple Inc."}, {"symbol": "ODD"}]}
+    bodies = iter(["<html>busy</html>", '{"finance": {"error": "busy"}}', json.dumps(good)])
+    monkeypatch.setattr(yahoo.YfData, "get", lambda self, url, params=None, timeout=30: _Answer(next(bodies)))
+    yahoo._search.cache_clear()
+    yahoo.YfData.cache_get.cache_clear()
+    for _ in range(2):
+        with pytest.raises(AnalysisError, match="search"):
+            yahoo.search("apple")
+    assert [(hit.ticker.lower(), hit.name) for hit in yahoo.search("apple")] == [("aapl", "Apple Inc.")]
+    assert len(yahoo.search("apple")) == 1      # kept: no fourth answer to give
+    yahoo._search.cache_clear()
+    yahoo.YfData.cache_get.cache_clear()

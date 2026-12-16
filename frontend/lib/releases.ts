@@ -11,7 +11,7 @@ export const RELEASES: Release[] = [
     date: "2026-12-15",
     title: "A new home for the analysis",
     notes: [
-      "Search any US-listed stock or ETF by ticker or name from the home page, or from the top of every other page.",
+      "Search US stocks and ETFs by ticker or name from the home page, or from the top of every other page. Foreign companies that file no 10-K or 10-Q are not covered yet.",
       "Each stock and each fund has its own menu with the analysis that applies to it.",
       "Financial companies get a comparison page: leverage, ROA, ROE and loan losses beside JPMorgan, Citigroup, American Express, Visa and Bank of America.",
       "Cleaner statements: a fiscal year's last quarter and the full year sit side by side.",

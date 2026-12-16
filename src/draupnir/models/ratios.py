@@ -59,8 +59,8 @@ class RatioReport:
     ticker: str
     fiscal_period: str      # latest filing the figures come from, e.g. "2026Q3"
     period_end: date
-    price: float
-    price_date: date
+    price: float | None         # None: the ratios that need one have no value
+    price_date: date | None
     groups: tuple[RatioGroup, ...]
     notes: tuple[str, ...] = ()
     standard: str = "modern"    # which benchmarks the ratios are judged against: "modern" or "graham"

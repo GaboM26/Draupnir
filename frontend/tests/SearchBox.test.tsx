@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import SearchBox from "@/app/components/SearchBox";
 import { pick } from "@/lib/search";
 import { answers } from "./answers";
@@ -36,6 +36,18 @@ describe("SearchBox", () => {
     type("JPM");
     submit();
     await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/stock/jpm/statements"));
+  });
+
+  it("opens nothing when the answer comes after leaving the page", async () => {
+    let answer: (response: Response) => void = () => {};
+    vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => (answer = resolve)));
+    const { rerender } = render(<SearchBox />);
+    type("JPM");
+    submit();
+    navigation.path = "/releases";
+    rerender(<SearchBox />);
+    await act(async () => answer(new Response(JSON.stringify([JPM]))));
+    expect(navigation.push).not.toHaveBeenCalled();
   });
 
   it("says when nothing matches", async () => {

@@ -17,6 +17,7 @@ import time
 from datetime import date, timedelta
 
 import yfinance as yf
+from yfinance.data import YfData
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.fund import FundProfile
@@ -255,20 +256,29 @@ def quote_type(ticker: str) -> str:
 
 
 _SEARCH_KINDS = {"EQUITY": STOCK, "ETF": FUND}
+SEARCH_TIMEOUT_SECONDS = 8
 SEARCH_RESULTS = 20     # asked for, since futures, options and foreign listings among them are dropped
 
 
-@functools.lru_cache(maxsize=1024)
 def search(text: str) -> tuple[SearchHit, ...]:
-    """Stocks and ETFs matching a ticker or a name, in Yahoo's order; foreign listings included. AnalysisError (not
-    cached) when Yahoo cannot be reached."""
+    """Stocks and ETFs matching a ticker or a name, in Yahoo's order; foreign listings included. Cached for an hour.
+    AnalysisError (not cached) when Yahoo cannot be reached or gives a faulty answer."""
+    return _search(text, int(time.time() // ESTIMATE_CACHE_SECONDS))
+
+
+@functools.lru_cache(maxsize=1024)
+def _search(text: str, _time_bucket: int) -> tuple[SearchHit, ...]:
     try:
-        quotes = yf.Search(text, max_results=SEARCH_RESULTS, news_count=0, lists_count=0).quotes
+        found = yf.Search(text, max_results=SEARCH_RESULTS, news_count=0, lists_count=0, timeout=SEARCH_TIMEOUT_SECONDS)
     except Exception as exc:  # yfinance raises many types for network and parsing failures
+        YfData.cache_get.cache_clear()
         raise AnalysisError(f"Yahoo Finance's search failed: {exc}") from exc
+    if "quotes" not in found.response:     # yfinance turns an answer it cannot read into an empty one,
+        YfData.cache_get.cache_clear()     # and would give the same one again
+        raise AnalysisError("Yahoo Finance's search gave a faulty answer.")
     return tuple(SearchHit(q["symbol"].lower(), q.get("longname") or q.get("shortname") or q["symbol"],
                            _SEARCH_KINDS[q["quoteType"]])
-                 for q in quotes if q.get("symbol") and q.get("quoteType") in _SEARCH_KINDS)
+                 for q in found.quotes if q.get("symbol") and q.get("quoteType") in _SEARCH_KINDS)
 
 
 def fund_profile(ticker: str) -> FundProfile:

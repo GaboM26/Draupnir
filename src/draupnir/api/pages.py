@@ -175,7 +175,9 @@ def financials(ticker: str) -> dict:
     """One company's column of the Financials comparison: its measures and the period they are for."""
     data = company(ticker)
     financials_service.require_financial(ticker, data.company.get("sector"))
-    report = ratios(ticker, ratios_service.MODERN)["report"]
+    today = quote(ticker)       # a missing price costs the measures that use one, not the column
+    report = ratios_service.compute(ticker, data.latest_period, data.financials, today.get("price"), today.get("date"),
+                                    sector=data.company["sector"])
     return {"ticker": ticker, "name": data.company["name"], "fiscal_period": report.fiscal_period,
             "period_end": report.period_end, "groups": financials_service.compared(report)}
 

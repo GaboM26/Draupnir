@@ -243,3 +243,21 @@ def test_financials_comparison(client):
         "Leverage", "ROA", "ROE", "Loan loss provision", "Provision / loans"]
     assert bank.get("/api/financials/peers?ticker=jpm").get_json() == {
         "name": "Large US financial companies", "tickers": ["c", "axp", "v", "bac"]}
+
+
+def test_financials_comparison_without_a_price():
+    def no_quote(ticker):
+        raise AnalysisError("Yahoo Finance is down")
+
+    bank = create_app(storage.CompanyStore(lambda ticker: ({**COMPANY, "sector": "Financials"}, FINANCIALS)),
+                      price=lambda ticker, day: 50.0, quote=no_quote,
+                      listing=lambda ticker: None, tickers=lambda: []).test_client()
+    answer = bank.get("/api/financials?ticker=jpm")
+    assert answer.status_code == 200
+    assert [g["name"] for g in answer.get_json()["groups"]] == ["Financials"]
+
+
+@pytest.mark.parametrize("query", ["years=51", "years=1000000", "fade=51"])
+def test_projection_length_is_limited(client, query):
+    answer = client.get(f"/api/valuation/dcf?ticker=abc&{query}")
+    assert answer.status_code < 500 and "at most 50" in answer.get_json()["error"]

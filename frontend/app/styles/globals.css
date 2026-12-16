@@ -150,5 +150,6 @@
     .search.large button { width: 100%; padding: 12px; }
     th, td { padding: 7px 9px; }
     .facts { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); }
+    .facts dd { font-size: 1.05rem; overflow-wrap: anywhere; }
   }
 }

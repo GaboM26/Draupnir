@@ -315,6 +315,7 @@ Still to move: the portfolio page, the data manual and compounding pages.
 Layout (owner, 2026-12-15): `/` = search plus the latest release notes (`lib/releases.ts`, add an entry per release);
 `/stock/<ticker>/<tool>` and `/fund/<ticker>/<tool>` = one sub-nav per kind, built from `lib/tools.ts` (a new analysis is an
 entry there plus its component in `[tool]/page.tsx`). `/api/search` = Yahoo's search held to what SEC lists (services/search.py).
+The Graham page shows one investor at a time (owner, 2026-12-16): defensive, or `?investor=enterprising`.
 Financials comparison (owner, 2026-12-15): a sub-nav page for Financials only, beside JPM, C, BAC, WFC, AXP, V (V shown
 but not in the peer median: owner, 2026-12-16). Which measures
 (`GROUPS`) and which peers (`peer_set`) are decided in services/financials.py only; the page shows any groups it is given.

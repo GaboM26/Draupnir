@@ -1,15 +1,23 @@
-import type { Metadata } from "next";
-import { param, type SearchParams } from "@/lib/params";
-import StatementsPage from "./components/StatementsPage";
+import Link from "next/link";
+import { RELEASES } from "@/lib/releases";
+import ReleaseNotes from "./components/ReleaseNotes";
+import SearchBox from "./components/SearchBox";
 
-export async function generateMetadata({ searchParams }: { searchParams: SearchParams }): Promise<Metadata> {
-  const query = await searchParams;
-  const title = [param(query.ticker).toUpperCase(), param(query.period).toUpperCase()].filter(Boolean).join(" ");
-  return { title: title ? `${title} · Draupnir` : "Draupnir" };
-}
-
-// The statements page: ?ticker=&period= (blank period: the latest loaded).
-export default async function Home({ searchParams }: { searchParams: SearchParams }) {
-  const query = await searchParams;
-  return <StatementsPage ticker={param(query.ticker).toLowerCase()} period={param(query.period).toUpperCase()} />;
+export default function Home() {
+  return (
+    <div className="home">
+      <section className="hero">
+        <h1>What is it worth?</h1>
+        <p className="lead">Statements, valuations and ratios for US companies and ETFs, from their own SEC filings.</p>
+        <SearchBox large />
+      </section>
+      <section aria-labelledby="latest">
+        <h2 id="latest">Latest release</h2>
+        <ReleaseNotes release={RELEASES[0]} />
+        <p>
+          <Link href="/releases">All release notes</Link>
+        </p>
+      </section>
+    </div>
+  );
 }

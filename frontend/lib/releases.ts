@@ -1,0 +1,43 @@
+// Release notes, newest first: the home page shows the first one, /releases all of them. Add an entry per release.
+
+export interface Release {
+  date: string; // ISO
+  title: string;
+  notes: string[];
+}
+
+export const RELEASES: Release[] = [
+  {
+    date: "2026-12-15",
+    title: "A new home for the analysis",
+    notes: [
+      "Search US stocks and ETFs by ticker or name from the home page, or from the top of every other page. Foreign companies that file no 10-K or 10-Q are not covered yet.",
+      "Each stock and each fund has its own menu with the analysis that applies to it.",
+      "Financial companies get a comparison page: leverage, ROA, ROE and loan losses beside JPMorgan, Citigroup, Bank of America, Wells Fargo, American Express and Visa (Visa is not counted in the peer median).",
+      "The Graham rating shows the defensive and the enterprising investor on separate tabs.",
+      "Cleaner statements: a fiscal year's last quarter and the full year sit side by side.",
+      "Visa, Mastercard and other payment companies now count as Financials.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Ratios for financial companies",
+    notes: ["Leverage, ROA, ROE, the loan loss provision and provision / loans for banks, insurers and brokers, judged on bank benchmarks."],
+  },
+  {
+    date: "2026-12-13",
+    title: "Bond funds and Graham's target price",
+    notes: [
+      "Bond ETFs: yield to maturity, duration, maturities, issuers, credit quality and Bogle's expected return.",
+      "The price that would leave Graham's margin of safety.",
+    ],
+  },
+  {
+    date: "2026-12-08",
+    title: "ETFs and Graham's margin of safety",
+    notes: [
+      "Fund pages from SEC holdings reports: largest holdings, sectors, countries, costs and price multiples.",
+      "Graham's margin of safety: earning power on the price against the Aaa bond yield.",
+    ],
+  },
+];

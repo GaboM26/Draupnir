@@ -76,6 +76,18 @@ def tickers():
     return serializers.to_json(current_app.config["DRAUPNIR_TICKERS"]())
 
 
+@api.get("/search")
+def search():
+    """?q=: stocks and ETFs matching a ticker or a name, best first: [{ticker, name, kind: "stock" or "fund"}]."""
+    return serializers.to_json(pages.search(request.args.get("q", "").strip()))
+
+
+@api.get("/company")
+def company():
+    """?ticker=: the company, its latest loaded period and today's price. A fund answers with fund_ticker."""
+    return serializers.to_json(pages.overview(_required_ticker()))
+
+
 @api.get("/statements")
 def statements():
     """?ticker=&period= (blank period: the latest loaded)."""
@@ -118,9 +130,27 @@ def graham_rating():
 
 @api.get("/ratios")
 def key_ratios():
-    """?ticker=&standard= (modern, the default, or graham). While industry medians load, report.industry.state is
-    "loading": ask again."""
+    """?ticker=&standard= (modern, the default, or graham). Industry medians are a request of their own: /industry."""
     return serializers.to_json(pages.ratios(_required_ticker(), request.args.get("standard", ratios.MODERN)))
+
+
+@api.get("/industry")
+def industry():
+    """?ticker=: the industry medians of the key ratios, medians[ratio name] = [median, number of peers]. The first
+    request for an industry takes a minute or two (up to 20 companies from SEC); if state is still "loading", ask again."""
+    return serializers.to_json(pages.industry(_required_ticker()))
+
+
+@api.get("/financials")
+def financials():
+    """?ticker=: a financial company's measures as groups of ratios; one request per company compared."""
+    return serializers.to_json(pages.financials(_required_ticker()))
+
+
+@api.get("/financials/peers")
+def financials_peers():
+    """?ticker=: whom a financial company is compared with: {name, tickers}."""
+    return serializers.to_json(pages.financials_peers(_required_ticker()))
 
 
 @api.get("/fund")

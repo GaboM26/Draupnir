@@ -382,10 +382,11 @@ def _company_row(submissions: dict, ticker: str, entries: pd.DataFrame) -> dict:
     addresses = submissions.get("addresses", {})
     business, mailing = addresses.get("business") or {}, addresses.get("mailing") or {}
     sic = int(submissions["sic"]) if submissions.get("sic") else None
+    cik = int(submissions["cik"])
     company = {
-        "cik_id": int(submissions["cik"]), "ticker": ticker, "name": submissions.get("name"),
+        "cik_id": cik, "ticker": ticker, "name": submissions.get("name"),
         "ein": submissions.get("ein"), "sic": sic, "fye": submissions.get("fiscalYearEnd"),
-        "sic_description": submissions.get("sicDescription") or None, "sector": industry.sector(sic),
+        "sic_description": submissions.get("sicDescription") or None, "sector": industry.sector(sic, cik),
         "bas1": business.get("street1"), "bas2": business.get("street2"), "cityba": business.get("city"),
         "stprba": business.get("stateOrCountry"), "zipba": business.get("zipCode"),
         "countryba": business.get("country") or ("US" if business.get("stateOrCountry") else None),

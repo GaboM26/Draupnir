@@ -8,6 +8,9 @@ puts Alphabet and Meta in Communication Services).
 
 Ranges are checked in order; the first that contains the code wins, so specific ranges come before
 the broad ones they sit in.
+
+A few companies are named one by one (_COMPANIES): payment networks and processors file under business services or
+software, and GICS has counted them as Financials since March 2023.
 """
 
 ENERGY = "Energy"
@@ -93,9 +96,24 @@ _RANGES = (
 )
 
 
-def sector(sic: int | None) -> str | None:
-    """GICS-style sector name for a SIC code; None when there is no code or it maps to none (e.g. 9995,
-    non-operating establishments)."""
+_COMPANIES = {  # SEC's CIK -> sector, where the SIC code says otherwise
+    1403161: FINANCIALS,    # Visa
+    1141391: FINANCIALS,    # Mastercard
+    1633917: FINANCIALS,    # PayPal
+    798354: FINANCIALS,     # Fiserv
+    1136893: FINANCIALS,    # Fidelity National Information Services
+    1123360: FINANCIALS,    # Global Payments
+    1175454: FINANCIALS,    # Corpay
+    779152: FINANCIALS,     # Jack Henry
+    1512673: FINANCIALS,    # Block
+}
+
+
+def sector(sic: int | None, cik: int | None = None) -> str | None:
+    """GICS-style sector name for a company: its own entry when it has one, else its SIC code's; None when there is
+    no code or it maps to none (e.g. 9995, non-operating establishments)."""
+    if cik in _COMPANIES:
+        return _COMPANIES[cik]
     if sic is None:
         return None
     return next((name for low, high, name in _RANGES if low <= sic <= high), None)

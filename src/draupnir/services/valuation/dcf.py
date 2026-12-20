@@ -73,7 +73,7 @@ from draupnir.models.valuation import PERCENT, SHARES_MILLIONS, USD_MILLIONS, St
 from draupnir.services import market
 from draupnir.services.valuation.base import (EQUITY_RISK_PREMIUM, CapmLookup, ConsensusLookup, PriceLookup, ValuationModel,
                                              DISCOUNT_LABEL, cents, consensus_growth, equity_cost,
-                                             growth_step, millions as m, parse_data_date, period_end, total_debt, whole_number)
+                                             growth_step, millions as m, parse_data_date, period_end, total_debt, whole_years)
 
 EXIT_MULTIPLE = 12
 FALLBACK_GROWTH = 0.09       # year-1 growth when none is given and analysts give none
@@ -160,10 +160,10 @@ class DcfModel(ValuationModel):
         consensus: ConsensusLookup | None = None,
         capm: CapmLookup | None = None,
     ) -> ValuationResult:
-        years = whole_number(params, "years")
+        years = whole_years(params, "years")
         growth_decline = params["decline"]
         terminal_growth = params["terminal_growth"]
-        fade = whole_number(params, "fade")
+        fade = whole_years(params, "fade")
         if years < 1:
             raise AnalysisError("Project at least one year.")
         if fade < 0:

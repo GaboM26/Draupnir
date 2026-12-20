@@ -11,13 +11,17 @@ from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
 from draupnir.models.fund import BOND_FUND, OTHER_FUND
 from draupnir.models.portfolio import PortfolioReport
+from draupnir.models.ratios import UNAVAILABLE, IndustryComparison, PeerSet
+from draupnir.models.search import SearchHit
 from draupnir.models.valuation import verdict
-from draupnir.services import bonds, financial_summary as summary_service, fund as fund_service, graham as graham_service
+from draupnir.services import bonds, financial_summary as summary_service, financials as financials_service
+from draupnir.services import fund as fund_service, graham as graham_service
 from draupnir.services import portfolio as portfolio_service, ratios as ratios_service, storage
 from draupnir.services.valuation import ValuationModel
 
 STATEMENT_TITLES = (("BS", "Balance sheet"), ("IS", "Income statement"), ("CF", "Cash flow statement"))
 MAX_SUMMARY_TICKERS = 4
+INDUSTRY_WAIT_SECONDS = 50      # per request; under the time limits of serverless hosts and their proxies
 
 
 def company(ticker: str) -> storage.CompanyData:
@@ -66,6 +70,20 @@ def consensus_line(ticker: str) -> dict:
         return {"error": estimate}
     figures = summary_service.consensus_figures(estimate, quote(ticker).get("price"))
     return {"figures": {f.key: f for f in figures}, "analysts": estimate.analysts}
+
+
+def search(text: str) -> list[SearchHit]:
+    """Stocks and ETFs matching `text`, best first."""
+    find = current_app.config["DRAUPNIR_SEARCH"]
+    if find is None:
+        raise AnalysisError("No search on this server.")
+    return find(text)
+
+
+def overview(ticker: str) -> dict:
+    """What every page of a company shows at its top: the company, its latest period and today's price."""
+    data = company(ticker)
+    return {"company": data.company, "ticker": ticker, "latest_period": data.latest_period, "quote": quote(ticker)}
 
 
 def period_statements(ticker: str, fiscal_period: str) -> tuple[dict, object]:
@@ -127,16 +145,47 @@ def graham(ticker: str, basis: str) -> dict:
 
 
 def ratios(ticker: str, standard: str) -> dict:
-    """Key ratios at today's price against `standard`'s benchmarks, with industry medians when the server has them."""
+    """Key ratios at today's price against `standard`'s benchmarks, without industry medians (see `industry`)."""
     data = company(ticker)
     price, day = current_app.config["DRAUPNIR_QUOTE"](ticker)
     report = ratios_service.compute(ticker, data.latest_period, data.financials, price, day, standard,
                                     current_app.config["DRAUPNIR_WARRANT_PRICE"], capm(ticker, day),
                                     data.company.get("sector"))
-    industry = current_app.config["DRAUPNIR_INDUSTRY"]
-    if industry is not None:
-        report = ratios_service.with_industry(report, industry.lookup(ticker))
     return {"company": data.company, "report": report, "consensus": consensus_line(ticker)}
+
+
+def with_industry(page: dict, ticker: str) -> dict:
+    """A `ratios` page with the industry medians as they stand now: still loading on an industry's first use."""
+    medians = current_app.config["DRAUPNIR_INDUSTRY"]
+    if medians is None:
+        return page
+    return page | {"report": ratios_service.with_industry(page["report"], medians.lookup(ticker))}
+
+
+def industry(ticker: str) -> IndustryComparison:
+    """The industry medians of the key ratios, waiting for an industry's first load. LOADING when that takes longer."""
+    company(ticker)         # a fund or an unknown ticker has no industry: says so
+    medians = current_app.config["DRAUPNIR_INDUSTRY"]
+    if medians is None:
+        return IndustryComparison(UNAVAILABLE, message="no industry medians on this server")
+    return medians.wait(ticker, INDUSTRY_WAIT_SECONDS)
+
+
+def financials(ticker: str) -> dict:
+    """One company's column of the Financials comparison: its measures and the period they are for."""
+    data = company(ticker)
+    financials_service.require_financial(ticker, data.company.get("sector"))
+    today = quote(ticker)       # a missing price costs the measures that use one, not the column
+    report = ratios_service.compute(ticker, data.latest_period, data.financials, today.get("price"), today.get("date"),
+                                    sector=data.company["sector"])
+    return {"ticker": ticker, "name": data.company["name"], "fiscal_period": report.fiscal_period,
+            "period_end": report.period_end, "groups": financials_service.compared(report)}
+
+
+def financials_peers(ticker: str) -> PeerSet:
+    """Whom a financial company is compared with."""
+    financials_service.require_financial(ticker, company(ticker).company.get("sector"))
+    return financials_service.peer_set(ticker)
 
 
 def fund(ticker: str) -> dict:

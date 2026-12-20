@@ -1,22 +1,17 @@
-import { Suspense } from "react";
 import "./styles/globals.css";
-import NavBar, { NavLinks } from "./components/NavBar";
+import SiteHeader from "./components/SiteHeader";
 
 export { metadata } from "@/lib/metadata";
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
       <body>
-        {/* static pages are prerendered without a query: the same links, nothing carried over */}
-        <Suspense fallback={<NavLinks query="" />}>
-          <NavBar />
-        </Suspense>
+        <SiteHeader />
         <main>{children}</main>
+        <footer>
+          <p>Figures from SEC EDGAR filings; prices and estimates from Yahoo Finance. Not investment advice.</p>
+        </footer>
       </body>
     </html>
   );

@@ -1,6 +1,7 @@
-/** A page's query parameter as one string: the first when repeated (?ticker=ko&ticker=pep), "" when missing. */
-export function param(value: string | string[] | undefined): string {
-  return ((Array.isArray(value) ? value[0] : value) ?? "").trim();
+/** The address's query with one parameter set (or taken out, with null) and the others kept. */
+export function withParam(query: URLSearchParams, key: string, value: string | null): string {
+  const next = new URLSearchParams(query);
+  if (value === null) next.delete(key);
+  else next.set(key, value);
+  return `?${next}`;
 }
-
-export type SearchParams = Promise<Record<string, string | string[] | undefined>>;

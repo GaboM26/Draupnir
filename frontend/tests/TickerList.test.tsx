@@ -15,7 +15,7 @@ describe("TickerList", () => {
     expect(await screen.findByText("2 tickers listed by SEC.", { exact: false })).toBeTruthy();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "cola" } });
     expect(screen.queryByText("PEPSICO INC")).toBeNull();
-    expect(screen.getByRole("link", { name: "KO" }).getAttribute("href")).toBe("/?ticker=ko");
+    expect(screen.getByRole("link", { name: "KO" }).getAttribute("href")).toBe("/stock/ko/statements");
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "PEP" } });
     expect(screen.getByText("PEPSICO INC")).toBeTruthy();
     expect(screen.queryByText("COCA COLA CO")).toBeNull();
@@ -25,6 +25,6 @@ describe("TickerList", () => {
     answer(503, { error: "SEC could not be reached." });
     render(<TickerList />);
     expect((await screen.findByRole("alert")).textContent).toBe("SEC could not be reached.");
-    expect(screen.getByRole("heading", { name: "Tickers" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "All companies" })).toBeTruthy();
   });
 });

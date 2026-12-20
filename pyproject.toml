@@ -9,7 +9,7 @@ dependencies = [
     "flask>=3.0",
     "pandas>=2.2",
     "requests>=2.32",
-    "yfinance>=0.2.40",
+    "yfinance>=1.8.0",
 ]
 
 [project.scripts]

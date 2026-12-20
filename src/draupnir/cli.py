@@ -14,7 +14,7 @@ from draupnir.clients.sec import SecClient, commodity_pool_code, files_nport
 from draupnir.config import Settings, load_settings
 from draupnir.models.errors import AnalysisError, FundTickerError
 from draupnir.models.fund import FundHoldings, NportFiling
-from draupnir.services import fund, graham, ingest, market, nport, peers, portfolio, ratios, storage
+from draupnir.services import fund, graham, ingest, market, nport, peers, portfolio, ratios, search, storage
 
 log = logging.getLogger("draupnir")
 
@@ -165,12 +165,18 @@ def _web_app(services: _Services):
     from draupnir.api import create_app
     from draupnir.clients import yahoo
 
+    sec = services.sec
+
+    def find(text: str):
+        return search.find(text, sec.tickers(), lambda ticker: sec.listed_fund(ticker) is not None, yahoo.search)
+
     return create_app(services.store, price=yahoo.closing_price, quote=yahoo.latest_price,
-                      listing=yahoo.listing_history, tickers=services.sec.tickers, industry=services.industry,
+                      listing=yahoo.listing_history, tickers=sec.tickers, industry=services.industry,
                       warrant_price=yahoo.warrant_price, industry_companies=yahoo.industry_companies,
                       consensus=yahoo.eps_consensus, capm=_capm(), aaa_yield=services.aaa_yield,
                       funds=services.funds, fund_profile=yahoo.fund_profile,
-                      portfolio=functools.partial(portfolio.analyze, closes=yahoo.adjusted_closes, is_fund=_is_fund))
+                      portfolio=functools.partial(portfolio.analyze, closes=yahoo.adjusted_closes, is_fund=_is_fund),
+                      search=find)
 
 
 def _is_fund(ticker: str) -> bool:

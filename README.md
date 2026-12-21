@@ -50,8 +50,11 @@ disk: each company is fetched from SEC (and prices from Yahoo) on first use and 
 5. **Or run both with one command.**
 
    ```sh
-   uv run --env-file .env draupnir all          # JSON API on :5001 + Discord bot; --port to change
+   uv run --env-file .env draupnir all          # JSON API on :5001 + Discord bot
    ```
+
+   To run the API on another port, pass `--port N` and start the web UI with
+   `DRAUPNIR_API_URL=http://127.0.0.1:N npm run dev`.
 
    Both share one in-memory cache, so a company loaded on the web is instant in Discord and vice
    versa. Ctrl+C stops both. Needs the Discord settings from step 4.

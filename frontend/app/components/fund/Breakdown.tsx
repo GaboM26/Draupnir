@@ -21,8 +21,8 @@ export default function Breakdown() {
             industriesNote={'Industries are Yahoo\'s, for the fund\'s largest holdings. "Other holdings" is the rest of the sector.'}
           />
           <p className="hint">
-            Sector weights are Yahoo&apos;s latest. Industries cover the {breakdown.largest} largest holdings of the{" "}
-            {breakdown.as_of} report ({share(breakdown.largest_weight)} of the fund); those found on Yahoo are{" "}
+            Sector weights are Yahoo&apos;s latest. Industries cover the {breakdown.largest} stocks among the 25 largest holdings
+            of the {breakdown.as_of} report ({share(breakdown.largest_weight)} of the fund); those found on Yahoo are{" "}
             {share(breakdown.placed_weight)} of the fund. A sector with none of them does not open. The report is
             older than the sector weights, so a sector&apos;s holdings can add up to more than its weight.
           </p>

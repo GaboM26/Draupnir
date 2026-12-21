@@ -143,7 +143,7 @@ class FundBreakdown:
     sectors: tuple[Sector, ...]             # as a Breakdown's; the industries end with the sector's other holdings
     market: tuple[tuple[str, float], ...]   # the S&P 500's (SPY's) sector weights; empty when Yahoo has none
     as_of: date                             # of the holdings (N-PORT)
-    largest: int                            # how many of the largest holdings were looked up
+    largest: int                            # how many stocks there are among the largest holdings
     largest_weight: float                   # their fraction of the fund
     placed_weight: float                    # the part of it with a known sector and industry
 

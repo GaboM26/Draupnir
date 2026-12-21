@@ -163,6 +163,7 @@ own cash) and "Other assets"; what SEC or Yahoo say nothing about is "No sector 
 Fund pages (owner, 2026-12-21): Breakdown for stock funds only, Risk for every fund; own requests (`/api/fund/breakdown`, `/api/fund/risk`)
 so the overview stays fast. Same components as the portfolio's (components/SectorViews.tsx, RiskMeasures.tsx). Breakdown = Yahoo's sector
 weights; a sector opens onto the industries of the 25 largest N-PORT holdings (those with a ticker), the rest "Other holdings".
+Filed tickers of non-US securities are dropped (home-exchange ones: Roche as ROP) and looked up at OpenFIGI (nport._us_ticker).
 Their sector and industry are Yahoo's (yahoo.classification), not SEC's as in the portfolio: only then do they add up within the fund's
 weights (SEC codes put ACN in Industrials). Risk = portfolio.analyze on the fund alone. Offered: look-through of funds in the portfolio page.
 

@@ -275,8 +275,8 @@ def test_fund_breakdown_opens_sectors_onto_the_largest_holdings():
         ("Consumer Electronics", 0.2, (("AAPL", 0.2),)), ("Software", 0.1, (("MSFT", 0.1),)), ("Other holdings", 0.19, ())]
     assert energy.industries == ()                                  # a derivative is not a stock of the sector
     assert [p.name for p in staples.industries] == ["Beverages"]    # filed at more than Yahoo's weight: no remainder
-    assert result.market == (("Energy", 0.03),) and result.largest == 6
-    assert result.largest_weight == pytest.approx(0.52) and result.placed_weight == pytest.approx(0.42)
+    assert result.market == (("Energy", 0.03),) and result.largest == 5      # the derivative is no stock
+    assert result.largest_weight == pytest.approx(0.50) and result.placed_weight == pytest.approx(0.42)
     with pytest.raises(AnalysisError, match="no sector weights for ETF"):
         portfolio.fund_breakdown("ETF", summary, classify, lambda ticker: FundProfile())
 

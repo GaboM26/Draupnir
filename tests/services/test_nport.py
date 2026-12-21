@@ -71,3 +71,15 @@ def test_unreadable_filing_is_a_message():
         nport.parse("<oops", "a")
     with pytest.raises(AnalysisError, match="no report date"):
         nport.parse(FILING.format(series="x", report=""), "a")
+
+
+def test_a_foreign_securitys_filed_ticker_is_not_trusted():
+    def filed(value, isin, country):
+        import xml.etree.ElementTree as ET
+        ids = (f'<isin value="{isin}"/>' if isin else "") + f'<ticker value="{value}"/>'
+        return nport._holding(ET.fromstring(f"<invstOrSec><identifiers>{ids}</identifiers><balance>1</balance><valUSD>1</valUSD>"
+                                            f"<pctVal>1</pctVal><invCountry>{country}</invCountry></invstOrSec>")).ticker
+
+    assert filed("ROP", "CH1499059983", "CH") is None           # Roche; ROP is Roper in the US
+    assert filed("BTO", None, "CA") is None
+    assert filed("SHEL", "US7802593050", "GB") == "SHEL"        # an ADR is a US security

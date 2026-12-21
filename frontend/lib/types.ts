@@ -382,7 +382,7 @@ export interface FundBreakdown {
   sectors: PortfolioSector[]; // Yahoo's weights; the industries are its largest holdings', then "Other holdings"
   market: [sector: string, weight: number][];
   as_of: string; // the holdings report
-  largest: number; // holdings looked up
+  largest: number; // stocks among the largest holdings
   largest_weight: number;
   placed_weight: number; // of them, with a known industry
 }

@@ -25,7 +25,7 @@ describe("fund pages", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Information Technology" }));
     expect(screen.getByRole("heading", { level: 3 }).textContent).toBe("Information Technology 60.0% of the fund");
     expect(screen.getByRole("rowheader", { name: "Semiconductors" }).closest("tr")!.textContent).toContain("NVDA 40.0%");
-    expect(screen.getByText("25 largest holdings", { exact: false }).textContent).toContain("(50.0% of the fund)");
+    expect(screen.getByText("among the 25 largest holdings", { exact: false }).textContent).toContain("(50.0% of the fund)");
     fireEvent.click(screen.getByRole("button", { name: "Back to sectors" }));
     expect(screen.queryByRole("button", { name: "Utilities" })).toBeNull(); // none of the largest holdings is in it
   });

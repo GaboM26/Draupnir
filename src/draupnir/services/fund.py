@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import replace
 
-from draupnir.models.fund import BOND_FUND, OTHER_FUND, STOCK_FUND, FundHoldings, FundSummary, asset_category_name
+from draupnir.models.fund import BOND_FUND, OTHER_FUND, STOCK_FUND, FundHoldings, FundSummary, Holding, asset_category_name
 
 LARGEST = 25
 
@@ -45,16 +45,23 @@ def kind(holdings: FundHoldings | None, category: str | None) -> str:
 
 
 def with_tickers(holdings: FundHoldings, lookup: TickerLookup, largest: int = LARGEST) -> FundHoldings:
-    """`holdings` with tickers filled in for the largest positions whose filer gave none (CUSIP first, else
-    ISIN). Only the positions the fund page and card list are looked up; the rest keep what was filed."""
+    """`holdings` with tickers filled in for the largest positions whose filer gave none. Only the positions the fund page and card list are looked up; the rest keep what was filed."""
     wanted = [h for h in sorted(holdings.holdings, key=lambda h: h.weight, reverse=True)[:largest]
               if h.ticker is None and (h.cusip or h.isin)]
     if not wanted:
         return holdings
     found = dict(zip((id(h) for h in wanted),
-                     lookup([("cusip", h.cusip) if h.cusip else ("isin", h.isin) for h in wanted])))
+                     lookup([_identifier(h) for h in wanted])))
     return replace(holdings, holdings=tuple(replace(h, ticker=found[id(h)]) if found.get(id(h)) else h
                                             for h in holdings.holdings))
+
+
+def _identifier(holding: Holding) -> tuple[str, str]:
+    """What to look a holding up by: its CUSIP, else its ISIN. A CUSIP that starts with a letter is a foreign
+    security's CINS, which OpenFIGI does not find as a CUSIP (UBS): its ISIN when there is one."""
+    if holding.isin and not (holding.cusip and holding.cusip[0].isdigit()):
+        return "isin", holding.isin
+    return "cusip", holding.cusip
 
 
 def mix(pairs) -> tuple[tuple[str, float], ...]:

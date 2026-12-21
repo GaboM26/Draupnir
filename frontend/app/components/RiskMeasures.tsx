@@ -23,7 +23,7 @@ export function RiskMeasures({ backtest: b, whole, value }: { backtest: Backtest
     ["Treynor ratio", share(p.treynor), share(m.treynor),
       "Return over T-bills per unit of market risk (beta): Sharpe for a portfolio that is one part of a larger one."],
     ["Correlation (R²)", <>{num(p.correlation)} <small>({share(p.r_squared, 0)})</small></>, "1.00",
-      `R² is the share of the ${whole}'s swings the market explains; the rest is its own risk.`],
+      `R² is the share of the ${whole}'s swings the market explains; the rest is its own${whole === "portfolio" ? " (company-specific)" : ""} risk.`],
     ["Tracking error", share(p.tracking_error), "n/a", `How far the ${whole} strays from the market a year (standard deviation of the difference).`],
     ["Information ratio", num(p.information_ratio), "n/a", "Return over the market per unit of tracking error. Above 0.5 is good for an active manager."],
     ["Maximum drawdown", share(p.max_drawdown), share(m.max_drawdown), "Largest fall from a month-end peak in the window."],

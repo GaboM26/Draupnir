@@ -281,7 +281,8 @@ def fund_breakdown(ticker: str, summary: FundSummary, classify: Classify, fund_p
     profile = fund_profile(ticker)
     if not profile.sectors:
         raise AnalysisError(f"Yahoo Finance has no sector weights for {ticker.upper()}.")
-    named = [h for h in summary.largest if h.ticker and h.is_common_stock and h.weight > 0]
+    stocks = [h for h in summary.largest if h.is_common_stock and h.weight > 0]
+    named = [h for h in stocks if h.ticker]
     with ThreadPoolExecutor(LOOKUP_WORKERS) as pool:
         classes = list(pool.map(lambda h: _classification(classify, h.ticker), named))
     weights = dict(_fund_parts(profile))
@@ -299,8 +300,8 @@ def fund_breakdown(ticker: str, summary: FundSummary, classify: Classify, fund_p
         sectors.append(Sector(name, weight, industries, ()))
     placed = sum(weight for parts in by_industry.values() for held in parts.values() for _, weight in held)
     return FundBreakdown(sectors=tuple(sectors), market=_profile(fund_profile, market.MARKET).sectors,
-                         as_of=summary.holdings.report_date, largest=len(summary.largest),
-                         largest_weight=sum(h.weight for h in summary.largest), placed_weight=placed)
+                         as_of=summary.holdings.report_date, largest=len(stocks),
+                         largest_weight=sum(h.weight for h in stocks), placed_weight=placed)
 
 
 def fund_backtest(ticker: str, day: date, closes: market.CloseHistory) -> Backtest:

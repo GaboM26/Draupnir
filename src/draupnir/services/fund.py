@@ -45,7 +45,8 @@ def kind(holdings: FundHoldings | None, category: str | None) -> str:
 
 
 def with_tickers(holdings: FundHoldings, lookup: TickerLookup, largest: int = LARGEST) -> FundHoldings:
-    """`holdings` with tickers filled in for the largest positions whose filer gave none. Only the positions the fund page and card list are looked up; the rest keep what was filed."""
+    """`holdings` with tickers filled in for the largest positions whose filer gave none. Only the positions the
+    fund page and card list are looked up; the rest keep what was filed."""
     wanted = [h for h in sorted(holdings.holdings, key=lambda h: h.weight, reverse=True)[:largest]
               if h.ticker is None and (h.cusip or h.isin)]
     if not wanted:

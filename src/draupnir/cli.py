@@ -245,12 +245,15 @@ def _all(args: argparse.Namespace) -> int:
     return 0
 
 
+API_PORT = 5001   # the web UI (frontend/) runs on 5000 and proxies /api here
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="draupnir", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
 
     serve = commands.add_parser("serve", help="run the JSON API on localhost (the web UI in frontend/ runs over it)")
-    serve.add_argument("--port", type=int, default=5000)
+    serve.add_argument("--port", type=int, default=API_PORT)
     serve.add_argument("--debug", action="store_true")
     serve.set_defaults(handler=_serve)
 
@@ -258,7 +261,7 @@ def build_parser() -> argparse.ArgumentParser:
     discord.set_defaults(handler=_discord)
 
     both = commands.add_parser("all", help="run the JSON API and the Discord bot together, sharing one cache")
-    both.add_argument("--port", type=int, default=5000)
+    both.add_argument("--port", type=int, default=API_PORT)
     both.set_defaults(handler=_all)
 
     return parser

@@ -2,13 +2,13 @@ import type { NextConfig } from "next";
 import { FUND_TOOLS, STOCK_TOOLS } from "./lib/tools";
 
 // The Flask JSON API. Requests to /api/* are proxied there, so the browser only ever talks to this app (no CORS).
-// Locally `draupnir serve`; on Vercel the backend's URL, which must be set: rewrites are fixed at build time, so a
+// Locally `draupnir serve` on port 5001 (this app runs on 5000); on Vercel the backend's URL, which must be set: rewrites are fixed at build time, so a
 // build without it would send /api to this machine's localhost (and changing it needs a rebuild).
 const configured = process.env.DRAUPNIR_API_URL?.replace(/\/+$/, "");
 if (!configured && process.env.VERCEL) {
   throw new Error("Set DRAUPNIR_API_URL to the backend's URL in the Vercel project's environment variables.");
 }
-const API_URL = configured || "http://127.0.0.1:5000";
+const API_URL = configured || "http://127.0.0.1:5001";
 
 // The site is public: no framing by other sites, no type guessing, no full addresses sent to SEC's or others' pages.
 const SECURITY_HEADERS = [

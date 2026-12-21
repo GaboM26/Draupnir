@@ -9,6 +9,14 @@ export interface Release {
 export const RELEASES: Release[] = [
   {
     date: "2026-12-21",
+    title: "Breakdown and risk of funds",
+    notes: [
+      "Stock funds have a Breakdown page: their sectors beside the S&P 500's; click one to see the industries of the fund's 25 largest holdings in it.",
+      "Every fund has a Risk page: volatility, Sharpe, beta, drawdown and more from up to five years of its own prices, beside the S&P 500.",
+    ],
+  },
+  {
+    date: "2026-12-21",
     title: "Portfolio breakdown",
     notes: [
       "The portfolio page has three tabs: Holdings, Breakdown and Risk.",

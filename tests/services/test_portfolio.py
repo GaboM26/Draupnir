@@ -244,3 +244,52 @@ def test_a_fund_that_borrows_counts_for_its_weight():
     assert set(weights) == {"Bonds", "Cash"}                   # nothing for the zero stocks and the rounding
     assert weights["Bonds"] == pytest.approx(0.78) and weights["Cash"] == pytest.approx(0.5 - 0.28005)
     assert sum(weights.values()) == pytest.approx(1, abs=0.001)
+
+
+def test_fund_breakdown_opens_sectors_onto_the_largest_holdings():
+    from draupnir.models.fund import FundHoldings, Holding
+    from draupnir.services import fund
+
+    def stock(ticker, weight, category="EC"):
+        return Holding(ticker or "Unknown", "", None, None, ticker, 1.0, "NS", weight * 100, weight, category, "US")
+
+    summary = fund.summarize(FundHoldings("Example", date(2026, 9, 30), 100.0, (
+        stock("AAPL", 0.2), stock("MSFT", 0.1), stock("KO", 0.12), stock(None, 0.05), stock("ODD", 0.03),
+        stock("FUT", 0.02, "DE")), "1"))
+    classes = {"AAPL": ("Information Technology", "Consumer Electronics"), "MSFT": ("Information Technology", "Software"),
+               "KO": ("Consumer Staples", "Beverages"), "FUT": ("Energy", "Oil")}
+    profiles = {"ETF": FundProfile(sectors=(("Information Technology", 0.5), ("Consumer Staples", 0.1), ("Energy", 0.4)),
+                                   stock_share=0.98, cash_share=0.02),
+                "SPY": FundProfile(sectors=(("Energy", 0.03),))}
+
+    def classify(ticker):
+        if ticker not in classes:
+            raise AnalysisError("no sector")
+        return portfolio.Classification(*classes[ticker])
+
+    result = portfolio.fund_breakdown("ETF", summary, classify, profiles.__getitem__)
+    assert [(s.name, pytest.approx(s.weight)) for s in result.sectors] == [
+        ("Information Technology", 0.49), ("Energy", 0.392), ("Consumer Staples", 0.098), ("Cash", 0.02)]
+    tech, energy, staples, _ = result.sectors
+    assert [(p.name, pytest.approx(p.weight), p.holdings) for p in tech.industries] == [
+        ("Consumer Electronics", 0.2, (("AAPL", 0.2),)), ("Software", 0.1, (("MSFT", 0.1),)), ("Other holdings", 0.19, ())]
+    assert energy.industries == ()                                  # a derivative is not a stock of the sector
+    assert [p.name for p in staples.industries] == ["Beverages"]    # filed at more than Yahoo's weight: no remainder
+    assert result.market == (("Energy", 0.03),) and result.largest == 6
+    assert result.largest_weight == pytest.approx(0.52) and result.placed_weight == pytest.approx(0.42)
+    with pytest.raises(AnalysisError, match="no sector weights for ETF"):
+        portfolio.fund_breakdown("ETF", summary, classify, lambda ticker: FundProfile())
+
+
+def test_fund_backtest_is_the_fund_alone_or_says_why_not():
+    result = portfolio.fund_backtest("aaa", date(2025, 12, 31), _closes)
+    assert result.months == MONTHS and result.portfolio_metrics.beta.raw == pytest.approx(
+        pd.Series(STOCK_A).cov(pd.Series(MARKET)) / pd.Series(MARKET).var(), abs=0.01)
+
+    def unpriced(symbol, start, end):
+        if symbol == "NEW":
+            raise AnalysisError("Yahoo Finance has no prices for NEW.")
+        return _closes(symbol, start, end)
+
+    with pytest.raises(AnalysisError, match="No risk measures for NEW: Yahoo Finance has no prices"):
+        portfolio.fund_backtest("new", date(2025, 12, 31), unpriced)

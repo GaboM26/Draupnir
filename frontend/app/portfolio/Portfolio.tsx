@@ -4,8 +4,9 @@ import { type FormEvent, useState } from "react";
 import { ApiError, postForm } from "@/lib/api";
 import { amount, dollars, number, share } from "@/lib/format";
 import { securityHref } from "@/lib/tools";
-import type { PortfolioPage, Position } from "@/lib/types";
+import type { Backtest, PortfolioPage, Position } from "@/lib/types";
 import Facts, { Fact } from "../components/Facts";
+import { AnnualReturn, RiskMeasures } from "../components/RiskMeasures";
 import Breakdown from "./Breakdown";
 
 const TABS = [
@@ -87,7 +88,7 @@ function Report({ page: { filename, report } }: { page: PortfolioPage }) {
         (report.backtest === null ? (
           <p>Not available: {report.backtest_note}</p>
         ) : (
-          <Backtest backtest={report.backtest} value={report.portfolio.value} />
+          <Risk backtest={report.backtest} value={report.portfolio.value} />
         ))}
     </>
   );
@@ -247,30 +248,7 @@ function Gain({ position }: { position: Position }) {
   );
 }
 
-type BacktestData = NonNullable<PortfolioPage["report"]["backtest"]>;
-
-function Backtest({ backtest: b, value }: { backtest: BacktestData; value: number }) {
-  const p = b.portfolio_metrics;
-  const m = b.market_metrics;
-  const rows: [name: string, portfolio: React.ReactNode, market: string, says: string][] = [
-    ["Volatility", share(p.volatility), share(m.volatility), "Annualized standard deviation of monthly returns."],
-    ["Sharpe ratio", num(p.sharpe), num(m.sharpe),
-      "Return over T-bills per unit of total risk. Above 1 is good, above 2 very good; the stock market's long-run figure is about 0.4."],
-    ["Sortino ratio", num(p.sortino), num(m.sortino), "Like Sharpe, but only months below T-bills count as risk."],
-    ["Beta", <>{num(p.beta.raw)} <small>(adj. {num(p.beta.adjusted)})</small></>, "1.00",
-      "How much the portfolio moves with the market: 1.2 = 12% for the market's 10%. Adjusted = 2/3 raw + 1/3 (betas drift toward 1)."],
-    ["Jensen's alpha", share(p.alpha), share(m.alpha),
-      "Return a year beyond what its beta earned from the market (CAPM). Positive = added value."],
-    ["Treynor ratio", share(p.treynor), share(m.treynor),
-      "Return over T-bills per unit of market risk (beta): Sharpe for a portfolio that is one part of a larger one."],
-    ["Correlation (R²)", <>{num(p.correlation)} <small>({share(p.r_squared, 0)})</small></>, "1.00",
-      "R² is the share of the portfolio's swings the market explains; the rest is its own (company-specific) risk."],
-    ["Tracking error", share(p.tracking_error), "n/a", "How far the portfolio strays from the market a year (standard deviation of the difference)."],
-    ["Information ratio", num(p.information_ratio), "n/a", "Return over the market per unit of tracking error. Above 0.5 is good for an active manager."],
-    ["Maximum drawdown", share(p.max_drawdown), share(m.max_drawdown), "Largest fall from a month-end peak in the window."],
-    ["Value at risk (95%, monthly)", share(p.var_95), share(m.var_95),
-      `In one month out of twenty, the loss was at least this (historical, from the window's months); on ${usd(value)}, ${usd(p.var_95 === null ? null : p.var_95 * value)}.`],
-  ];
+function Risk({ backtest: b, value }: { backtest: Backtest; value: number }) {
   return (
     <>
       <p className="hint">
@@ -291,41 +269,14 @@ function Backtest({ backtest: b, value }: { backtest: BacktestData; value: numbe
           </ul>
         </div>
       )}
-      <MeasureTable rows={rows} />
+      <RiskMeasures backtest={b} whole="portfolio" value={value} />
       <h3>Backtest returns</h3>
       <p className="hint">
         What today&apos;s holdings, at today&apos;s weights, would have earned over the same {b.months} months ({b.first} to{" "}
         {b.last}), dividends reinvested. Not what your account earned: that depends on when you bought, and is &quot;Your
         gain on cost&quot; above.
       </p>
-      <MeasureTable rows={[["Annual return", share(p.annual_return), share(m.annual_return), "Compound growth a year over the window."]]} />
+      <AnnualReturn backtest={b} whole="portfolio" />
     </>
-  );
-}
-
-function MeasureTable({ rows }: { rows: [string, React.ReactNode, string, string][] }) {
-  return (
-    <div className="scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>Measure</th>
-            <th className="num">Portfolio</th>
-            <th className="num">S&amp;P 500 (SPY)</th>
-            <th>What it says</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(([name, portfolio, market, says]) => (
-            <tr key={name}>
-              <td>{name}</td>
-              <td className="num">{portfolio}</td>
-              <td className="num">{market}</td>
-              <td>{says}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
   );
 }

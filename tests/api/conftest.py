@@ -10,7 +10,9 @@ from draupnir.models.errors import AnalysisError, FundTickerError
 from draupnir.models.financial import FINANCIAL_COLUMNS
 from draupnir.models.fund import FundHoldings, FundProfile, Holding
 from draupnir.models.graham import ListingHistory
-from draupnir.services import storage
+from draupnir.models.portfolio import Classification
+from draupnir.services import portfolio, storage
+from tests.services.test_portfolio import _closes
 
 COMPANY = {
     "cik_id": 1, "ticker": "abc", "name": "ABC CORP", "sic": 3571, "fy": 2010, "fp": "Q2",
@@ -115,6 +117,10 @@ def fund_client():
     app = create_app(storage.CompanyStore(fetch), price=lambda ticker, day: 50.0,
                      quote=lambda ticker: (101.0, date(2026, 12, 4)), listing=lambda ticker: None,
                      tickers=lambda: [], funds=storage.Store(fund),
-                     fund_profile=lambda ticker: FUND_PROFILES[ticker], capm=lambda ticker, day: CAPM)
+                     fund_profile=lambda ticker: FUND_PROFILES[ticker], capm=lambda ticker, day: CAPM,
+                     fund_breakdown=lambda ticker, summary: portfolio.fund_breakdown(
+                         ticker, summary, lambda t: Classification("Information Technology", "Consumer Electronics"),
+                         lambda t: FUND_PROFILES["etf"]),
+                     fund_risk=lambda ticker, day: portfolio.fund_backtest("AAA", date(2025, 12, 31), _closes))
     return app.test_client()
 

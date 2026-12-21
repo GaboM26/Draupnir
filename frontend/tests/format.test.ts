@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { amount, dollars, figure, longDate, number, percent, ratio, statementUnit, statementValue, titleCase } from "@/lib/format";
+import { amount, dollars, figure, longDate, number, percent, ratio, signed, statementUnit, statementValue, titleCase } from "@/lib/format";
 
 describe("statement values", () => {
   it("shows USD and share counts in millions, per-share figures as filed", () => {
@@ -64,4 +64,8 @@ describe("figure", () => {
 
 it("writes a date as its own day in every time zone", () => {
   expect(longDate("2026-12-01")).toBe("December 1, 2026");
+});
+
+it("signs a number, but not what rounds to zero", () => {
+  expect([1.234, -1.234, -0.01, 0.01].map((value) => signed(value, 1))).toEqual(["+1.2", "-1.2", "0.0", "0.0"]);
 });

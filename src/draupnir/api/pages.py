@@ -8,8 +8,8 @@ from flask import current_app
 from werkzeug.datastructures import FileStorage
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.fund import BOND_FUND, OTHER_FUND
-from draupnir.models.portfolio import PortfolioReport
+from draupnir.models.fund import BOND_FUND, OTHER_FUND, STOCK_FUND, FundHoldings
+from draupnir.models.portfolio import Backtest, FundBreakdown, PortfolioReport
 from draupnir.models.ratios import UNAVAILABLE, IndustryComparison, PeerSet
 from draupnir.models.search import SearchHit
 from draupnir.models.valuation import verdict
@@ -189,10 +189,7 @@ def financials_peers(ticker: str) -> PeerSet:
 def fund(ticker: str) -> dict:
     """A fund's (ETF's) holdings from its latest N-PORT filing, beside Yahoo's profile of the fund. Stock and bond
     funds are analyzed; any other fund (commodity, crypto, leveraged, allocation) gets its price, profile and beta."""
-    funds = current_app.config["DRAUPNIR_FUNDS"]
-    if funds is None:
-        raise AnalysisError("No fund data on this server.")
-    holdings = funds.get(ticker)
+    holdings = _fund_holdings(ticker)
     profile, profile_note = None, None
     lookup = current_app.config["DRAUPNIR_FUND_PROFILE"]
     if lookup is not None:
@@ -210,6 +207,33 @@ def fund(ticker: str) -> dict:
             if bond else None,
             "profile": profile, "profile_note": profile_note, "quote": today, "premium": premium,
             "capm": capm(ticker, today["date"]) if "date" in today else None}
+
+
+def _fund_holdings(ticker: str) -> FundHoldings | None:
+    funds = current_app.config["DRAUPNIR_FUNDS"]
+    if funds is None:
+        raise AnalysisError("No fund data on this server.")
+    return funds.get(ticker)
+
+
+def fund_breakdown(ticker: str) -> FundBreakdown:
+    """A stock fund by sector, and by industry within its largest holdings. Other funds have none (owner)."""
+    holdings = _fund_holdings(ticker)
+    lookup, by_sector = current_app.config["DRAUPNIR_FUND_PROFILE"], current_app.config["DRAUPNIR_FUND_BREAKDOWN"]
+    if lookup is None or by_sector is None:
+        raise AnalysisError("No fund breakdown on this server.")
+    if fund_service.kind(holdings, lookup(ticker).category) != STOCK_FUND:
+        raise AnalysisError(f"{ticker.upper()} is not a stock fund: only stock funds have a breakdown.")
+    return by_sector(ticker, fund_service.summarize(holdings))
+
+
+def fund_risk(ticker: str) -> Backtest:
+    """Any fund's risk and return beside the S&P 500's, from its own prices."""
+    _fund_holdings(ticker)      # not a fund: says so
+    risk = current_app.config["DRAUPNIR_FUND_RISK"]
+    if risk is None:
+        raise AnalysisError("No fund risk measures on this server.")
+    return risk(ticker, date.today())
 
 
 def portfolio(upload: FileStorage | None) -> PortfolioReport:

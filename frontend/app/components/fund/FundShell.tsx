@@ -8,23 +8,25 @@ import Answer from "../Answer";
 import Price from "../Price";
 import ToolNav from "../ToolNav";
 
-const FundContext = createContext<FundPage | null>(null);
+type Fund = FundPage & { ticker: string };
+
+const FundContext = createContext<Fund | null>(null);
 
 /** The fund of the page, inside FundShell. */
-export function useFund(): FundPage {
+export function useFund(): Fund {
   const fund = useContext(FundContext);
   if (!fund) throw new Error("useFund needs a FundShell above it");
   return fund;
 }
 
-/** The fund's title block and menu around each of its pages, which all show parts of one API answer. */
+/** The fund's title block and menu around each of its pages, which show parts of one API answer; breakdown and risk add their own. */
 export default function FundShell({ ticker, children }: { ticker: string; children: ReactNode }) {
   const [state, retry] = useApi<FundPage>("fund", { ticker });
   return (
     <>
       <Answer state={state} retry={retry} loading={`Loading ${ticker.toUpperCase()}'s holdings report from SEC…`}>
         {(fund) => (
-          <FundContext value={fund}>
+          <FundContext value={{ ...fund, ticker }}>
             <div className="security">
               <div>
                 <h1>

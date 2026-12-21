@@ -26,7 +26,7 @@ interface Label {
   y: number;
 }
 
-/** A pie of the slices with a positive weight, each named beside it with an arrow to its slice; a slice with `onSelect` is a button. */
+/** A pie of the slices with a positive weight, each named beside it with a line to its slice; a slice with `onSelect` is a button. */
 export default function PieChart({ slices, label }: { slices: PieSlice[]; label: string }) {
   const shown = slices.filter((slice) => slice.weight > 0);
   const total = shown.reduce((sum, slice) => sum + slice.weight, 0);
@@ -45,11 +45,6 @@ export default function PieChart({ slices, label }: { slices: PieSlice[]; label:
   sides.forEach((side) => spread(side, half));
   return (
     <svg className="pie" viewBox={`${-WIDTH / 2} ${-half} ${WIDTH} ${2 * half}`} role="group" aria-label={label}>
-      <defs>
-        <marker id="pie-arrow" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto">
-          <path d="M 0 0 L 6 3 L 0 6 Z" className="arrow" />
-        </marker>
-      </defs>
       {labels.map(({ slice, from, to, right, rim, elbow, y }) => {
         const select = slice.onSelect;
         const onKeyDown = (event: KeyboardEvent) => {
@@ -72,7 +67,7 @@ export default function PieChart({ slices, label }: { slices: PieSlice[]; label:
           >
             <title>{`${slice.name}: ${share(slice.weight)}`}</title>
             <path className="slice" d={arc(from, to)} fill={slice.color} />
-            <polyline className="leader" points={`${start},${y} ${elbow[0]},${y} ${rim.join(",")}`} markerEnd="url(#pie-arrow)" />
+            <polyline className="leader" points={`${start},${y} ${elbow[0]},${y} ${rim.join(",")}`} />
             <text x={x} y={y} dominantBaseline="middle" textAnchor={right ? "start" : "end"}>
               {name} <tspan className="figure">{share(slice.weight)}</tspan>
             </text>

@@ -96,7 +96,6 @@
   .pie { width: 100%; min-width: 580px; height: auto; font-size: 13px; overflow: visible; }
   .pie .slice { stroke: var(--card); stroke-width: 2; }
   .pie .leader { fill: none; stroke: var(--muted); stroke-width: 1; }
-  .pie .arrow { fill: var(--muted); }
   .pie text { fill: var(--ink); }
   .pie .figure { fill: var(--muted); }
   .pie [role=button] { cursor: pointer; }

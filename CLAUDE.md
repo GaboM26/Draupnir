@@ -154,7 +154,7 @@ Sharpe, Sortino, beta, Jensen's alpha, Treynor, correlation/R², tracking error,
 out of the backtest (named; the rest scaled up to its weight); without SPY/^IRX prices the page shows no backtest. Funds (Yahoo quoteType ETF/MUTUALFUND) are one position and
 not warned about; a look-through of their holdings is deferred (owner, 2026-12-10: "start small").
 Tabs (owner, 2026-12-21): Holdings, Breakdown, Risk (the backtest), switched in the page (the upload is kept nowhere).
-Breakdown: sector weights as a pie (own SVG, frontend/app/components/PieChart.tsx; every slice drawn and labeled with an arrow,
+Breakdown: sector weights as a pie (own SVG, frontend/app/components/PieChart.tsx; every slice drawn and labeled with a line,
 small slices turned to face left; 7 validated colors repeated, never two neighbors alike; owner: small slices over "Other") beside
 a table with SPY's sector weights (Yahoo) and the difference; clicking a sector shows its SEC industries (sicDescription) and their
 holdings, funds as one "Through funds" line. A stock's sector/industry come from SEC submissions (industry.classification, cached

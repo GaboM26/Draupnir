@@ -109,9 +109,13 @@ def statement_periods(start: str, annual: bool) -> list[tuple[str, str]]:
         if not _YEAR.match(start):
             raise AnalysisError(f"Fiscal year must look like 2025, got {start!r}.")
         return [(str(int(start) - back), "FY") for back in range(PERIODS_SHOWN)]
-    year, quarter = split_fiscal_period(start)
-    last = int(year) * 4 + int(quarter[1]) - 1
-    return [(str(i // 4), f"Q{i % 4 + 1}") for i in range(last, last - PERIODS_SHOWN, -1)]
+    fiscal_year, fiscal_quarter = split_fiscal_period(start)
+    year, quarter = int(fiscal_year), int(fiscal_quarter[1])
+    periods = []
+    for _ in range(PERIODS_SHOWN):
+        periods.append((str(year), f"Q{quarter}"))
+        year, quarter = (year, quarter - 1) if quarter > 1 else (year - 1, 4)
+    return periods
 
 
 def periods_statements(financials: pd.DataFrame, periods: list[tuple[str, str]]) -> pd.DataFrame:

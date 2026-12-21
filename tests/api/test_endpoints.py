@@ -71,6 +71,26 @@ def test_statements(client):
     assert client.get("/api/statements?ticker=abc&basis=weekly").status_code == 400
 
 
+def test_statements_by_year():
+    years = pd.DataFrame([
+        {"stmt": s, "tag_renamed": n, "value": v, "fy": fy, "fq": fq, "qtrs": q, "data_date": d}
+        for fy, d in (("2009", "20091231"), ("2008", "20081231"))
+        for s, n, v, fq, q in (("BS", "Cash And Cash Equivalents", 50.0, "FY", "4"), ("IS", "Revenue", 400.0, "FY", "4"),
+                               ("IS", "Revenue", 100.0, "Q4", "0"))
+    ])
+    client = create_app(storage.CompanyStore(lambda t: (COMPANY, pd.concat([FINANCIALS, years]).reindex(columns=list(FINANCIAL_COLUMNS)))),
+                        price=lambda t, d: 50.0, quote=lambda t: (60.0, date(2026, 11, 30)), listing=lambda t: None,
+                        tickers=lambda: []).test_client()
+    data = client.get("/api/statements?ticker=abc").get_json()
+    assert data["basis"] == "annual" and data["period"] == "2009"
+    assert [(p["fy"], p["end"]) for p in data["periods"]] == [
+        ("2009", "2009-12-31"), ("2008", "2008-12-31"), ("2007", None), ("2006", None), ("2005", None)]
+    assert [(r["fy"], r["value"]) for r in data["tables"]["IS"]] == [("2009", 400.0), ("2008", 400.0)]   # full years only
+    assert [r["fq"] for r in data["tables"]["BS"]] == ["FY", "FY"] and data["tables"]["CF"] == []
+    csv = client.get("/api/statements/csv?ticker=abc&period=2009")
+    assert "abc_2009_annual.csv" in csv.headers["Content-Disposition"] and csv.get_data(as_text=True).count("\n") == 1 + 4
+
+
 def test_errors_are_json(client):
     missing = client.get("/api/statements?ticker=abc&basis=quarterly&period=2008Q3")
     assert missing.status_code == 404 and missing.get_json() == {"error": "No statements loaded for abc in the 5 quarters to 2008Q3."}

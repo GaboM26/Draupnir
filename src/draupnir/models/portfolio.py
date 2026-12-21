@@ -129,7 +129,7 @@ class Sector:
 
 @dataclass(frozen=True)
 class Breakdown:
-    sectors: tuple[Sector, ...]             # largest first, cash and unclassified holdings among them
+    sectors: tuple[Sector, ...]             # largest first; cash, bonds, other assets, no sector data among them
     market: tuple[tuple[str, float], ...]   # the S&P 500's (SPY's) sector weights; empty when Yahoo has none
     stocks: float                           # weights of single stocks, funds and cash
     funds: float

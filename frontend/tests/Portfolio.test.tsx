@@ -86,7 +86,7 @@ describe("Portfolio", () => {
     expect(row("Information Technology")).toEqual(["Information Technology", "75.0%", "30.0%", "+45.0%"]);
     expect(row("Cash")).toEqual(["Cash", "10.0%", "", ""]);
     expect(row("Energy")).toEqual(["Energy", "0.0%", "4.0%", "-4.0%"]); // an S&P 500 sector not held
-    expect(screen.queryByText("Net short slices", { exact: false })).toBeNull();
+    expect(screen.queryByText("are in the table only", { exact: false })).toBeNull();
     expect(screen.queryByRole("button", { name: "Cash" })).toBeNull(); // nothing inside cash to open
     expect(screen.getAllByRole("button", { name: /^Health Care/ })).toHaveLength(2); // its slice and its row
 
@@ -119,7 +119,7 @@ describe("Portfolio", () => {
     upload(200, { ...PAGE, report: { ...PAGE.report, breakdown: { ...PAGE.report.breakdown!, sectors, market: [] } } });
     fireEvent.click(await screen.findByRole("button", { name: "Breakdown" }));
     expect(screen.getByRole("group", { name: "Portfolio by sector" }).querySelectorAll(".slice")).toHaveLength(1);
-    expect(screen.getByText("Net short slices are in the table only", { exact: false })).toBeTruthy();
+    expect(screen.getByText("are in the table only", { exact: false })).toBeTruthy();
   });
 
   it("says why an export was refused", async () => {

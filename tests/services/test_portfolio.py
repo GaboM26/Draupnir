@@ -230,3 +230,17 @@ def test_breakdown_by_sector_with_industries_funds_cash_and_missing_data():
     assert cash.funds == (("AOR", pytest.approx(0.004)),)
     assert dict(result.market) == pytest.approx({"Information Technology": 0.75, "Consumer Staples": 0.25})
     assert (result.stocks, result.funds, result.cash) == pytest.approx((0.5, 0.4, 0.1))
+
+
+def test_a_fund_that_borrows_counts_for_its_weight():
+    from draupnir.models.portfolio import Holding, Position
+
+    leveraged = FundProfile(sectors=(("Utilities", 1.0),), stock_share=0.0, bond_share=1.56, cash_share=-0.5601,
+                            other_share=0.0001)
+    holdings = [Holding(Position("PIMIX", "PIMCO INCOME", 1.0, None, 50.0, None), 0.5, True, None, None),
+                Holding(Position(None, "cash", None, None, 50.0, None), 0.5, False, None, None)]
+    result = portfolio.breakdown(holdings, lambda symbol: None, lambda symbol: leveraged)
+    weights = {s.name: s.weight for s in result.sectors}
+    assert set(weights) == {"Bonds", "Cash"}                   # nothing for the zero stocks and the rounding
+    assert weights["Bonds"] == pytest.approx(0.78) and weights["Cash"] == pytest.approx(0.5 - 0.28005)
+    assert sum(weights.values()) == pytest.approx(1, abs=0.001)

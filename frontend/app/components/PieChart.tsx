@@ -8,7 +8,7 @@ export interface PieSlice {
   onSelect?: () => void;
 }
 
-const WIDTH = 700;
+const WIDTH = 770;
 const RADIUS = 115;
 const ELBOW = 14; // how far past the rim a label's line bends
 const LABEL_X = RADIUS + 40; // labels' distance from the centre, either side

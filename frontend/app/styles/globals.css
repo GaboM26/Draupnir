@@ -92,7 +92,8 @@
   nav.switch button { padding: 5px 12px; border: none; border-radius: 6px; background: none; color: var(--muted); font-size: 0.9rem; }
   nav.switch button[aria-pressed=true] { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
   .breakdown { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 3fr); gap: 24px; align-items: start; }
-  .pie { width: 100%; height: auto; font-size: 13px; overflow: visible; }
+  .pie-scroll { overflow-x: auto; }
+  .pie { width: 100%; min-width: 580px; height: auto; font-size: 13px; overflow: visible; }
   .pie .slice { stroke: var(--card); stroke-width: 2; }
   .pie .leader { fill: none; stroke: var(--muted); stroke-width: 1; }
   .pie .arrow { fill: var(--muted); }
@@ -165,9 +166,9 @@
   .badge.pass { color: var(--pass); }
   .badge.fail { color: var(--fail); }
 
+  @media (max-width: 1000px) { .breakdown { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 600px) {
     header.site .search { width: 100%; }
-    .breakdown { grid-template-columns: 1fr; }
     .hero { padding: 40px 0 28px; }
     .search.large button { width: 100%; padding: 12px; }
     th, td { padding: 7px 9px; }

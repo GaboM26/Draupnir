@@ -65,7 +65,7 @@ CASH = "Cash"
 BONDS = "Bonds"
 OTHER_ASSETS = "Other assets"
 NO_SECTOR = "No sector data"
-ROUNDING = 0.0005       # Yahoo's fund weights have four decimals: a remainder this small is rounding
+ROUNDING = 0.0005       # parts of a fund this small are rounding, not shown
 NO_INDUSTRY = "No SEC industry"
 LOOKUP_WORKERS = 8      # sector lookups at once (SEC, Yahoo)
 
@@ -287,13 +287,13 @@ def _profile(fund_profile: FundProfiles, symbol: str) -> FundProfile:
 
 def _fund_parts(profile: FundProfile) -> tuple[tuple[str, float], ...]:
     """A fund as fractions of the whole: its stocks by sector, its bonds, cash and other assets, and what Yahoo leaves
-    unaccounted for (all of it when Yahoo says nothing) under no sector data."""
+    unaccounted for (all of it when Yahoo says nothing) under no sector data. Borrowed cash is negative."""
     stocks = 1.0 if profile.stock_share is None else profile.stock_share
     parts = [(sector, weight * stocks) for sector, weight in profile.sectors]
     parts += [(name, share) for name, share in ((BONDS, profile.bond_share), (CASH, profile.cash_share),
-                                                (OTHER_ASSETS, profile.other_share)) if share and share > 0]
+                                                (OTHER_ASSETS, profile.other_share)) if share]
     rest = 1 - sum(weight for _, weight in parts)
-    return (*parts, (NO_SECTOR, rest)) if rest > ROUNDING else tuple(parts)
+    return tuple((name, weight) for name, weight in (*parts, (NO_SECTOR, max(rest, 0))) if abs(weight) > ROUNDING)
 
 
 def _sector(name: str, by_industry: dict[str, list[tuple[str, float]]], funds: list[tuple[str, float]],

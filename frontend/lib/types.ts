@@ -361,7 +361,7 @@ export interface PortfolioSector {
 }
 
 export interface PortfolioBreakdown {
-  sectors: PortfolioSector[]; // largest first, "Cash" and "Unclassified" among them
+  sectors: PortfolioSector[]; // largest first, "Cash", "Bonds", "Other assets" and "No sector data" among them
   market: [sector: string, weight: number][]; // the S&P 500's (SPY's); empty when Yahoo has none
   stocks: number;
   funds: number;

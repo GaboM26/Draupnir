@@ -12,7 +12,7 @@ export const RELEASES: Release[] = [
     title: "Portfolio breakdown",
     notes: [
       "The portfolio page has three tabs: Holdings, Breakdown and Risk.",
-      "Breakdown: a pie and a table of your sectors beside the S&P 500's; click a sector to see its industries and the holdings in each. Funds are spread over their own sector weights; cash and unclassified holdings are their own slices.",
+      "Breakdown: a pie and a table of your sectors beside the S&P 500's; click a sector to see its industries and the holdings in each. Funds are split into their sectors, bonds, cash and other assets; what has no sector data is its own slice.",
     ],
   },
   {

@@ -100,7 +100,9 @@ function PieAndTable({ label, rows, head }: { label: string; rows: Row[]; head: 
   const shorts = rows.some((row) => row.weight < 0);
   return (
     <div className="breakdown">
-      <PieChart slices={slices} label={label} />
+      <div className="pie-scroll">
+        <PieChart slices={slices} label={label} />
+      </div>
       <div className="scroll">
         <table>
           <thead>
@@ -129,7 +131,7 @@ function PieAndTable({ label, rows, head }: { label: string; rows: Row[]; head: 
             ))}
           </tbody>
         </table>
-        {shorts && <p className="hint">Net short slices are in the table only; the pie shows the long ones.</p>}
+        {shorts && <p className="hint">Negative weights (short positions, cash a fund borrowed) are in the table only.</p>}
       </div>
     </div>
   );

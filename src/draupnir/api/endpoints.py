@@ -72,9 +72,17 @@ def _required_ticker() -> str:
     return ticker
 
 
-def _period(ticker: str) -> str:
-    """The requested fiscal period, else the company's latest loaded."""
-    return request.args.get("period", "").strip().upper() or pages.company(ticker).latest_period
+def _annual() -> bool:
+    basis = request.args.get("basis", "annual")
+    if basis not in ("annual", "quarterly"):
+        abort(400, "basis is annual or quarterly.")
+    return basis == "annual"
+
+
+def _period(ticker: str, annual: bool) -> str:
+    """The requested fiscal year or quarter, else the company's latest."""
+    data = pages.company(ticker)
+    return request.args.get("period", "").strip().upper() or (data.latest_year if annual else data.latest_period)
 
 
 @api.get("/tickers")
@@ -96,9 +104,10 @@ def company():
 
 @api.get("/statements")
 def statements():
-    """?ticker=&period= (blank period: the latest loaded)."""
+    """?ticker=&basis=annual|quarterly&period=2025|2025Q3: five periods back from `period` (blank: the latest)."""
     ticker = _required_ticker()
-    page = pages.statements(ticker, _period(ticker))
+    annual = _annual()
+    page = pages.statements(ticker, _period(ticker, annual), annual)
     page["tables"] = {stmt: rows[serializers.EXPORT_COLUMNS] for stmt, rows in page["tables"].items()}
     return serializers.to_json(page)
 
@@ -106,10 +115,12 @@ def statements():
 @api.get("/statements/csv")
 def statements_csv():
     ticker = _required_ticker()
-    period = _period(ticker)
-    _, rows = pages.period_statements(ticker, period)
+    annual = _annual()
+    period = _period(ticker, annual)
+    _, _, rows = pages.statement_rows(ticker, period, annual)
+    filename = f"{ticker}_{period}_{'annual' if annual else 'quarterly'}.csv"
     return Response(serializers.statements_csv(rows), mimetype="text/csv",
-                    headers={"Content-Disposition": f"attachment; filename={ticker}_{period}.csv"})
+                    headers={"Content-Disposition": f"attachment; filename={filename}"})
 
 
 @api.get("/valuation/<name>")

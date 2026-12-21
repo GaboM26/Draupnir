@@ -3,11 +3,11 @@ AnalysisError when there is no answer to show."""
 
 from datetime import date
 
+import pandas as pd
 from flask import current_app
 from werkzeug.datastructures import FileStorage
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.financial import split_fiscal_period
 from draupnir.models.fund import BOND_FUND, OTHER_FUND
 from draupnir.models.portfolio import PortfolioReport
 from draupnir.models.ratios import UNAVAILABLE, IndustryComparison, PeerSet
@@ -82,27 +82,34 @@ def search(text: str) -> list[SearchHit]:
 def overview(ticker: str) -> dict:
     """What every page of a company shows at its top: the company, its latest period and today's price."""
     data = company(ticker)
-    return {"company": data.company, "ticker": ticker, "latest_period": data.latest_period, "quote": quote(ticker)}
+    return {"company": data.company, "ticker": ticker, "latest_period": data.latest_period,
+            "latest_year": data.latest_year, "quote": quote(ticker)}
 
 
-def period_statements(ticker: str, fiscal_period: str) -> tuple[dict, object]:
-    """(company row, its statement rows for `fiscal_period`)."""
-    year, quarter = split_fiscal_period(fiscal_period)
+def statement_rows(ticker: str, period: str, annual: bool) -> tuple[dict, list[tuple[str, str]], pd.DataFrame]:
+    """(company row, the periods shown from `period` back, their statement rows)."""
     data = company(ticker)
-    rows = storage.period_statements(data.financials, year, quarter)
+    periods = storage.statement_periods(period, annual)
+    rows = storage.periods_statements(data.financials, periods)
     if rows.empty:
-        raise AnalysisError(f"No statements loaded for {ticker} in {fiscal_period}.")
-    return data.company, rows
+        raise AnalysisError(f"No statements loaded for {ticker} in the {len(periods)} "
+                            f"{'years' if annual else 'quarters'} to {period}.")
+    return data.company, periods, rows
 
 
-def statements(ticker: str, fiscal_period: str) -> dict:
-    """The statements page: the company, today's price, the consensus line and one table per statement."""
-    company_row, rows = period_statements(ticker, fiscal_period)
-    period_end = rows["data_date"].max()
-    return {"company": company_row, "ticker": ticker, "fiscal_period": fiscal_period,
-            "period_end": f"{period_end[:4]}-{period_end[4:6]}-{period_end[6:]}",
+def statements(ticker: str, period: str, annual: bool) -> dict:
+    """The statements page: the company, today's price, the consensus line, the periods shown (newest first, `end`
+    None for one with no filing) and one table per statement."""
+    company_row, periods, rows = statement_rows(ticker, period, annual)
+    ends = rows.groupby(["fy", "fq"])["data_date"].max()
+    return {"company": company_row, "ticker": ticker, "basis": "annual" if annual else "quarterly", "period": period,
+            "periods": [{"fy": fy, "fq": fq, "end": _iso_day(ends.get((fy, fq)))} for fy, fq in periods],
             "quote": quote(ticker), "consensus": consensus_line(ticker),
             "tables": {stmt: rows[rows["stmt"] == stmt] for stmt, _ in STATEMENT_TITLES}}
+
+
+def _iso_day(yyyymmdd: str | None) -> str | None:
+    return yyyymmdd and f"{yyyymmdd[:4]}-{yyyymmdd[4:6]}-{yyyymmdd[6:]}"
 
 
 def valuation_form(model: ValuationModel, args) -> dict:

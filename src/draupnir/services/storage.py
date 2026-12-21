@@ -6,6 +6,7 @@ the first time it is asked for, kept while it is fresh, and fetched again once i
 """
 
 import logging
+import re
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
@@ -14,6 +15,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Generic, TypeVar
 
 import pandas as pd
+
+from draupnir.models.errors import AnalysisError
+from draupnir.models.financial import split_fiscal_period
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +40,14 @@ class CompanyData:
         if fy is None or fp is None:
             return None
         return f"{fy}{'Q4' if fp == 'FY' else fp}"
+
+    @property
+    def latest_year(self) -> str | None:
+        """Fiscal year of the latest 10-K, e.g. '2025' while 2026's 10-Qs come in."""
+        fy, fp = self.company.get("fy"), self.company.get("fp")
+        if fy is None or fp is None:
+            return None
+        return str(int(fy) if fp == "FY" else int(fy) - 1)
 
 
 class Store(Generic[T]):
@@ -87,9 +99,28 @@ class CompanyStore(Store[CompanyData]):
         return CompanyData(company, financials, self._now())
 
 
-def period_statements(financials: pd.DataFrame, year: str, quarter: str) -> pd.DataFrame:
-    """The statement table shown for one fiscal period: single-quarter and point-in-time rows,
-    plus the full-year rows when the quarter is Q4."""
-    in_period = (financials["fy"] == year) & financials["fq"].isin([quarter, "FY"])
-    shown = (financials["qtrs"] == "0") | ((quarter == "Q4") & (financials["qtrs"] == "4") & (financials["fq"] == "FY"))
-    return financials[in_period & shown]
+PERIODS_SHOWN = 5
+_YEAR = re.compile(r"^\d{4}$")
+
+
+def statement_periods(start: str, annual: bool) -> list[tuple[str, str]]:
+    """(fiscal year, "FY" or "Q1".."Q4") of the PERIODS_SHOWN periods from `start` ('2025' or '2025Q3') back, newest first."""
+    if annual:
+        if not _YEAR.match(start):
+            raise AnalysisError(f"Fiscal year must look like 2025, got {start!r}.")
+        return [(str(int(start) - back), "FY") for back in range(PERIODS_SHOWN)]
+    fiscal_year, fiscal_quarter = split_fiscal_period(start)
+    year, quarter = int(fiscal_year), int(fiscal_quarter[1])
+    periods = []
+    for _ in range(PERIODS_SHOWN):
+        periods.append((str(year), f"Q{quarter}"))
+        year, quarter = (year, quarter - 1) if quarter > 1 else (year - 1, 4)
+    return periods
+
+
+def periods_statements(financials: pd.DataFrame, periods: list[tuple[str, str]]) -> pd.DataFrame:
+    """The statement rows of `periods`: full-year rows for a fiscal year, single-quarter and point-in-time rows for a quarter."""
+    wanted = pd.MultiIndex.from_frame(financials[["fy", "fq"]]).isin(periods)
+    full_year = (financials["fq"] == "FY") & (financials["qtrs"] == "4")
+    one_quarter = (financials["fq"] != "FY") & (financials["qtrs"] == "0")
+    return financials[wanted & (full_year | one_quarter)]

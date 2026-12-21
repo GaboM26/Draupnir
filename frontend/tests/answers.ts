@@ -15,5 +15,5 @@ export function answers(pages: Record<string, unknown>) {
 
 export const company = (ticker: string, sector: string) => ({
   company: { cik_id: 1, ticker, name: `${ticker.toUpperCase()} INC`, ein: null, sic: 1, sic_description: "SOMETHING", sector },
-  ticker, latest_period: "2026Q3", quote: { price: 70.12, date: "2026-12-12" },
+  ticker, latest_period: "2026Q3", latest_year: "2025", quote: { price: 70.12, date: "2026-12-12" },
 });

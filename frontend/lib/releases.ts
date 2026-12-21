@@ -9,6 +9,14 @@ export interface Release {
 export const RELEASES: Release[] = [
   {
     date: "2026-12-20",
+    title: "Statements over five periods",
+    notes: [
+      "Statements show five fiscal years side by side, newest first, each column with its period end; switch to five single quarters.",
+      "Pick the year or quarter to start from; a period with no filing stays blank. The CSV holds every period shown.",
+    ],
+  },
+  {
+    date: "2026-12-20",
     title: "One web app",
     notes: [
       "The portfolio page moves to the new site: upload a Fidelity positions export from Portfolio at the top of every page.",

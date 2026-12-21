@@ -83,6 +83,11 @@ Yahoo's split-adjusted prices (PRICE-SPLIT fixed 2026-12-01). A value missing fr
 taken from a later filing's comparative for the same period (fills e.g. NEE's FY2016 EPS, tagged only
 per co-registrant).
 
+Statements page (owner, 2026-12-20): five periods from a chosen start back, newest first, each column headed by its
+period end; yearly (full fiscal years, `?year=`) by default, quarterly (single quarters, `?basis=quarterly&period=`) on a switch.
+`period` stays the quarter the other pages share. A period with no filing is a blank column. `/api/statements` and its CSV
+take `basis=annual|quarterly` and `period` (2025 or 2025Q3); storage.statement_periods / periods_statements pick the rows.
+
 Ratios page (`/stock/<t>/ratios`, bot `!ratios TICKER [graham]`): every ratio beside a benchmark and what the
 literature says. Modern benchmarks by default; the "Graham evaluation" button switches to Graham's own
 thresholds (owner, 2026-12-01: "let's not make everything Graham-centric"). Every page shows the

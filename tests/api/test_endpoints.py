@@ -52,20 +52,48 @@ def test_tickers(client):
 
 
 def test_statements(client):
-    data = client.get("/api/statements?ticker=ABC").get_json()        # blank period: the latest loaded
-    assert data["fiscal_period"] == "2010Q2" and data["period_end"] == "2010-06-30"
+    data = client.get("/api/statements?ticker=ABC&basis=quarterly").get_json()     # blank period: the latest quarter
+    assert data["basis"] == "quarterly" and data["period"] == "2010Q2"
+    assert data["periods"] == [{"fy": "2010", "fq": "Q2", "end": "2010-06-30"}, {"fy": "2010", "fq": "Q1", "end": "2010-03-31"},
+                               {"fy": "2009", "fq": "Q4", "end": "2009-12-31"}, {"fy": "2009", "fq": "Q3", "end": "2009-09-30"},
+                               {"fy": "2009", "fq": "Q2", "end": None}]
     assert data["company"]["name"] == "ABC CORP" and data["quote"] == {"price": 60.0, "date": "2026-11-30"}
     assert data["consensus"] == {"error": "no analyst estimates on this server"}
     assert [row["tag_renamed"] for row in data["tables"]["BS"]] == [
         "Cash And Cash Equivalents", "Long-Term Debt (Non-current)", "Shares Outstanding"]
     assert data["tables"]["IS"] == [] and "cik_id" not in data["tables"]["BS"][0]
-    csv = client.get("/api/statements/csv?ticker=abc&period=2010Q2")
-    assert csv.mimetype == "text/csv" and "abc_2010Q2.csv" in csv.headers["Content-Disposition"]
+    assert len(data["tables"]["CF"]) == 8
+    csv = client.get("/api/statements/csv?ticker=abc&basis=quarterly&period=2010Q2")
+    assert csv.mimetype == "text/csv" and "abc_2010Q2_quarterly.csv" in csv.headers["Content-Disposition"]
+    assert csv.get_data(as_text=True).count("\n") == 1 + 3 + 8      # header, balance sheet, cash flow of four quarters
+    yearly = client.get("/api/statements?ticker=abc")                 # default: the five years to the latest 10-K
+    assert yearly.status_code == 404 and yearly.get_json() == {"error": "No statements loaded for abc in the 5 years to 2009."}
+    assert client.get("/api/statements?ticker=abc&basis=weekly").status_code == 400
+
+
+def test_statements_by_year():
+    years = pd.DataFrame([
+        {"stmt": s, "tag_renamed": n, "value": v, "fy": fy, "fq": fq, "qtrs": q, "data_date": d}
+        for fy, d in (("2009", "20091231"), ("2008", "20081231"))
+        for s, n, v, fq, q in (("BS", "Cash And Cash Equivalents", 50.0, "FY", "4"), ("IS", "Revenue", 400.0, "FY", "4"),
+                               ("IS", "Revenue", 100.0, "Q4", "0"))
+    ])
+    client = create_app(storage.CompanyStore(lambda t: (COMPANY, pd.concat([FINANCIALS, years]).reindex(columns=list(FINANCIAL_COLUMNS)))),
+                        price=lambda t, d: 50.0, quote=lambda t: (60.0, date(2026, 11, 30)), listing=lambda t: None,
+                        tickers=lambda: []).test_client()
+    data = client.get("/api/statements?ticker=abc").get_json()
+    assert data["basis"] == "annual" and data["period"] == "2009"
+    assert [(p["fy"], p["end"]) for p in data["periods"]] == [
+        ("2009", "2009-12-31"), ("2008", "2008-12-31"), ("2007", None), ("2006", None), ("2005", None)]
+    assert [(r["fy"], r["value"]) for r in data["tables"]["IS"]] == [("2009", 400.0), ("2008", 400.0)]   # full years only
+    assert [r["fq"] for r in data["tables"]["BS"]] == ["FY", "FY"] and data["tables"]["CF"] == []
+    csv = client.get("/api/statements/csv?ticker=abc&period=2009")
+    assert "abc_2009_annual.csv" in csv.headers["Content-Disposition"] and csv.get_data(as_text=True).count("\n") == 1 + 4
 
 
 def test_errors_are_json(client):
-    missing = client.get("/api/statements?ticker=abc&period=2010Q3")
-    assert missing.status_code == 404 and missing.get_json() == {"error": "No statements loaded for abc in 2010Q3."}
+    missing = client.get("/api/statements?ticker=abc&basis=quarterly&period=2008Q3")
+    assert missing.status_code == 404 and missing.get_json() == {"error": "No statements loaded for abc in the 5 quarters to 2008Q3."}
     assert client.get("/api/statements?ticker=zzz").status_code == 404
     blank = client.get("/api/statements")
     assert blank.status_code == 400 and blank.get_json() == {"error": "Give a ticker."}
@@ -204,7 +232,7 @@ def test_financial_summary():
 def test_company(client, fund_client):
     data = client.get("/api/company?ticker=ABC").get_json()
     assert data["company"]["name"] == "ABC CORP" and data["latest_period"] == "2010Q2"
-    assert data["quote"] == {"price": 60.0, "date": "2026-11-30"} and data["ticker"] == "abc"
+    assert data["latest_year"] == "2009" and data["quote"] == {"price": 60.0, "date": "2026-11-30"} and data["ticker"] == "abc"
     assert fund_client.get("/api/company?ticker=etf").get_json()["fund_ticker"] == "etf"
     assert client.get("/api/company?ticker=zzz").status_code == 404
 
@@ -308,12 +336,12 @@ def test_consensus_on_statements_summary_and_ratios():
                      quote=lambda t: (60.0, date(2026, 11, 30)), listing=lambda t: ListingHistory(date(1990, 3, 1), {}),
                      tickers=lambda: [], consensus=consensus)
     client = app.test_client()
-    line = client.get("/api/statements?ticker=abc").get_json()["consensus"]
+    line = client.get("/api/statements?ticker=abc&basis=quarterly").get_json()["consensus"]
     figures = {key: figure["value"] for key, figure in line["figures"].items()}
     assert line["analysts"] == 12 and figures["eps_this_year"] == 4.4 and figures["eps_next_year"] == 4.84
     assert figures["expected_growth"] == pytest.approx(0.1)                        # (4.84 / 4)^(1/2) - 1
     assert figures["forward_pe"] == pytest.approx(60 / 4.84)
-    assert client.get("/api/statements?ticker=zzz").get_json()["consensus"] == {
+    assert client.get("/api/statements?ticker=zzz&basis=quarterly").get_json()["consensus"] == {
         "error": "Yahoo Finance has no analyst EPS estimates for ZZZ."}
     assert client.get("/api/ratios?ticker=abc").get_json()["consensus"]["analysts"] == 12
     summary = client.get("/api/financial_summary?tickers=abc").get_json()

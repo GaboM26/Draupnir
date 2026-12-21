@@ -127,13 +127,10 @@ class FundProfile:
     pcf: float | None = None
     credit_quality: tuple[tuple[str, float], ...] = ()   # (rating, fraction of bond holdings), AAA first
     us_government: float | None = None      # fraction of bond holdings issued or backed by the US government
-    stock_share: float | None = None        # fraction of the fund in stocks
-
-    @property
-    def fund_sectors(self) -> tuple[tuple[str, float], ...]:
-        """Sector weights as fractions of the whole fund: of its stocks times its stock share, when Yahoo gives one."""
-        share = 1.0 if self.stock_share is None else self.stock_share
-        return tuple((sector, weight * share) for sector, weight in self.sectors)
+    stock_share: float | None = None        # fractions of the fund in stocks, bonds, cash and the rest (preferred,
+    bond_share: float | None = None         # convertible, other)
+    cash_share: float | None = None
+    other_share: float | None = None
 
     @property
     def multiples(self) -> tuple[tuple[str, float | None], ...]:

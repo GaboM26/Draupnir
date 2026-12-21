@@ -179,7 +179,7 @@ def _web_app(services: _Services):
                       funds=services.funds, fund_profile=yahoo.fund_profile,
                       portfolio=functools.partial(portfolio.analyze, closes=yahoo.adjusted_closes, is_fund=_is_fund,
                                                   classify=_classify(sec),
-                                                  fund_sectors=lambda ticker: yahoo.fund_profile(ticker).fund_sectors),
+                                                  fund_profile=yahoo.fund_profile),
                       search=find)
 
 

@@ -23,7 +23,6 @@
     --series-5: light-dark(#ee7fac, #e24d8b);
     --series-6: light-dark(#008a17, #0aac23);
     --series-7: light-dark(#6a4ce2, #9887ef);
-    --series-other: light-dark(#8c95a3, #6b7380);
     font-family: system-ui, "Segoe UI", sans-serif;
     line-height: 1.5;
     color: var(--ink);
@@ -92,10 +91,17 @@
   nav.switch a[aria-current] { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
   nav.switch button { padding: 5px 12px; border: none; border-radius: 6px; background: none; color: var(--muted); font-size: 0.9rem; }
   nav.switch button[aria-pressed=true] { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
-  .breakdown { display: grid; grid-template-columns: minmax(180px, 260px) 1fr; gap: 24px; align-items: start; }
-  .pie path { stroke: var(--card); stroke-width: 0.02; }
-  .pie path[role=button] { cursor: pointer; }
-  .pie path[role=button]:hover, .pie path[role=button]:focus-visible { opacity: 0.8; outline: none; }
+  .breakdown { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 3fr); gap: 24px; align-items: start; }
+  .pie { width: 100%; height: auto; font-size: 13px; overflow: visible; }
+  .pie .slice { stroke: var(--card); stroke-width: 2; }
+  .pie .leader { fill: none; stroke: var(--muted); stroke-width: 1; }
+  .pie .arrow { fill: var(--muted); }
+  .pie text { fill: var(--ink); }
+  .pie .figure { fill: var(--muted); }
+  .pie [role=button] { cursor: pointer; }
+  .pie [role=button]:hover .slice, .pie [role=button]:focus-visible .slice { opacity: 0.8; }
+  .pie [role=button]:focus-visible { outline: none; }
+  .pie [role=button]:hover text, .pie [role=button]:focus-visible text { text-decoration: underline; }
   .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
   .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 20px; margin: 0 0 20px; }
   .toolbar p { margin: 0; display: flex; gap: 16px; }

@@ -98,14 +98,16 @@ describe("Portfolio", () => {
     expect(screen.getByRole("heading", { name: "By sector" })).toBeTruthy();
   });
 
-  it("folds the slices past the seventh into Other, still listing every sector", async () => {
-    const sectors = Array.from({ length: 9 }, (_, i) => ({ name: `Sector ${i + 1}`, weight: (10 - i) / 54, industries: [], funds: [["SPY", 0.1]] as [string, number][] }));
+  it("draws and names every slice, small ones too, with no two neighbors in one color", async () => {
+    const sectors = Array.from({ length: 8 }, (_, i) => ({ name: `Sector ${i + 1}`, weight: (9 - i) / 44, industries: [], funds: [["SPY", 0.1]] as [string, number][] }));
     upload(200, { ...PAGE, report: { ...PAGE.report, breakdown: { ...PAGE.report.breakdown!, sectors, market: [] } } });
     fireEvent.click(await screen.findByRole("button", { name: "Breakdown" }));
     const pie = screen.getByRole("group", { name: "Portfolio by sector" });
-    expect(pie.querySelectorAll("path")).toHaveLength(8);
-    expect(within(pie).getByRole("img", { name: /^Other/ }).getAttribute("aria-label")).toBe("Other 9.3%"); // (2 + 3) / 54, not a button
-    expect(screen.getAllByRole("rowheader")).toHaveLength(9);
+    const fills = Array.from(pie.querySelectorAll(".slice")).map((slice) => slice.getAttribute("fill"));
+    expect(fills).toHaveLength(8);
+    fills.forEach((fill, i) => expect(fill).not.toBe(fills[(i + 1) % fills.length]));
+    expect(within(pie).getByRole("button", { name: "Sector 8 4.5%" }).textContent).toContain("Sector 8 4.5%"); // its label
+    expect(screen.getAllByRole("rowheader")).toHaveLength(8);
     expect(screen.getByText("Yahoo has no S&P 500 sector weights to compare.", { exact: false })).toBeTruthy();
   });
 
@@ -116,7 +118,7 @@ describe("Portfolio", () => {
     ];
     upload(200, { ...PAGE, report: { ...PAGE.report, breakdown: { ...PAGE.report.breakdown!, sectors, market: [] } } });
     fireEvent.click(await screen.findByRole("button", { name: "Breakdown" }));
-    expect(screen.getByRole("group", { name: "Portfolio by sector" }).querySelectorAll("path")).toHaveLength(1);
+    expect(screen.getByRole("group", { name: "Portfolio by sector" }).querySelectorAll(".slice")).toHaveLength(1);
     expect(screen.getByText("Net short slices are in the table only", { exact: false })).toBeTruthy();
   });
 

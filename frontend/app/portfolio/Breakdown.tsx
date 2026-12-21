@@ -5,8 +5,7 @@ import type { PortfolioBreakdown, PortfolioSector } from "@/lib/types";
 import Facts, { Fact } from "../components/Facts";
 import PieChart, { type PieSlice } from "../components/PieChart";
 
-const COLORED = 7; // the palette's validated slots; smaller slices share "Other"
-const OTHER = "var(--series-other)";
+const COLORS = 7; // the palette's validated slots, repeated; the labels on the pie name each slice
 
 interface Row {
   name: string;
@@ -30,8 +29,8 @@ export default function Breakdown({ breakdown }: { breakdown: PortfolioBreakdown
       </Facts>
       <p className="hint">
         A stock&apos;s sector and industry come from the industry code it files under at SEC; a fund is spread over
-        Yahoo&apos;s sector weights of its stocks. Unclassified: stocks SEC gives no sector for and funds Yahoo gives no
-        weights for.
+        Yahoo&apos;s sector weights of its stocks and its bonds, cash and other assets (Yahoo&apos;s asset classes). No
+        sector data: stocks SEC gives no sector for and funds, or parts of funds, Yahoo says nothing about.
       </p>
     </>
   );
@@ -95,13 +94,9 @@ function SectorDetail({ sector, back }: { sector: PortfolioSector; back: () => v
 
 /** The pie and the table that carries its figures, side by side. */
 function PieAndTable({ label, rows, head }: { label: string; rows: Row[]; head: ReactNode }) {
-  const colors = new Map<string, string>();
-  rows.filter((row) => row.weight > 0).forEach((row, i) => colors.set(row.name, i < COLORED ? `var(--series-${i + 1})` : OTHER));
-  const slices: PieSlice[] = rows
-    .filter((row) => colors.get(row.name) !== OTHER && row.weight > 0)
-    .map((row) => ({ name: row.name, weight: row.weight, color: colors.get(row.name)!, onSelect: row.onSelect }));
-  const other = rows.filter((row) => colors.get(row.name) === OTHER).reduce((sum, row) => sum + row.weight, 0);
-  if (other > 0) slices.push({ name: "Other", weight: other, color: OTHER });
+  const drawn = rows.filter((row) => row.weight > 0);
+  const colors = new Map(drawn.map((row, i) => [row.name, `var(--series-${slot(i, drawn.length) + 1})`]));
+  const slices: PieSlice[] = drawn.map((row) => ({ name: row.name, weight: row.weight, color: colors.get(row.name)!, onSelect: row.onSelect }));
   const shorts = rows.some((row) => row.weight < 0);
   return (
     <div className="breakdown">
@@ -138,4 +133,10 @@ function PieAndTable({ label, rows, head }: { label: string; rows: Row[]; head: 
       </div>
     </div>
   );
+}
+
+/** The color slot of the `i`th of `count` slices: in order, repeated, never the same as the first slice's when it ends beside it. */
+export function slot(i: number, count: number): number {
+  const repeated = i % COLORS;
+  return i === count - 1 && i > 0 && repeated === 0 ? 1 : repeated;
 }

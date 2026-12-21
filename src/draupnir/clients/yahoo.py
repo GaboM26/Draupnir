@@ -283,7 +283,7 @@ def _search(text: str, _time_bucket: int) -> tuple[SearchHit, ...]:
 
 def fund_profile(ticker: str) -> FundProfile:
     """Yahoo's profile of a fund: category, family, expense ratio, turnover, assets, NAV, yield, the
-    holdings' P/E, P/B, P/S and P/CF, and sector weights. Cached for an hour."""
+    holdings' P/E, P/B, P/S and P/CF, sector weights and asset classes. Cached for an hour."""
     return _fund_profile(ticker.upper(), int(time.time() // ESTIMATE_CACHE_SECONDS))
 
 
@@ -297,10 +297,10 @@ def _fund_profile(ticker: str, _time_bucket: int) -> FundProfile:
     try:  # optional: a fund without Yahoo's fund data still has its quote profile
         funds = record.funds_data
         overview, operations, sectors = funds.fund_overview or {}, funds.fund_operations, funds.sector_weightings or {}
-        holdings, ratings = funds.equity_holdings, funds.bond_ratings or {}
+        holdings, ratings, assets = funds.equity_holdings, funds.bond_ratings or {}, funds.asset_classes or {}
     except Exception as exc:  # yfinance raises many types for network and parsing failures
         log.warning("Yahoo Finance fund data for %s is unavailable: %s", ticker, exc)
-        overview, operations, sectors, holdings, ratings = {}, None, {}, None, {}
+        overview, operations, sectors, holdings, ratings, assets = {}, None, {}, None, {}, {}
     expense = _operation(operations, "Annual Report Expense Ratio")
     if expense is None and _number(info.get("netExpenseRatio")) is not None:
         expense = _number(info.get("netExpenseRatio")) / 100   # quoted in percent
@@ -323,7 +323,16 @@ def _fund_profile(ticker: str, _time_bucket: int) -> FundProfile:
         credit_quality=tuple((label, weight) for key, label in RATINGS
                              if (weight := _number(ratings.get(key))) is not None and abs(weight) >= 0.0005),
         us_government=_number(ratings.get("us_government")) or None,
+        stock_share=_number(assets.get("stockPosition")),
+        bond_share=_number(assets.get("bondPosition")),
+        cash_share=_number(assets.get("cashPosition")),
+        other_share=_share_sum(assets, "preferredPosition", "convertiblePosition", "otherPosition"),
     )
+
+
+def _share_sum(assets: dict, *keys: str) -> float | None:
+    found = [value for key in keys if (value := _number(assets.get(key))) is not None]
+    return sum(found) if found else None
 
 
 def _operation(operations, row: str) -> float | None:

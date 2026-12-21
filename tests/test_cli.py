@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 import requests
 
-from draupnir.cli import build_parser, load_fund
+from draupnir.cli import _classify, build_parser, load_fund
 from draupnir.clients.sec import FundId
 from draupnir.models.errors import AnalysisError
 from draupnir.models.fund import NportFiling
@@ -154,3 +154,24 @@ def test_commodity_trust_is_a_fund_with_no_holdings_report(monkeypatch):
         load_fund("abc", _TrustSec())
     with pytest.raises(AnalysisError, match="not a fund SEC lists"):
         load_fund("abc", _TrustSec(sic="3571"))
+
+
+def test_classify_turns_sec_failures_into_analysis_errors():
+    class Sec:
+        def __init__(self, failure):
+            self.failure = failure
+
+        def cik_for(self, ticker):
+            if self.failure:
+                raise self.failure
+            return None if ticker == "zzz" else 320193
+
+        def submissions(self, cik):
+            return {"cik": str(cik), "sic": "3571", "sicDescription": "ELECTRONIC COMPUTERS"}
+
+    assert _classify(Sec(None))("aapl").sector == "Information Technology"
+    with pytest.raises(AnalysisError, match="not in SEC's ticker list"):
+        _classify(Sec(None))("zzz")
+    for failure in (requests.ConnectionError("down"), ValueError("not JSON")):
+        with pytest.raises(AnalysisError, match="SEC did not answer"):
+            _classify(Sec(failure))("aapl")

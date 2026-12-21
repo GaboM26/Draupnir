@@ -153,6 +153,13 @@ Sharpe, Sortino, beta, Jensen's alpha, Treynor, correlation/R², tracking error,
 95% monthly VaR, beside SPY (services/portfolio.py). A holding Yahoo cannot price or with under 36 months is left
 out of the backtest (named; the rest scaled up to its weight); without SPY/^IRX prices the page shows no backtest. Funds (Yahoo quoteType ETF/MUTUALFUND) are one position and
 not warned about; a look-through of their holdings is deferred (owner, 2026-12-10: "start small").
+Tabs (owner, 2026-12-21): Holdings, Breakdown, Risk (the backtest), switched in the page (the upload is kept nowhere).
+Breakdown: sector weights as a pie (own SVG, frontend/app/components/PieChart.tsx; every slice drawn and labeled with a line,
+small slices turned to face left; 7 validated colors repeated, never two neighbors alike; owner: small slices over "Other") beside
+a table with SPY's sector weights (Yahoo) and the difference; clicking a sector shows its SEC industries (sicDescription) and their
+holdings, funds as one "Through funds" line. A stock's sector/industry come from SEC submissions (industry.classification, cached
+in cli._classify); a fund is split by Yahoo's asset classes: its stocks by Yahoo's sector weights, then "Bonds", "Cash" (beside the portfolio's
+own cash) and "Other assets"; what SEC or Yahoo say nothing about is "No sector data"; S&P 500 sectors not held show at 0%. No sector concentration warnings (owner). Planned next: the same Breakdown and Risk tabs on fund pages.
 
 ### Next steps (in order)
 

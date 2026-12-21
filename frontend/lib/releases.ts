@@ -8,6 +8,14 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    date: "2026-12-21",
+    title: "Portfolio breakdown",
+    notes: [
+      "The portfolio page has three tabs: Holdings, Breakdown and Risk.",
+      "Breakdown: a pie and a table of your sectors beside the S&P 500's; click a sector to see its industries and the holdings in each. Funds are split into their sectors, bonds, cash and other assets; what has no sector data is its own slice.",
+    ],
+  },
+  {
     date: "2026-12-20",
     title: "Statements over five periods",
     notes: [

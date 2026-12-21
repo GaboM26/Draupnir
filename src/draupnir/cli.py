@@ -14,7 +14,9 @@ from draupnir.clients.sec import SecClient, commodity_pool_code, files_nport
 from draupnir.config import Settings, load_settings
 from draupnir.models.errors import AnalysisError, FundTickerError
 from draupnir.models.fund import FundHoldings, NportFiling
-from draupnir.services import fund, graham, ingest, market, nport, peers, portfolio, ratios, search, storage
+from draupnir.models.portfolio import Classification
+from draupnir.services import (fund, graham, industry, ingest, market, nport, peers, portfolio, ratios, search,
+                             storage)
 
 log = logging.getLogger("draupnir")
 
@@ -175,8 +177,25 @@ def _web_app(services: _Services):
                       warrant_price=yahoo.warrant_price, industry_companies=yahoo.industry_companies,
                       consensus=yahoo.eps_consensus, capm=_capm(), aaa_yield=services.aaa_yield,
                       funds=services.funds, fund_profile=yahoo.fund_profile,
-                      portfolio=functools.partial(portfolio.analyze, closes=yahoo.adjusted_closes, is_fund=_is_fund),
+                      portfolio=functools.partial(portfolio.analyze, closes=yahoo.adjusted_closes, is_fund=_is_fund,
+                                                  classify=_classify(sec),
+                                                  fund_profile=yahoo.fund_profile),
                       search=find)
+
+
+def _classify(sec: SecClient) -> portfolio.Classify:
+    """A stock's sector and SEC industry from its SEC submissions, kept for the life of the process."""
+    @functools.lru_cache(maxsize=1024)
+    def classify(ticker: str) -> Classification:
+        try:
+            cik = sec.cik_for(ticker)
+            if cik is None:
+                raise AnalysisError(f"{ticker.upper()} is not in SEC's ticker list.")
+            return industry.classification(sec.submissions(cik))
+        except (requests.RequestException, ValueError) as exc:     # ValueError: an answer that is not JSON
+            log.warning("SEC submissions for %s unavailable: %s", ticker, exc)
+            raise AnalysisError(f"SEC did not answer for {ticker.upper()}.") from exc
+    return classify
 
 
 def _is_fund(ticker: str) -> bool:

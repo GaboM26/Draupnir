@@ -82,3 +82,10 @@ def test_search_does_not_remember_a_faulty_answer(monkeypatch):
     assert len(yahoo.search("apple")) == 1      # kept: no fourth answer to give
     yahoo._search.cache_clear()
     yahoo.YfData.cache_get.cache_clear()
+
+
+def test_share_sum_adds_the_asset_classes_yahoo_gives():
+    from draupnir.clients.yahoo import _share_sum
+
+    assert _share_sum({"preferredPosition": 0.01, "otherPosition": 0.0002}, "preferredPosition", "otherPosition") == 0.0102
+    assert _share_sum({}, "preferredPosition") is None

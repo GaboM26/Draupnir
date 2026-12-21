@@ -12,3 +12,10 @@ export function recentPeriods(latest: string): string[] {
   }
   return periods;
 }
+
+/** Fiscal years from the latest ("2025") back to when SEC's structured data starts. */
+export function recentYears(latest: string): string[] {
+  const years: string[] = [];
+  for (let year = Number(latest); year >= FIRST_YEAR; year--) years.push(String(year));
+  return years;
+}

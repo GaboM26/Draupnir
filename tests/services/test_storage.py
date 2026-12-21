@@ -30,7 +30,7 @@ def test_fetches_once_then_serves_from_memory_until_stale():
     calls, clock = [], Clock()
     store = storage.CompanyStore(_fetcher(calls), max_age=timedelta(hours=12), now=clock)
     first = store.get("abc")
-    assert first.latest_period == "2009Q4"           # FY counts as Q4
+    assert first.latest_period == "2009Q4" and first.latest_year == "2009"     # FY counts as Q4
     assert store.get("abc") is first and calls == ["abc"]
     clock.now += timedelta(hours=13)
     assert store.get("abc").financials["value"].tolist() == [2] and calls == ["abc", "abc"]
@@ -60,12 +60,21 @@ def test_keeps_at_most_max_companies():
     assert calls == ["a", "b", "c", "b"]
 
 
-def test_period_statements():
-    rows = [("BS", "FY", "0"), ("IS", "FY", "4"), ("IS", "FY", "0"), ("IS", "Q4", "0"), ("IS", "Q4", "4"), ("IS", "Q3", "0")]
-    financials = pd.DataFrame([{"fy": "2009", "stmt": s, "fq": fq, "qtrs": q} for s, fq, q in rows])
-    q4 = storage.period_statements(financials, "2009", "Q4")
-    assert sorted(zip(q4["stmt"], q4["fq"], q4["qtrs"])) == [
-        ("BS", "FY", "0"), ("IS", "FY", "0"), ("IS", "FY", "4"), ("IS", "Q4", "0")]
-    q3 = storage.period_statements(financials, "2009", "Q3")
-    assert sorted(zip(q3["fq"], q3["qtrs"])) == [("FY", "0"), ("FY", "0"), ("Q3", "0")]
-    assert storage.period_statements(financials, "2010", "Q1").empty
+def test_statement_periods_go_back_from_the_start_newest_first():
+    assert storage.statement_periods("2025", annual=True) == [(y, "FY") for y in ("2025", "2024", "2023", "2022", "2021")]
+    assert storage.statement_periods("2025Q2", annual=False) == [
+        ("2025", "Q2"), ("2025", "Q1"), ("2024", "Q4"), ("2024", "Q3"), ("2024", "Q2")]
+    with pytest.raises(AnalysisError, match="2025"):
+        storage.statement_periods("2025Q2", annual=True)
+    with pytest.raises(AnalysisError):
+        storage.statement_periods("2025", annual=False)
+
+
+def test_periods_statements_keep_full_years_or_single_quarters():
+    rows = [("2009", "FY", "4"), ("2009", "Q4", "0"), ("2009", "Q4", "4"), ("2009", "Q3", "0"), ("2009", "Q3", "3"),
+            ("2008", "FY", "4"), ("2003", "FY", "4")]
+    financials = pd.DataFrame([{"fy": fy, "fq": fq, "qtrs": q} for fy, fq, q in rows])
+    years = storage.periods_statements(financials, storage.statement_periods("2009", annual=True))
+    assert list(zip(years["fy"], years["fq"])) == [("2009", "FY"), ("2008", "FY")]
+    quarters = storage.periods_statements(financials, storage.statement_periods("2009Q4", annual=False))
+    assert list(zip(quarters["fq"], quarters["qtrs"])) == [("Q4", "0"), ("Q3", "0")]

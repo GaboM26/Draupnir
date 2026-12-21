@@ -51,11 +51,21 @@ export interface StatementRow {
   url: string | null;
 }
 
+export type Basis = "annual" | "quarterly";
+
+/** A column of the statements page: a fiscal year (fq "FY") or quarter; `end` is null when nothing was filed for it. */
+export interface StatementPeriod {
+  fy: string;
+  fq: string;
+  end: string | null;
+}
+
 export interface StatementsPage {
   company: Company;
   ticker: string;
-  fiscal_period: string;
-  period_end: string;
+  basis: Basis;
+  period: string;
+  periods: StatementPeriod[]; // newest first
   quote: Quote | Reason;
   consensus: Consensus | Reason;
   tables: Record<"BS" | "IS" | "CF", StatementRow[]>;
@@ -77,6 +87,7 @@ export interface CompanyOverview {
   company: Company;
   ticker: string;
   latest_period: string;
+  latest_year: string;
   quote: Quote | Reason;
 }
 

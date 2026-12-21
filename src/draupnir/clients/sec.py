@@ -37,6 +37,7 @@ class SecClient:
         self._lock = threading.Lock()   # the web UI serves requests on several threads
         self._last_request = 0.0
         self._listing: list[dict] | None = None   # SEC's ticker list, fetched once per process
+        self._listing_lock = threading.Lock()     # threads that ask at once wait for one download
         self._funds: dict[str, FundId] | None = None   # SEC's fund ticker list, likewise
 
     def _get(self, url: str) -> requests.Response:
@@ -68,8 +69,9 @@ class SecClient:
         return response.json()
 
     def _ticker_list(self) -> list[dict]:
-        if self._listing is None:
-            self._listing = list(self._json(TICKERS_URL).values())
+        with self._listing_lock:
+            if self._listing is None:
+                self._listing = list(self._json(TICKERS_URL).values())
         return self._listing
 
     def cik_for(self, ticker: str) -> int | None:

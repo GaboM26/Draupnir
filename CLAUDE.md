@@ -157,8 +157,8 @@ Tabs (owner, 2026-12-21): Holdings, Breakdown, Risk (the backtest), switched in 
 Breakdown: sector weights as a pie (own SVG, frontend/app/components/PieChart.tsx; 7 validated colors, the rest "Other") beside
 a table with SPY's sector weights (Yahoo) and the difference; clicking a sector shows its SEC industries (sicDescription) and their
 holdings, funds as one "Through funds" line. A stock's sector/industry come from SEC submissions (industry.classification, cached
-in cli._classify); a fund is spread over Yahoo's sector weights of its stocks, rescaled to 1; no SEC sector or no Yahoo weights =
-"Unclassified"; cash its own slice. No sector concentration warnings (owner). Planned next: the same Breakdown and Risk tabs on fund pages.
+in cli._classify); a fund is spread over Yahoo's sector weights times its stock share (FundProfile.fund_sectors), its bonds and cash
+"Unclassified", as are stocks with no SEC sector and funds with no Yahoo weights; S&P 500 sectors not held show at 0%; cash its own slice. No sector concentration warnings (owner). Planned next: the same Breakdown and Risk tabs on fund pages.
 
 ### Next steps (in order)
 

@@ -116,7 +116,7 @@ def test_analyze_weights_cash_and_risk_shares():
         portfolio.Position(None, "Cash and money market", None, None, 200.0, None),
     ), None)
     report = portfolio.analyze(held, date(2025, 12, 31), _closes, is_fund=lambda symbol: symbol == "BBB")
-    assert report.backtest.months == MONTHS and report.cash_weight == pytest.approx(0.2)
+    assert report.backtest.months == MONTHS and report.cash_weight == pytest.approx(0.2) and report.breakdown is None
     assert report.backtest.risk_free == pytest.approx(0.036) and report.backtest.excluded == ()
     assert report.herfindahl == pytest.approx((5 / 8) ** 2 + (3 / 8) ** 2)
     shares = [h.risk_share for h in report.holdings if h.risk_share is not None]
@@ -127,6 +127,10 @@ def test_analyze_weights_cash_and_risk_shares():
     texts = " ".join(w.text for w in report.warnings)
     assert "AAA is 50.0%" in texts and "BBB is" not in texts     # a fund is not one company
     assert "effective positions" in texts and "Funds count as one position" in texts
+    classified = portfolio.analyze(held, date(2025, 12, 31), _closes, is_fund=lambda symbol: symbol == "BBB",
+                                   classify=lambda s: portfolio.Classification("Energy", "OIL"),
+                                   fund_sectors=lambda s: (("Energy", 1.0),))
+    assert {s.name: s.weight for s in classified.breakdown.sectors} == pytest.approx({"Energy": 0.8, "Cash": 0.2})
 
 
 def test_holding_without_enough_prices_is_left_out_of_the_backtest():
@@ -205,16 +209,24 @@ def test_breakdown_by_sector_with_industries_funds_cash_and_unclassified():
     result = portfolio.breakdown(holdings, classify, fund_sectors)
 
     weights = {s.name: s.weight for s in result.sectors}
-    assert weights == pytest.approx({"Information Technology": 0.2 + 0.1 + 0.3 * 0.75, "Consumer Staples": 0.1 + 0.3 * 0.25,
-                                     "Unclassified": 0.05 + 0.05 + 0.1, "Cash": 0.1})
+    assert weights == pytest.approx({"Information Technology": 0.2 + 0.1 + 0.3 * 0.6, "Consumer Staples": 0.1 + 0.3 * 0.2,
+                                     "Unclassified": 0.05 + 0.05 + 0.3 * 0.2 + 0.1, "Cash": 0.1})
     assert [s.name for s in result.sectors][0] == "Information Technology"
     tech = result.sectors[0]
     assert [(p.name, p.holdings) for p in tech.industries] == [
         ("ELECTRONIC COMPUTERS", (("AAPL", 0.2),)), ("SERVICES-PREPACKAGED SOFTWARE", (("MSFT", 0.1),))]
-    assert tech.funds == (("SPY", pytest.approx(0.225)),)                  # Yahoo's weights rescaled to sum to 1
+    assert tech.funds == (("SPY", pytest.approx(0.18)),)
     unclassified = next(s for s in result.sectors if s.name == "Unclassified")
     assert {p.name: p.holdings for p in unclassified.industries} == {
         "BLANK CHECKS": (("XYZ", 0.05),), "No SEC industry": (("ZZZ", 0.05),)}
-    assert unclassified.funds == (("VEU", 0.1),)                           # a fund without sector weights
-    assert dict(result.market) == pytest.approx({"Information Technology": 0.75, "Consumer Staples": 0.25})
+    assert unclassified.funds == (("VEU", 0.1), ("SPY", pytest.approx(0.06)))   # no weights; the part outside its sectors
+    assert dict(result.market) == pytest.approx({"Information Technology": 0.6, "Consumer Staples": 0.2})
     assert (result.stocks, result.funds, result.cash) == pytest.approx((0.5, 0.4, 0.1))
+
+
+def test_fund_sectors_are_fractions_of_the_whole_fund():
+    from draupnir.models.fund import FundProfile
+
+    balanced = FundProfile(sectors=(("Financials", 0.5), ("Energy", 0.5)), stock_share=0.6)
+    assert balanced.fund_sectors == (("Financials", 0.3), ("Energy", 0.3))
+    assert FundProfile(sectors=(("Energy", 1.0),)).fund_sectors == (("Energy", 1.0),)    # no stock share from Yahoo

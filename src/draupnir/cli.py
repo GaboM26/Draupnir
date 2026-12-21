@@ -179,7 +179,7 @@ def _web_app(services: _Services):
                       funds=services.funds, fund_profile=yahoo.fund_profile,
                       portfolio=functools.partial(portfolio.analyze, closes=yahoo.adjusted_closes, is_fund=_is_fund,
                                                   classify=_classify(sec),
-                                                  fund_sectors=lambda ticker: yahoo.fund_profile(ticker).sectors),
+                                                  fund_sectors=lambda ticker: yahoo.fund_profile(ticker).fund_sectors),
                       search=find)
 
 
@@ -187,12 +187,12 @@ def _classify(sec: SecClient) -> portfolio.Classify:
     """A stock's sector and SEC industry from its SEC submissions, kept for the life of the process."""
     @functools.lru_cache(maxsize=1024)
     def classify(ticker: str) -> Classification:
-        cik = sec.cik_for(ticker)
-        if cik is None:
-            raise AnalysisError(f"{ticker.upper()} is not in SEC's ticker list.")
         try:
+            cik = sec.cik_for(ticker)
+            if cik is None:
+                raise AnalysisError(f"{ticker.upper()} is not in SEC's ticker list.")
             return industry.classification(sec.submissions(cik))
-        except requests.RequestException as exc:
+        except (requests.RequestException, ValueError) as exc:     # ValueError: an answer that is not JSON
             log.warning("SEC submissions for %s unavailable: %s", ticker, exc)
             raise AnalysisError(f"SEC did not answer for {ticker.upper()}.") from exc
     return classify

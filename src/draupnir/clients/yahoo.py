@@ -297,10 +297,10 @@ def _fund_profile(ticker: str, _time_bucket: int) -> FundProfile:
     try:  # optional: a fund without Yahoo's fund data still has its quote profile
         funds = record.funds_data
         overview, operations, sectors = funds.fund_overview or {}, funds.fund_operations, funds.sector_weightings or {}
-        holdings, ratings = funds.equity_holdings, funds.bond_ratings or {}
+        holdings, ratings, assets = funds.equity_holdings, funds.bond_ratings or {}, funds.asset_classes or {}
     except Exception as exc:  # yfinance raises many types for network and parsing failures
         log.warning("Yahoo Finance fund data for %s is unavailable: %s", ticker, exc)
-        overview, operations, sectors, holdings, ratings = {}, None, {}, None, {}
+        overview, operations, sectors, holdings, ratings, assets = {}, None, {}, None, {}, {}
     expense = _operation(operations, "Annual Report Expense Ratio")
     if expense is None and _number(info.get("netExpenseRatio")) is not None:
         expense = _number(info.get("netExpenseRatio")) / 100   # quoted in percent
@@ -323,6 +323,7 @@ def _fund_profile(ticker: str, _time_bucket: int) -> FundProfile:
         credit_quality=tuple((label, weight) for key, label in RATINGS
                              if (weight := _number(ratings.get(key))) is not None and abs(weight) >= 0.0005),
         us_government=_number(ratings.get("us_government")) or None,
+        stock_share=_number(assets.get("stockPosition")),
     )
 
 

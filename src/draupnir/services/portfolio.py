@@ -21,8 +21,8 @@
   risk share         weight x covariance(position, portfolio) / variance(portfolio): each position's share of the
                      portfolio's variance (the shares sum to 1)
   breakdown          weights by sector: a stock in its SEC industry's sector (industry.sector), a fund spread over
-                     Yahoo's sector weights of its stocks (rescaled to sum to 1), cash on its own; a stock SEC gives
-                     no sector for, and a fund Yahoo gives no weights for, are unclassified
+                     Yahoo's sector weights of the whole fund (its bonds, cash and the rest unclassified), cash on its
+                     own; a stock SEC gives no sector for, and a fund Yahoo gives no weights for, are unclassified
 
 A holding Yahoo cannot price, or with fewer than market.MIN_MONTHS months of prices, is left out of the backtest
 (named on the page) and the others are scaled up to its weight; without the market's or the T-bill's prices
@@ -68,7 +68,7 @@ LOOKUP_WORKERS = 8      # sector lookups at once (SEC, Yahoo)
 Classify = Callable[[str], Classification]
 """ticker -> its sector and SEC industry; AnalysisError when SEC does not list it."""
 FundSectors = Callable[[str], tuple[tuple[str, float], ...]]
-"""fund ticker -> Yahoo's sector weights of its stocks; AnalysisError when Yahoo has none."""
+"""fund ticker -> Yahoo's sector weights as fractions of the whole fund; AnalysisError when Yahoo has none."""
 FundCheck = Callable[[str], bool]
 """ticker -> whether it is a fund (ETF, mutual fund); AnalysisError when unknown."""
 ListedCheck = Callable[[str], bool]
@@ -246,7 +246,7 @@ def breakdown(holdings: Sequence[Holding], classify: Classify, fund_sectors: Fun
     with ThreadPoolExecutor(LOOKUP_WORKERS) as pool:
         classes = list(pool.map(lambda h: _classification(classify, h.position.symbol), stocks))
         spreads = list(pool.map(lambda h: _sector_shares(fund_sectors, h.position.symbol), funds))
-        benchmark = _sector_shares(fund_sectors, market.MARKET)
+        benchmark = tuple(pair for pair in _sector_shares(fund_sectors, market.MARKET) if pair[0] != UNCLASSIFIED)
 
     by_industry: dict[str, dict[str, list[tuple[str, float]]]] = defaultdict(lambda: defaultdict(list))
     for holding, found in zip(stocks, classes):
@@ -254,7 +254,7 @@ def breakdown(holdings: Sequence[Holding], classify: Classify, fund_sectors: Fun
             (holding.position.symbol, holding.weight))
     through_funds: dict[str, list[tuple[str, float]]] = defaultdict(list)
     for holding, shares in zip(funds, spreads):
-        for sector, share in shares or ((UNCLASSIFIED, 1.0),):
+        for sector, share in shares:
             through_funds[sector].append((holding.position.symbol, holding.weight * share))
 
     sectors = [_sector(name, by_industry.get(name, {}), through_funds.get(name, []))
@@ -274,13 +274,13 @@ def _classification(classify: Classify, symbol: str) -> Classification:
 
 
 def _sector_shares(fund_sectors: FundSectors, symbol: str) -> tuple[tuple[str, float], ...]:
-    """A fund's sector weights rescaled to sum to 1; empty when Yahoo has none."""
+    """A fund's sector weights, with what they leave out (bonds, cash; the whole fund when Yahoo has none) unclassified."""
     try:
         weights = fund_sectors(symbol)
     except AnalysisError:
-        return ()
-    total = sum(weight for _, weight in weights)
-    return tuple((sector, weight / total) for sector, weight in weights) if total > 0 else ()
+        weights = ()
+    rest = 1 - sum(weight for _, weight in weights)
+    return (*weights, (UNCLASSIFIED, rest)) if rest > 0 else tuple(weights)
 
 
 def _sector(name: str, by_industry: dict[str, list[tuple[str, float]]], funds: list[tuple[str, float]]) -> Sector:

@@ -39,7 +39,9 @@ export default function Breakdown({ breakdown }: { breakdown: PortfolioBreakdown
 
 function Sectors({ breakdown, open }: { breakdown: PortfolioBreakdown; open: (name: string) => void }) {
   const market = new Map(breakdown.market);
-  const rows: Row[] = breakdown.sectors.map((s) => {
+  const held = new Set(breakdown.sectors.map((s) => s.name));
+  const unheld = breakdown.market.filter(([name]) => !held.has(name)).map(([name]) => ({ name, weight: 0, industries: [], funds: [] }));
+  const rows: Row[] = [...breakdown.sectors, ...unheld].map((s) => {
     const benchmark = market.get(s.name);
     return {
       name: s.name,
@@ -100,6 +102,7 @@ function PieAndTable({ label, rows, head }: { label: string; rows: Row[]; head: 
     .map((row) => ({ name: row.name, weight: row.weight, color: colors.get(row.name)!, onSelect: row.onSelect }));
   const other = rows.filter((row) => colors.get(row.name) === OTHER).reduce((sum, row) => sum + row.weight, 0);
   if (other > 0) slices.push({ name: "Other", weight: other, color: OTHER });
+  const shorts = rows.some((row) => row.weight < 0);
   return (
     <div className="breakdown">
       <PieChart slices={slices} label={label} />
@@ -131,6 +134,7 @@ function PieAndTable({ label, rows, head }: { label: string; rows: Row[]; head: 
             ))}
           </tbody>
         </table>
+        {shorts && <p className="hint">Net short slices are in the table only; the pie shows the long ones.</p>}
       </div>
     </div>
   );

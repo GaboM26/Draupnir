@@ -37,9 +37,9 @@ export function amount(value: number | null, format: (absolute: number) => strin
 export const dollars = (value: number) => `$${number(value)}`;
 export const percent = (value: number) => `${number(value * 100, 2, false)}%`;
 /** A fraction as a percentage with `digits` decimals ("n/a" when missing). */
+export const share = (value: number | null, digits = 1) => (value === null ? "n/a" : `${number(value * 100, digits)}%`);
 /** A number with its sign, "+" included. */
 export const signed = (value: number, digits: number) => `${value >= 0 ? "+" : ""}${number(value, digits)}`;
-export const share = (value: number | null, digits = 1) => (value === null ? "n/a" : `${number(value * 100, digits)}%`);
 /** An amount in billions of USD ("n/a" when missing). */
 export const billions = (value: number | null) => (value === null ? "n/a" : `$${number(value / 1e9, 1)}B`);
 export const multiple = (value: number) => number(value, 1);

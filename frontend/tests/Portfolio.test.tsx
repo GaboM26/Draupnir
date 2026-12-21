@@ -42,7 +42,7 @@ const PAGE: PortfolioPage = {
         { name: "Health Care", weight: 0.15, industries: [], funds: [["SPY", 0.15]] },
         { name: "Cash", weight: 0.1, industries: [], funds: [] },
       ],
-      market: [["Information Technology", 0.3], ["Health Care", 0.12]],
+      market: [["Information Technology", 0.3], ["Health Care", 0.12], ["Energy", 0.04]],
       stocks: 0.6, funds: 0.3, cash: 0.1,
     },
     effective_positions: 2,
@@ -85,6 +85,8 @@ describe("Portfolio", () => {
     const row = (name: string) => Array.from(screen.getByRole("rowheader", { name }).closest("tr")!.cells).map((c) => c.textContent);
     expect(row("Information Technology")).toEqual(["Information Technology", "75.0%", "30.0%", "+45.0%"]);
     expect(row("Cash")).toEqual(["Cash", "10.0%", "", ""]);
+    expect(row("Energy")).toEqual(["Energy", "0.0%", "4.0%", "-4.0%"]); // an S&P 500 sector not held
+    expect(screen.queryByText("Net short slices", { exact: false })).toBeNull();
     expect(screen.queryByRole("button", { name: "Cash" })).toBeNull(); // nothing inside cash to open
     expect(screen.getAllByRole("button", { name: /^Health Care/ })).toHaveLength(2); // its slice and its row
 
@@ -105,6 +107,17 @@ describe("Portfolio", () => {
     expect(within(pie).getByRole("img", { name: /^Other/ }).getAttribute("aria-label")).toBe("Other 9.3%"); // (2 + 3) / 54, not a button
     expect(screen.getAllByRole("rowheader")).toHaveLength(9);
     expect(screen.getByText("Yahoo has no S&P 500 sector weights to compare.", { exact: false })).toBeTruthy();
+  });
+
+  it("keeps net short slices out of the pie and says so", async () => {
+    const sectors = [
+      { name: "Energy", weight: 0.9, industries: [], funds: [["XLE", 0.9]] as [string, number][] },
+      { name: "Utilities", weight: -0.1, industries: [], funds: [["XLU", -0.1]] as [string, number][] },
+    ];
+    upload(200, { ...PAGE, report: { ...PAGE.report, breakdown: { ...PAGE.report.breakdown!, sectors, market: [] } } });
+    fireEvent.click(await screen.findByRole("button", { name: "Breakdown" }));
+    expect(screen.getByRole("group", { name: "Portfolio by sector" }).querySelectorAll("path")).toHaveLength(1);
+    expect(screen.getByText("Net short slices are in the table only", { exact: false })).toBeTruthy();
   });
 
   it("says why an export was refused", async () => {

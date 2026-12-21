@@ -5,7 +5,7 @@ from draupnir.models.errors import AnalysisError
 from draupnir.models.graham import ListingHistory
 from draupnir.services import storage
 
-from tests.api.test_app import COMPANY, FINANCIALS
+from tests.api.conftest import COMPANY, FINANCIALS
 
 
 def sources() -> Sources:
@@ -93,7 +93,7 @@ def test_ratios_show_industry_medians():
     from dataclasses import replace
 
     from draupnir.models.ratios import IndustryComparison, READY
-    from tests.api.test_app import FakeIndustry
+    from tests.api.conftest import FakeIndustry
     comparison = IndustryComparison(READY, "Widgets", ("DEF", "GHI", "JKL"), {"FCF yield": (0.05, 3)})
     with_industry = replace(sources(), industry=FakeIndustry(comparison))
     reply = text(respond(with_industry, "!ratios abc"))
@@ -225,7 +225,7 @@ def test_summary_of_a_fund_is_its_fund_card():
     from draupnir.models.errors import FundTickerError
     from draupnir.models.fund import FundProfile
 
-    from tests.api.test_app import FUND
+    from tests.api.conftest import FUND
 
     def fetch(ticker):
         raise FundTickerError(ticker)
@@ -244,7 +244,7 @@ def test_summary_of_a_fund_is_its_fund_card():
 def test_bond_and_unsupported_fund_cards():
     from draupnir.models.errors import FundTickerError
 
-    from tests.api.test_app import BOND_FUND, CAPM, FUND_PROFILES
+    from tests.api.conftest import BOND_FUND, CAPM, FUND_PROFILES
 
     def fetch(ticker):
         raise FundTickerError(ticker)

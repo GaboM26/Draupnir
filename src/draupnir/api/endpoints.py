@@ -1,4 +1,4 @@
-"""JSON API under /api: the same pages as routes.py, as data for the frontend.
+"""JSON API under /api: what each page of the web UI (frontend/) shows, as data.
 
 Every answer is JSON. AnalysisError (unknown ticker, period not loaded, missing line item, no price) is
 {"error": message} with 404 (422 for a valuation's or an upload's input); a ticker that is a fund adds
@@ -11,7 +11,7 @@ Inside a page, a value that may be missing for a reason (today's price, the cons
 from dataclasses import replace
 
 from flask import Blueprint, Response, abort, current_app, request
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from draupnir.api import pages, serializers
 from draupnir.models.errors import AnalysisError, FundTickerError
@@ -41,13 +41,19 @@ api.register_error_handler(AnalysisError, analysis_error)
 
 @api.app_errorhandler(HTTPException)
 def http_error(exc: HTTPException):
-    """{"error"} for HTTP errors under /api (unknown path, wrong method, a crash: 500); other paths keep Flask's page.
-    An app-wide handler for one status code (routes.upload_too_large: 413) wins over this one and must check
-    is_api itself."""
+    """{"error"} for HTTP errors under /api (unknown path, wrong method, a crash: 500); other paths keep Flask's page."""
     if not is_api(request.path):
         return exc
     headers = [("Allow", ", ".join(exc.valid_methods))] if getattr(exc, "valid_methods", None) else []
     return {"error": exc.description if exc.code != 500 else "Internal server error."}, exc.code or 500, headers
+
+
+@api.app_errorhandler(RequestEntityTooLarge)
+def upload_too_large(exc: RequestEntityTooLarge):
+    """An upload over MAX_CONTENT_LENGTH (only the portfolio takes uploads)."""
+    if not is_api(request.path):
+        return exc
+    return error("The file is too large for a positions export (1 MB at most).", 413)
 
 
 def _reason(value):

@@ -296,5 +296,77 @@ export interface FundPage {
   profile_note: string | null;
   quote: Quote | Reason;
   premium: number | null;
-  capm: { beta: { raw: number; adjusted: number; months: number; market: string } } | Reason | null;
+  capm: { beta: Beta } | Reason | null;
+}
+
+export interface Beta {
+  raw: number;
+  adjusted: number;
+  months: number;
+  market: string;
+}
+
+export interface Position {
+  symbol: string | null; // null = cash
+  description: string;
+  quantity: number | null;
+  price: number | null;
+  value: number;
+  cost_basis: number | null;
+  is_cash: boolean;
+  gain: number | null;
+  gain_rate: number | null;
+}
+
+export interface PortfolioMetrics {
+  annual_return: number;
+  volatility: number;
+  sharpe: number | null;
+  sortino: number | null;
+  max_drawdown: number;
+  beta: Beta;
+  alpha: number | null;
+  treynor: number | null;
+  correlation: number;
+  tracking_error: number | null;
+  information_ratio: number | null;
+  var_95: number;
+  r_squared: number;
+}
+
+export interface PortfolioPage {
+  filename: string;
+  report: {
+    portfolio: {
+      positions: Position[];
+      as_of: string | null;
+      skipped: Position[]; // options and other contracts, left out of every measure
+      value: number;
+      cost_basis: number;
+      gain: number;
+      gain_rate: number | null;
+    };
+    holdings: {
+      position: Position;
+      weight: number;
+      is_fund: boolean;
+      beta: Beta | Reason | null; // null for cash
+      risk_share: number | null;
+    }[];
+    cash_weight: number;
+    herfindahl: number;
+    top_five_weight: number;
+    warnings: { level: "high" | "note"; text: string }[];
+    backtest: {
+      portfolio_metrics: PortfolioMetrics;
+      market_metrics: PortfolioMetrics;
+      months: number;
+      first: string;
+      last: string;
+      risk_free: number;
+      excluded: [symbol: string, why: string][];
+    } | null;
+    backtest_note: string;
+    effective_positions: number | null;
+  };
 }

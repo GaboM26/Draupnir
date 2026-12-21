@@ -254,12 +254,10 @@ src/draupnir/
     search.py            #   SearchHit
     portfolio.py         #   Position, Portfolio, Metrics, Holding, PortfolioWarning, PortfolioReport
   bot.py                 # Discord bot: chat commands over the same services; answers DRAUPNIR_DISCORD_USERS only
-  api/                   # localhost Flask UI + HTTP API: app factory (create_app) + blueprints
-    pages.py             #   what each page shows, gathered from the services (shared by routes and endpoints)
-    routes.py            #   HTML pages: parse request, call pages, render a template (replaced by frontend/, see below)
-    endpoints.py         #   JSON API under /api: the same pages as data; errors are {"error"} with a status
+  api/                   # localhost Flask JSON API behind frontend/: app factory (create_app) + blueprint
+    pages.py             #   what each page shows, gathered from the services
+    endpoints.py         #   JSON API under /api: the pages as data; errors are {"error"} with a status
     serializers.py       #   models -> JSON (fields + properties) / CSV
-    templates/, static/
   services/              # business logic. Receives data and clients as arguments.
     ingest.py            #   SEC companyfacts JSON -> company row + FinancialRows; to_quarterly. Pure.
     tag_map.csv          #   which SEC tags are loaded, on which statement, under which display name
@@ -308,10 +306,10 @@ To add or replace a valuation model: subclass `services.valuation.base.Valuation
 `default_params` and `calculate`, add an instance to `MODELS` in `services/valuation/__init__.py`;
 it gets a page at `/valuation/<name>` automatically.
 
-Frontend split (owner, 2026-12-13): the Jinja pages move to a Next.js app in `frontend/` (App Router, TypeScript,
-Tailwind; a few Vitest tests) over the JSON API in `api/endpoints.py`,
-page by page; the HTML routes, templates and cookies go once every page has moved. The Discord bot is unaffected.
-Still to move: the portfolio page, the data manual and compounding pages.
+Frontend split (owner, 2026-12-13): the web UI is a Next.js app in `frontend/` (App Router, TypeScript,
+Tailwind; a few Vitest tests) over the JSON API in `api/endpoints.py`. The old Flask/Jinja pages, their templates and
+cookies were removed on 2026-12-20 (owner) once every page had moved; Flask serves only `/api`. The Discord bot is unaffected.
+Site pages beside the analysis: `/portfolio` (upload, POST /api/portfolio), `/data-manual`, `/compounding` (footer links).
 Layout (owner, 2026-12-15): `/` = search plus the latest release notes (`lib/releases.ts`, add an entry per release);
 `/stock/<ticker>/<tool>` and `/fund/<ticker>/<tool>` = one sub-nav per kind, built from `lib/tools.ts` (a new analysis is an
 entry there plus its component in `[tool]/page.tsx`). `/api/search` = Yahoo's search held to what SEC lists (services/search.py).
@@ -331,7 +329,7 @@ an industry up to 20 SEC loads, with no rate limit or cache headers yet. Some er
 
 ```sh
 uv sync                    # install (Python >=3.11 managed by uv)
-uv run --env-file .env draupnir serve   # http://127.0.0.1:5000; companies are fetched on demand
+uv run --env-file .env draupnir serve   # JSON API on http://127.0.0.1:5000/api; companies are fetched on demand
 uv run --env-file .env draupnir discord # Discord bot (needs DRAUPNIR_DISCORD_TOKEN and _USERS; Message Content intent on)
 uv run --env-file .env draupnir all     # both in one process, sharing the company cache
 uv run pytest

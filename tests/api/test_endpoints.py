@@ -16,7 +16,7 @@ from draupnir.models.graham import ListingHistory
 from draupnir.models.ratios import READY, IndustryComparison
 from draupnir.models.search import STOCK, SearchHit
 from draupnir.services import storage
-from tests.api.test_app import CAPM, COMPANY, FINANCIALS, _ratios_app, client, fund_client  # noqa: F401 (fixtures)
+from tests.api.conftest import COMPANY, FINANCIALS, ratios_app
 
 
 @dataclass(frozen=True)
@@ -217,7 +217,7 @@ def test_search(client):
 
 def test_industry_medians_are_their_own_request():
     comparison = IndustryComparison(READY, "Widgets", ("DEF", "GHI", "JKL"), {"FCF yield": (0.05, 3)})
-    client = _ratios_app(comparison)
+    client = ratios_app(comparison)
     data = client.get("/api/industry?ticker=abc").get_json()
     assert data["state"] == "ready" and data["medians"] == {"FCF yield": [0.05, 3]}
     assert client.get("/api/ratios?ticker=abc").get_json()["report"]["industry"] is None
@@ -262,3 +262,135 @@ def test_financials_comparison_without_a_price():
 def test_projection_length_is_limited(client, query):
     answer = client.get(f"/api/valuation/dcf?ticker=abc&{query}")
     assert answer.status_code < 500 and "at most 50" in answer.get_json()["error"]
+
+
+def test_unknown_ratio_standard(client):
+    assert client.get("/api/ratios?ticker=abc&standard=lynch").status_code == 404
+
+
+def _with_annual_eps(rows=FINANCIALS):
+    annual = pd.DataFrame([{"stmt": s, "tag_renamed": n, "value": v, "fy": "2010", "fq": "FY",
+                            "qtrs": "0" if s == "BS" else "4", "data_date": "20101231"}
+                           for s, n, v in (("IS", "EPS (Diluted)", 2.0), ("BS", "Shares Outstanding", 10.0))])
+    return pd.concat([rows, annual]).reindex(columns=list(FINANCIAL_COLUMNS))
+
+
+def _summary_client():
+    names = {"ko": "COCA COLA CO", "pep": "PEPSICO INC", "kdp": "KEURIG DR PEPPER INC"}
+    app = create_app(storage.CompanyStore(lambda t: ({**COMPANY, "ticker": t, "name": names[t]}, _with_annual_eps())),
+                     price=lambda ticker, day: 50.0, quote=lambda t: (60.0, date(2026, 11, 30)),
+                     listing=lambda t: None, tickers=lambda: [],
+                     industry_companies=lambda t: ("Beverages", (("ko", 0.5), ("pep", 0.25), ("kdp", 0.1))))
+    return app.test_client()
+
+
+def test_financial_summary_sets_each_ticker_beside_its_related_company():
+    data = _summary_client().get("/api/financial_summary?tickers=ko").get_json()
+    assert [s["company_name"] for s in data["summaries"]] == ["COCA COLA CO", "PEPSICO INC"]
+    assert data["related_to"] == {"pep": "closest in size to KO in Beverages"}
+
+
+def test_financial_summary_compares_against_a_chosen_company():
+    data = _summary_client().get("/api/financial_summary?tickers=ko&compare=kdp").get_json()
+    assert [s["company_name"] for s in data["summaries"]] == ["COCA COLA CO", "KEURIG DR PEPPER INC"]   # replaces PEP
+    assert data["related_to"] == {"kdp": "chosen for comparison"}
+
+
+def test_consensus_on_statements_summary_and_ratios():
+    from draupnir.models.valuation import EpsConsensus
+
+    def consensus(ticker):
+        if ticker != "abc":
+            raise AnalysisError("Yahoo Finance has no analyst EPS estimates for ZZZ.")
+        return EpsConsensus(last_year_eps=4.0, next_year_eps=4.84, analysts=12, this_year_eps=4.4)
+
+    app = create_app(storage.CompanyStore(lambda t: (COMPANY, _with_annual_eps())), price=lambda t, d: 50.0,
+                     quote=lambda t: (60.0, date(2026, 11, 30)), listing=lambda t: ListingHistory(date(1990, 3, 1), {}),
+                     tickers=lambda: [], consensus=consensus)
+    client = app.test_client()
+    line = client.get("/api/statements?ticker=abc").get_json()["consensus"]
+    figures = {key: figure["value"] for key, figure in line["figures"].items()}
+    assert line["analysts"] == 12 and figures["eps_this_year"] == 4.4 and figures["eps_next_year"] == 4.84
+    assert figures["expected_growth"] == pytest.approx(0.1)                        # (4.84 / 4)^(1/2) - 1
+    assert figures["forward_pe"] == pytest.approx(60 / 4.84)
+    assert client.get("/api/statements?ticker=zzz").get_json()["consensus"] == {
+        "error": "Yahoo Finance has no analyst EPS estimates for ZZZ."}
+    assert client.get("/api/ratios?ticker=abc").get_json()["consensus"]["analysts"] == 12
+    summary = client.get("/api/financial_summary?tickers=abc").get_json()
+    growth = next(i for i, row in enumerate(summary["rows"]) if row["label"] == "Expected EPS growth")
+    assert summary["summaries"][0]["figures"][growth]["value"] == pytest.approx(0.1)
+
+
+def test_beta_on_ratios_and_capm_discount_in_dcf():
+    from draupnir.models.valuation import Beta, CapmInputs
+    days = []
+
+    def capm(ticker, day):
+        days.append(day)
+        return CapmInputs(Beta(1.3, 1.2, 60, date(2005, 7, 31), day, "SPY"), 0.04, day)
+
+    app = create_app(storage.CompanyStore(lambda t: (COMPANY, FINANCIALS)), price=lambda ticker, day: 50.0,
+                     quote=lambda t: (60.0, date(2026, 11, 30)), listing=lambda t: None, tickers=lambda: [], capm=capm)
+    client = app.test_client()
+    report = client.get("/api/ratios?ticker=abc").get_json()["report"]
+    ratios = {r["name"]: r["value"] for group in report["groups"] for r in group["ratios"]}
+    assert ratios["Adjusted beta"] == 1.2 and ratios["Cost of equity (CAPM)"] == pytest.approx(0.1)   # 0.04 + 1.2 x 0.05
+    steps = client.get("/api/valuation/dcf?ticker=abc").get_json()["result"]["steps"]
+    assert "Beta (adjusted)" in [s["label"] for s in steps]
+    assert any(s["formula"].endswith("CAPM cost of equity") for s in steps)
+    assert days == [date(2026, 11, 30), date(2010, 6, 30)]     # ratios: today; DCF: the period end
+
+
+def test_valuation_warnings(client):
+    warnings = client.get("/api/valuation/dcf?ticker=abc").get_json()["result"]["warnings"]
+    assert any("Cost of equity assumed at 9%" in warning for warning in warnings)
+
+
+def test_graham_growth_formula():
+    from tests.services.test_graham import AAA, _company
+
+    app = create_app(storage.CompanyStore(lambda ticker: (COMPANY, _company())), price=lambda ticker, day: 50.0,
+                     quote=lambda ticker: (30.0, date(2026, 12, 2)), listing=lambda ticker: ListingHistory(date(1990, 3, 1), {}),
+                     tickers=lambda: [], aaa_yield=AAA)
+    growth = app.test_client().get("/api/graham?ticker=abc").get_json()["rating"]["growth_value"]
+    assert growth["value"] == pytest.approx(77.48, abs=0.005) and growth["verdict"] == "Undervalued by 158.27%."
+
+
+def test_graham_ratios_use_the_warrant_adjusted_price():
+    # 2 warrants at $5 = $10 over 10 shares: $1 a share on top of the $60 quote.
+    warrants = pd.DataFrame([{"stmt": "BS", "tag_renamed": "Warrants Outstanding", "value": 2.0, "fy": "2010",
+                              "fq": "Q2", "qtrs": "0", "data_date": "20100630"}])
+    rows = pd.concat([FINANCIALS, warrants]).reindex(columns=list(FINANCIAL_COLUMNS))
+    app = create_app(storage.CompanyStore(lambda t: (COMPANY, rows)), price=lambda ticker, day: 50.0,
+                     quote=lambda t: (60.0, date(2026, 11, 30)), listing=lambda t: None, tickers=lambda: [],
+                     warrant_price=lambda t: ("ABCW", 5.0, date(2026, 11, 30)))
+    client = app.test_client()
+    graham_view = client.get("/api/ratios?ticker=abc&standard=graham").get_json()["report"]["warrants"]
+    assert graham_view["adjusted_price"] == pytest.approx(61.0) and "ABCW" in graham_view["source"]
+    assert client.get("/api/ratios?ticker=abc").get_json()["report"]["warrants"] is None
+
+
+def test_portfolio_leaves_out_options_and_unpriced_holdings():
+    from tests.services.test_portfolio import EXPORT, _closes
+
+    from draupnir.services import portfolio
+
+    def closes(symbol, start, end):
+        if symbol == "BRK.B":
+            raise AnalysisError("Yahoo Finance has no prices for BRK.B")
+        return _closes(symbol, start, end)
+
+    app = create_app(storage.CompanyStore(lambda t: (COMPANY, FINANCIALS)), price=lambda t, d: 1.0,
+                     quote=lambda t: (1.0, date(2025, 12, 31)), listing=lambda t: None,
+                     tickers=lambda: [{"ticker": "aaa", "name": "AAA"}, {"ticker": "brk-b", "name": "BERKSHIRE"}],
+                     portfolio=lambda held, day: portfolio.analyze(held, date(2025, 12, 31), closes))
+    export = EXPORT.replace(
+        "X2,IRA,Pending", "X2,IRA, -AAA270115C300,AAA JAN 15 2027 $300 CALL,1,$5.00,,$500.00,,,,,,$400.00,,Cash,\nX2,IRA,Pending")
+    page = app.test_client().post("/api/portfolio", data={"positions": (io.BytesIO(export.encode()), "p.csv")},
+                                  content_type="multipart/form-data")
+    report = page.get_json()["report"]
+    assert page.status_code == 200 and report["portfolio"]["as_of"] == "2026-12-06"
+    assert [p["symbol"] for p in report["portfolio"]["skipped"]] == ["-AAA270115C300"]
+    assert "BRK.B" in [h["position"]["symbol"] for h in report["holdings"]]
+    assert [symbol for symbol, _ in report["backtest"]["excluded"]] == ["BRK.B"]
+    assert any("AAA is" in w["text"] for w in report["warnings"])

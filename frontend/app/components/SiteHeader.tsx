@@ -6,6 +6,7 @@ import SearchBox from "./SearchBox";
 const NAV = [
   { label: "Home", href: "/" },
   { label: "Companies", href: "/tickers" },
+  { label: "Portfolio", href: "/portfolio" },
   { label: "Release notes", href: "/releases" },
 ];
 

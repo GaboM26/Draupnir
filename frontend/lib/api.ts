@@ -23,7 +23,15 @@ export function apiUrl(path: string, query: Record<string, string | undefined> =
 
 /** GET an API page; an error answer ({error}, any status) throws ApiError with its message. */
 export async function getJson<T>(path: string, query: Record<string, string | undefined> = {}): Promise<T> {
-  const response = await fetch(apiUrl(path, query));
+  return answer<T>(await fetch(apiUrl(path, query)));
+}
+
+/** POST a form (e.g. a file upload) to the API; errors as getJson. */
+export async function postForm<T>(path: string, form: FormData): Promise<T> {
+  return answer<T>(await fetch(apiUrl(path), { method: "POST", body: form }));
+}
+
+async function answer<T>(response: Response): Promise<T> {
   let body: unknown = null;
   try {
     body = await response.json();

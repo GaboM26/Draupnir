@@ -1,5 +1,4 @@
-"""What each page shows, gathered from the services: shared by the HTML pages (routes.py) and the JSON API
-(endpoints.py). Each function needs a Flask app context (the services wired in by create_app) and raises
+"""What each page of the JSON API (endpoints.py) shows, gathered from the services. Each function needs a Flask app context (the services wired in by create_app) and raises
 AnalysisError when there is no answer to show."""
 
 from datetime import date
@@ -152,14 +151,6 @@ def ratios(ticker: str, standard: str) -> dict:
                                     current_app.config["DRAUPNIR_WARRANT_PRICE"], capm(ticker, day),
                                     data.company.get("sector"))
     return {"company": data.company, "report": report, "consensus": consensus_line(ticker)}
-
-
-def with_industry(page: dict, ticker: str) -> dict:
-    """A `ratios` page with the industry medians as they stand now: still loading on an industry's first use."""
-    medians = current_app.config["DRAUPNIR_INDUSTRY"]
-    if medians is None:
-        return page
-    return page | {"report": ratios_service.with_industry(page["report"], medians.lookup(ticker))}
 
 
 def industry(ticker: str) -> IndustryComparison:

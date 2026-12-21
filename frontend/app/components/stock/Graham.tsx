@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { dollars, number } from "@/lib/format";
+import { dollars, number, signed } from "@/lib/format";
 import { withParam } from "@/lib/params";
 import type { Criterion, GrahamCategory, GrahamPage, MarginOfSafety, Outcome } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
@@ -14,7 +14,6 @@ import { WarrantFacts } from "./WarrantFacts";
 const TONES: Record<Outcome, Tone> = { Pass: "pass", Fail: "fail", "Not enough data": "neutral", "Not applicable": "neutral" };
 const OutcomeBadge = ({ outcome }: { outcome: Outcome }) => <Badge tone={TONES[outcome]}>{outcome}</Badge>;
 
-const signed = (value: number, digits: number) => `${value >= 0 ? "+" : ""}${number(value, digits)}`;
 
 export default function Graham() {
   const { ticker } = useStock();

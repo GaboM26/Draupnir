@@ -175,3 +175,46 @@ def test_value_at_risk_is_not_negative():
 def test_short_position_gain_is_proceeds_less_cost_to_buy_back():
     short = portfolio.Position("AAA", "AAA CORP", -12, 352.27, -4227.24, 4269.08)
     assert short.is_short and short.gain == pytest.approx(41.84) and short.gain_rate == pytest.approx(41.84 / 4269.08)
+
+
+def test_breakdown_by_sector_with_industries_funds_cash_and_unclassified():
+    from draupnir.models.portfolio import Classification, Holding, Position
+
+    def held(symbol, weight, fund=False):
+        position = Position(symbol, symbol or "cash", 1.0 if symbol else None, None, weight * 100, None)
+        return Holding(position, weight, fund, None, None)
+
+    classes = {"AAPL": Classification("Information Technology", "ELECTRONIC COMPUTERS"),
+               "MSFT": Classification("Information Technology", "SERVICES-PREPACKAGED SOFTWARE"),
+               "KO": Classification("Consumer Staples", "BOTTLED & CANNED SOFT DRINKS"),
+               "XYZ": Classification(None, "BLANK CHECKS")}
+
+    def classify(symbol):
+        if symbol not in classes:
+            raise AnalysisError(f"{symbol} is not in SEC's ticker list.")
+        return classes[symbol]
+
+    def fund_sectors(symbol):
+        weights = {"SPY": (("Information Technology", 0.6), ("Consumer Staples", 0.2)), "VEU": ()}
+        if symbol not in weights:
+            raise AnalysisError("no profile")
+        return weights[symbol]
+
+    holdings = [held("AAPL", 0.2), held("MSFT", 0.1), held("KO", 0.1), held("XYZ", 0.05), held("ZZZ", 0.05),
+                held("SPY", 0.3, fund=True), held("VEU", 0.1, fund=True), held(None, 0.1)]
+    result = portfolio.breakdown(holdings, classify, fund_sectors)
+
+    weights = {s.name: s.weight for s in result.sectors}
+    assert weights == pytest.approx({"Information Technology": 0.2 + 0.1 + 0.3 * 0.75, "Consumer Staples": 0.1 + 0.3 * 0.25,
+                                     "Unclassified": 0.05 + 0.05 + 0.1, "Cash": 0.1})
+    assert [s.name for s in result.sectors][0] == "Information Technology"
+    tech = result.sectors[0]
+    assert [(p.name, p.holdings) for p in tech.industries] == [
+        ("ELECTRONIC COMPUTERS", (("AAPL", 0.2),)), ("SERVICES-PREPACKAGED SOFTWARE", (("MSFT", 0.1),))]
+    assert tech.funds == (("SPY", pytest.approx(0.225)),)                  # Yahoo's weights rescaled to sum to 1
+    unclassified = next(s for s in result.sectors if s.name == "Unclassified")
+    assert {p.name: p.holdings for p in unclassified.industries} == {
+        "BLANK CHECKS": (("XYZ", 0.05),), "No SEC industry": (("ZZZ", 0.05),)}
+    assert unclassified.funds == (("VEU", 0.1),)                           # a fund without sector weights
+    assert dict(result.market) == pytest.approx({"Information Technology": 0.75, "Consumer Staples": 0.25})
+    assert (result.stocks, result.funds, result.cash) == pytest.approx((0.5, 0.4, 0.1))

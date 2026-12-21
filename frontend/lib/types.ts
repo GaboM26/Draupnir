@@ -346,6 +346,28 @@ export interface PortfolioMetrics {
   r_squared: number | null;
 }
 
+/** A slice of a portfolio and its holdings, [symbol, weight of the portfolio], largest first. */
+export interface PortfolioPart {
+  name: string;
+  weight: number;
+  holdings: [symbol: string, weight: number][];
+}
+
+export interface PortfolioSector {
+  name: string;
+  weight: number;
+  industries: PortfolioPart[]; // its stocks by SEC industry
+  funds: [symbol: string, weight: number][]; // the funds' share in it
+}
+
+export interface PortfolioBreakdown {
+  sectors: PortfolioSector[]; // largest first, "Cash" and "Unclassified" among them
+  market: [sector: string, weight: number][]; // the S&P 500's (SPY's); empty when Yahoo has none
+  stocks: number;
+  funds: number;
+  cash: number;
+}
+
 export interface PortfolioPage {
   filename: string;
   report: {
@@ -379,6 +401,7 @@ export interface PortfolioPage {
       excluded: [symbol: string, why: string][];
     } | null;
     backtest_note: string;
+    breakdown: PortfolioBreakdown | null;
     effective_positions: number | null;
   };
 }

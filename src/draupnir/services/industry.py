@@ -13,6 +13,8 @@ A few companies are named one by one (_COMPANIES): payment networks and processo
 software, and GICS has counted them as Financials since March 2023.
 """
 
+from draupnir.models.portfolio import Classification
+
 ENERGY = "Energy"
 MATERIALS = "Materials"
 INDUSTRIALS = "Industrials"
@@ -117,3 +119,9 @@ def sector(sic: int | None, cik: int | None = None) -> str | None:
     if sic is None:
         return None
     return next((name for low, high, name in _RANGES if low <= sic <= high), None)
+
+
+def classification(submissions: dict) -> Classification:
+    """A company's sector and SEC industry title, from its SEC submissions record."""
+    sic = int(submissions["sic"]) if submissions.get("sic") else None
+    return Classification(sector(sic, int(submissions["cik"])), submissions.get("sicDescription") or None)

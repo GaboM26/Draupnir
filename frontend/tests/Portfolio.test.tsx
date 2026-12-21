@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import Calculator from "@/app/compounding/Calculator";
 import Portfolio from "@/app/portfolio/Portfolio";
@@ -35,6 +35,16 @@ const PAGE: PortfolioPage = {
       risk_free: 0.03, excluded: [["BRK.B", "no prices"]],
     },
     backtest_note: "",
+    breakdown: {
+      sectors: [
+        { name: "Information Technology", weight: 0.75, funds: [["SPY", 0.15]],
+          industries: [{ name: "ELECTRONIC COMPUTERS", weight: 0.6, holdings: [["AAA", 0.6]] }] },
+        { name: "Health Care", weight: 0.15, industries: [], funds: [["SPY", 0.15]] },
+        { name: "Cash", weight: 0.1, industries: [], funds: [] },
+      ],
+      market: [["Information Technology", 0.3], ["Health Care", 0.12]],
+      stocks: 0.6, funds: 0.3, cash: 0.1,
+    },
     effective_positions: 2,
   },
 };
@@ -62,9 +72,39 @@ describe("Portfolio", () => {
     expect(screen.getByRole("link", { name: "SPY" }).getAttribute("href")).toBe("/fund/spy/overview");
     expect(screen.getByTitle("under 36 months").textContent).toBe("n/a");
     expect(screen.getByText("(not included)")).toBeTruthy();
+    expect(screen.getAllByText("$10,000.00")).toHaveLength(2); // the value and the total
+    fireEvent.click(screen.getByRole("button", { name: "Risk" }));
+    expect(screen.getByRole("button", { name: "Risk" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByText("BRK.B: no prices", { exact: false })).toBeTruthy();
     expect(screen.getByText("Sharpe ratio")).toBeTruthy();
-    expect(screen.getAllByText("$10,000.00")).toHaveLength(2); // the value and the total
+  });
+
+  it("breaks the portfolio down by sector beside the S&P 500, and a sector by industry", async () => {
+    upload(200, PAGE);
+    fireEvent.click(await screen.findByRole("button", { name: "Breakdown" }));
+    const row = (name: string) => Array.from(screen.getByRole("rowheader", { name }).closest("tr")!.cells).map((c) => c.textContent);
+    expect(row("Information Technology")).toEqual(["Information Technology", "75.0%", "30.0%", "+45.0%"]);
+    expect(row("Cash")).toEqual(["Cash", "10.0%", "", ""]);
+    expect(screen.queryByRole("button", { name: "Cash" })).toBeNull(); // nothing inside cash to open
+    expect(screen.getAllByRole("button", { name: /^Health Care/ })).toHaveLength(2); // its slice and its row
+
+    fireEvent.click(screen.getByRole("button", { name: "Information Technology 75.0%" })); // the slice
+    expect(screen.getByRole("heading", { name: /Information Technology/ }).textContent).toContain("75.0% of the portfolio");
+    expect(row("ELECTRONIC COMPUTERS")).toEqual(["ELECTRONIC COMPUTERS", "60.0%", "AAA 60.0%"]);
+    expect(row("Through funds")).toEqual(["Through funds", "15.0%", "SPY 15.0%"]);
+    fireEvent.click(screen.getByRole("button", { name: "Back to sectors" }));
+    expect(screen.getByRole("heading", { name: "By sector" })).toBeTruthy();
+  });
+
+  it("folds the slices past the seventh into Other, still listing every sector", async () => {
+    const sectors = Array.from({ length: 9 }, (_, i) => ({ name: `Sector ${i + 1}`, weight: (10 - i) / 54, industries: [], funds: [["SPY", 0.1]] as [string, number][] }));
+    upload(200, { ...PAGE, report: { ...PAGE.report, breakdown: { ...PAGE.report.breakdown!, sectors, market: [] } } });
+    fireEvent.click(await screen.findByRole("button", { name: "Breakdown" }));
+    const pie = screen.getByRole("group", { name: "Portfolio by sector" });
+    expect(pie.querySelectorAll("path")).toHaveLength(8);
+    expect(within(pie).getByRole("img", { name: /^Other/ }).getAttribute("aria-label")).toBe("Other 9.3%"); // (2 + 3) / 54, not a button
+    expect(screen.getAllByRole("rowheader")).toHaveLength(9);
+    expect(screen.getByText("Yahoo has no S&P 500 sector weights to compare.", { exact: false })).toBeTruthy();
   });
 
   it("says why an export was refused", async () => {

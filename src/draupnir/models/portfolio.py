@@ -101,6 +101,42 @@ class Holding:
 
 
 @dataclass(frozen=True)
+class Classification:
+    """Where a stock sits: its GICS-style sector and SEC's industry title, None where SEC gives none."""
+
+    sector: str | None
+    industry: str | None
+
+
+@dataclass(frozen=True)
+class Part:
+    """A slice of the portfolio and the holdings in it, (symbol, weight of the portfolio), largest first."""
+
+    name: str
+    weight: float
+    holdings: tuple[tuple[str, float], ...]
+
+
+@dataclass(frozen=True)
+class Sector:
+    """A sector's slice: its stocks by SEC industry, and the funds' share in it (Yahoo's sector weights)."""
+
+    name: str
+    weight: float
+    industries: tuple[Part, ...]            # largest first
+    funds: tuple[tuple[str, float], ...]    # (fund, weight of the portfolio), largest first
+
+
+@dataclass(frozen=True)
+class Breakdown:
+    sectors: tuple[Sector, ...]             # largest first, cash and unclassified holdings among them
+    market: tuple[tuple[str, float], ...]   # the S&P 500's (SPY's) sector weights; empty when Yahoo has none
+    stocks: float                           # weights of single stocks, funds and cash
+    funds: float
+    cash: float
+
+
+@dataclass(frozen=True)
 class PortfolioWarning:
     level: str      # "high" or "note"
     text: str
@@ -129,6 +165,7 @@ class PortfolioReport:
     warnings: tuple[PortfolioWarning, ...]
     backtest: Backtest | None           # None when it cannot be run: see backtest_note
     backtest_note: str = ""
+    breakdown: Breakdown | None = None
 
     @property
     def effective_positions(self) -> float | None:

@@ -6,6 +6,14 @@ import { amount, dollars, number, share } from "@/lib/format";
 import { securityHref } from "@/lib/tools";
 import type { PortfolioPage, Position } from "@/lib/types";
 import Facts, { Fact } from "../components/Facts";
+import Breakdown from "./Breakdown";
+
+const TABS = [
+  ["holdings", "Holdings"],
+  ["breakdown", "Breakdown"],
+  ["risk", "Risk"],
+] as const;
+type Tab = (typeof TABS)[number][0];
 
 type State =
   | { status: "idle" }
@@ -61,13 +69,37 @@ export default function Portfolio() {
 }
 
 function Report({ page: { filename, report } }: { page: PortfolioPage }) {
+  const [tab, setTab] = useState<Tab>("holdings");
+  return (
+    <>
+      <h2>{filename}</h2>
+      <nav className="switch" aria-label="Portfolio views">
+        {TABS.map(([key, name]) => (
+          <button key={key} type="button" aria-pressed={tab === key} onClick={() => setTab(key)}>
+            {name}
+          </button>
+        ))}
+      </nav>
+      {tab === "holdings" && <Holdings report={report} />}
+      {tab === "breakdown" &&
+        (report.breakdown ? <Breakdown breakdown={report.breakdown} /> : <p>No sector breakdown on this server.</p>)}
+      {tab === "risk" &&
+        (report.backtest === null ? (
+          <p>Not available: {report.backtest_note}</p>
+        ) : (
+          <Backtest backtest={report.backtest} value={report.portfolio.value} />
+        ))}
+    </>
+  );
+}
+
+function Holdings({ report }: { report: PortfolioPage["report"] }) {
   const { portfolio, backtest } = report;
   const skipped = portfolio.skipped.length > 0;
   const securities = report.holdings.filter((h) => !h.position.is_cash).length;
   const riskTotal = report.holdings.reduce((sum, h) => sum + (h.risk_share ?? 0), 0);
   return (
     <>
-      <h2>{filename}</h2>
       {report.warnings.length > 0 && (
         <div className="message" role="alert">
           <strong>Concentration:</strong>
@@ -188,13 +220,6 @@ function Report({ page: { filename, report } }: { page: PortfolioPage }) {
         portfolio&apos;s variance); a share well above the weight means the position moves the portfolio more than its size
         suggests.
       </p>
-
-      <h3>Risk measures (backtest)</h3>
-      {backtest === null ? (
-        <p>Not available: {report.backtest_note}</p>
-      ) : (
-        <Backtest backtest={backtest} value={portfolio.value} />
-      )}
     </>
   );
 }

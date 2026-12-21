@@ -34,3 +34,10 @@ def test_payment_companies_are_financials():
     assert industry.sector(7389, 1403161) == "Financials"          # Visa, filed under it
     assert industry.sector(7372, 1512673) == "Financials"          # Block, filed under software
     assert industry.sector(7389, 1) == "Industrials"
+
+
+def test_classification_from_sec_submissions():
+    found = industry.classification({"cik": "320193", "sic": "3571", "sicDescription": "ELECTRONIC COMPUTERS"})
+    assert (found.sector, found.industry) == ("Information Technology", "ELECTRONIC COMPUTERS")
+    assert industry.classification({"cik": "1", "sic": "", "sicDescription": ""}) == type(found)(None, None)
+    assert industry.classification({"cik": "1403161", "sic": "7389"}).sector == "Financials"     # Visa, by CIK

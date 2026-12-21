@@ -244,7 +244,7 @@ function Backtest({ backtest: b, value }: { backtest: BacktestData; value: numbe
     ["Information ratio", num(p.information_ratio), "n/a", "Return over the market per unit of tracking error. Above 0.5 is good for an active manager."],
     ["Maximum drawdown", share(p.max_drawdown), share(m.max_drawdown), "Largest fall from a month-end peak in the window."],
     ["Value at risk (95%, monthly)", share(p.var_95), share(m.var_95),
-      `In one month out of twenty, the loss was at least this (historical, from the window's months); on ${usd(value)}, ${usd(p.var_95 * value)}.`],
+      `In one month out of twenty, the loss was at least this (historical, from the window's months); on ${usd(value)}, ${usd(p.var_95 === null ? null : p.var_95 * value)}.`],
   ];
   return (
     <>

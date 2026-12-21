@@ -18,8 +18,8 @@ export default function DataManual() {
         <dt>Line items</dt>
         <dd>
           Each line is one XBRL tag under a readable name. Only the tags Draupnir maps are shown, so a statement lists the
-          lines the models and ratios use, not every line of the filing. Hover over a line to see the label the company
-          itself used.
+          lines the models and ratios use, not every line of the filing. Hover over a line to see the XBRL tag&apos;s
+          standard label.
         </dd>
         <dt>Units</dt>
         <dd>Amounts and share counts in millions; per-share figures in dollars.</dd>

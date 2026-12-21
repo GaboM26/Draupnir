@@ -318,20 +318,21 @@ export interface Position {
   gain_rate: number | null;
 }
 
+// Annual fractions unless the name says monthly; null where the window does not define one (to_json sends NaN as null).
 export interface PortfolioMetrics {
-  annual_return: number;
-  volatility: number;
+  annual_return: number | null;
+  volatility: number | null;
   sharpe: number | null;
   sortino: number | null;
-  max_drawdown: number;
+  max_drawdown: number | null;
   beta: Beta;
   alpha: number | null;
   treynor: number | null;
-  correlation: number;
+  correlation: number | null;
   tracking_error: number | null;
   information_ratio: number | null;
-  var_95: number;
-  r_squared: number;
+  var_95: number | null;
+  r_squared: number | null;
 }
 
 export interface PortfolioPage {

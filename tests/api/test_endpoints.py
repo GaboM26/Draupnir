@@ -394,3 +394,30 @@ def test_portfolio_leaves_out_options_and_unpriced_holdings():
     assert "BRK.B" in [h["position"]["symbol"] for h in report["holdings"]]
     assert [symbol for symbol, _ in report["backtest"]["excluded"]] == ["BRK.B"]
     assert any("AAA is" in w["text"] for w in report["warnings"])
+
+
+def test_graham_target_when_the_warrants_alone_are_worth_more():
+    from tests.services.test_graham import AAA, _company, _listed, _with_warrants
+
+    app = create_app(storage.CompanyStore(lambda ticker: (COMPANY, _with_warrants(_company()))),
+                     price=lambda ticker, day: 50.0, quote=lambda ticker: (24.5, date(2026, 12, 2)),
+                     listing=lambda ticker: ListingHistory(date(1990, 3, 1), {}), tickers=lambda: [], aaa_yield=AAA,
+                     warrant_price=_listed(50.0))                                 # $47.00 of warrants per share
+    rating = app.test_client().get("/api/graham?ticker=abc").get_json()["rating"]
+    assert rating["margin_of_safety"]["target_price"] == pytest.approx(39.0)
+    assert rating["target_quoted_price"] is None                                   # no quoted price leaves the margin
+
+
+def test_bond_fund_figures(fund_client):
+    data = fund_client.get("/api/fund?ticker=bond").get_json()
+    bond = data["bond"]
+    assert bond["duration"] == pytest.approx(5.0) and bond["priced_weight"] == pytest.approx(0.98)
+    assert "3-5 years" in [name for name, _ in bond["maturities"]]
+    assert "US Treasury" in [name for name, _ in bond["issuers"]]
+    assert data["profile"]["credit_quality"] == [["AAA", 0.6], ["BBB", 0.4]]
+
+
+def test_unsupported_fund_keeps_price_costs_and_beta(fund_client):
+    data = fund_client.get("/api/fund?ticker=gld").get_json()
+    assert data["kind"] == "other" and data["quote"]["price"] == 101.0
+    assert data["profile"]["expense_ratio"] == 0.004 and data["capm"]["beta"]["raw"] == 0.12

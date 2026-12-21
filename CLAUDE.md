@@ -186,8 +186,6 @@ not warned about; a look-through of their holdings is deferred (owner, 2026-12-1
 
 - Git: public GitHub repo `GaboM26/Draupnir` since 2026-11-25. Until a license is chosen, all rights reserved.
 - License for the public repo.
-- Whether to delete the local `data/` folder (~1.1 GB of unused quarterly downloads and old databases;
-  gitignored, nothing reads it any more).
 
 ### Graham rating (services/graham.py)
 
@@ -291,7 +289,7 @@ frontend/                # Next.js web UI (App Router, TypeScript, Tailwind) ove
   app/                   #   pages (`<route>/page.tsx`), components/, styles/globals.css
   lib/                   #   api.ts (fetch + ApiError), useApi.ts, types.ts (API shapes), format.ts, tools.ts (sub-navs), releases.ts
   tests/                 #   Vitest
-  next.config.ts         #   proxies /api/* to DRAUPNIR_API_URL (default http://127.0.0.1:5000): no CORS
+  next.config.ts         #   proxies /api/* to DRAUPNIR_API_URL (default http://127.0.0.1:5001): no CORS
 ```
 
 When a module in `services/` grows too large, turn it into a subpackage (as `valuation/` is).
@@ -330,11 +328,11 @@ an industry up to 20 SEC loads, with no rate limit or cache headers yet. Some er
 
 ```sh
 uv sync                    # install (Python >=3.11 managed by uv)
-uv run --env-file .env draupnir serve   # JSON API on http://127.0.0.1:5000/api; companies are fetched on demand
+uv run --env-file .env draupnir serve   # JSON API on http://127.0.0.1:5001/api; companies are fetched on demand
 uv run --env-file .env draupnir discord # Discord bot (needs DRAUPNIR_DISCORD_TOKEN and _USERS; Message Content intent on)
 uv run --env-file .env draupnir all     # both in one process, sharing the company cache
 uv run pytest
-cd frontend && npm install && npm run dev   # http://localhost:3000, over `draupnir serve`
+cd frontend && npm install && npm run dev   # web UI on http://localhost:5000 (the old UI's address), over `draupnir serve`
 cd frontend && npm test && npm run lint && npm run build
 ```
 

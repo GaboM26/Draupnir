@@ -8,6 +8,15 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    date: "2026-12-20",
+    title: "One web app",
+    notes: [
+      "The portfolio page moves to the new site: upload a Fidelity positions export from Portfolio at the top of every page.",
+      "The data manual and the compounding calculator are linked at the foot of every page; the data manual now describes where the figures come from today.",
+      "The old pages are retired: the whole site is now this one.",
+    ],
+  },
+  {
     date: "2026-12-15",
     title: "A new home for the analysis",
     notes: [

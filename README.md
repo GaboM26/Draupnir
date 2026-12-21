@@ -1,7 +1,7 @@
 # Draupnir
 
 Fundamental stock analysis on SEC EDGAR data: financial statements, DCF and P/E valuations,
-a Graham rating and key ratios with benchmarks. Served through a localhost web UI and a Discord bot.
+a Graham rating and key ratios with benchmarks. Served through a localhost web UI (a Next.js app over a JSON API) and a Discord bot.
 
 ## Starting the stack
 
@@ -24,14 +24,15 @@ disk: each company is fetched from SEC (and prices from Yahoo) on first use and 
    uv sync
    ```
 
-3. **Run the web UI.**
+3. **Run the web UI.** Start the JSON API, then the web UI in a second terminal (needs Node.js):
 
    ```sh
-   uv run --env-file .env draupnir serve
+   uv run --env-file .env draupnir serve        # JSON API on http://127.0.0.1:5000/api
+   cd frontend && npm install && npm run dev    # web UI on http://localhost:3000
    ```
 
-   Open http://127.0.0.1:5000 and enter any ticker. The first page for a company takes a few seconds
-   while SEC is fetched; restarting the server clears the in-memory cache.
+   Open http://localhost:3000 and search for any ticker. The first page for a company takes a few seconds
+   while SEC is fetched; restarting the API clears the in-memory cache.
 
 4. **Run the Discord bot** (optional, in a second terminal).
 
@@ -49,7 +50,7 @@ disk: each company is fetched from SEC (and prices from Yahoo) on first use and 
 5. **Or run both with one command.**
 
    ```sh
-   uv run --env-file .env draupnir all          # web UI on :5000 + Discord bot; --port to change
+   uv run --env-file .env draupnir all          # JSON API on :5000 + Discord bot; --port to change
    ```
 
    Both share one in-memory cache, so a company loaded on the web is instant in Discord and vice

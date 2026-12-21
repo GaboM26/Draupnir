@@ -233,7 +233,7 @@ def _discord(args: argparse.Namespace) -> int:
 
 
 def _all(args: argparse.Namespace) -> int:
-    """Web UI on a background thread, Discord bot on the main thread, sharing one company store and
+    """JSON API on a background thread, Discord bot on the main thread, sharing one company store and
     one set of industry medians."""
     settings = load_settings()
     token, users = settings.require_discord()   # fail before starting anything
@@ -249,7 +249,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="draupnir", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    serve = commands.add_parser("serve", help="run the localhost web UI")
+    serve = commands.add_parser("serve", help="run the JSON API on localhost (the web UI in frontend/ runs over it)")
     serve.add_argument("--port", type=int, default=5000)
     serve.add_argument("--debug", action="store_true")
     serve.set_defaults(handler=_serve)
@@ -257,7 +257,7 @@ def build_parser() -> argparse.ArgumentParser:
     discord = commands.add_parser("discord", help="run the Discord bot (!summary, !compare, !dcf, !pe, !ratios, !graham, !email, !help)")
     discord.set_defaults(handler=_discord)
 
-    both = commands.add_parser("all", help="run the web UI and the Discord bot together, sharing one cache")
+    both = commands.add_parser("all", help="run the JSON API and the Discord bot together, sharing one cache")
     both.add_argument("--port", type=int, default=5000)
     both.set_defaults(handler=_all)
 

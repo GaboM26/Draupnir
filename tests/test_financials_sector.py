@@ -10,7 +10,7 @@ from draupnir.clients import yahoo
 from draupnir.models.ratios import USD_MILLIONS, Ratio
 from draupnir.services import storage
 
-from tests.api.test_app import COMPANY
+from tests.api.conftest import COMPANY
 from tests.services.test_ratios import BALANCE, PER_QUARTER, financials
 from tests.test_bot import text
 
@@ -27,13 +27,14 @@ def web():
                       listing=lambda t: None, tickers=lambda: []).test_client()
 
 
-def test_web_page_and_api(web):
-    page = web.get("/ratios?ticker=abc").data.decode()
-    assert "<h3>Financials</h3>" in page and "-$1,338 m" in page and "4.00%" in page and "-1.34%" in page
+def test_api(web):
     groups = web.get("/api/ratios?ticker=abc").get_json()["report"]["groups"]
     group = next(g for g in groups if g["name"] == "Financials")
     assert [(r["name"], r["kind"]) for r in group["ratios"]] == [
         ("Leverage", "x"), ("ROA", "%2"), ("ROE", "%"), ("Loan loss provision", "$m"), ("Provision / loans", "%2")]
+    values = {r["name"]: r["value"] for r in group["ratios"]}
+    assert values["Loan loss provision"] == pytest.approx(-1_338e6, rel=1e-3)
+    assert values["ROA"] == pytest.approx(0.04) and values["Provision / loans"] == pytest.approx(-0.0134, rel=1e-2)
 
 
 def test_bot():

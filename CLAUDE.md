@@ -83,7 +83,7 @@ Yahoo's split-adjusted prices (PRICE-SPLIT fixed 2026-12-01). A value missing fr
 taken from a later filing's comparative for the same period (fills e.g. NEE's FY2016 EPS, tagged only
 per co-registrant).
 
-Ratios page (`/ratios`, bot `!ratios TICKER [graham]`): every ratio beside a benchmark and what the
+Ratios page (`/stock/<t>/ratios`, bot `!ratios TICKER [graham]`): every ratio beside a benchmark and what the
 literature says. Modern benchmarks by default; the "Graham evaluation" button switches to Graham's own
 thresholds (owner, 2026-12-01: "let's not make everything Graham-centric"). Every page shows the
 company's sector (GICS names, our own SIC-range map in services/industry.py; approximate) and SEC's
@@ -109,10 +109,10 @@ many stocks via SEC's frames API, as the first filter.
 ETFs (owner, 2026-12-07): value a fund as the sum of its holdings; stock ETFs first, bond ETFs later
 (yield/duration from N-PORT bonds), international = coverage only; no DCF for ETFs (Bogle expected return
 instead); losses are included in aggregate earnings (index method). Later: a separate screens page (stock
-screens and ETF screens). **Phase 1 landed** (fund page `/fund`, `!summary` fund card): a ticker is a fund
+screens and ETF screens). **Phase 1 landed** (fund pages `/fund/<t>/<tool>`, `!summary` fund card): a ticker is a fund
 when SEC's fund list (`company_tickers_mf.json`: trust CIK + series) has it, or when its registrant files
-N-PORT and no 10-K/10-Q (unit trusts SPY, DIA); company pages answer `FundTickerError` and the index
-redirects to `/fund`. Holdings come from the latest NPORT-P (browse-edgar by series id; unit trusts from
+N-PORT and no 10-K/10-Q (unit trusts SPY, DIA); the API answers `FundTickerError` (`fund_ticker`)
+and the stock pages send the user to the fund pages. Holdings come from the latest NPORT-P (browse-edgar by series id; unit trusts from
 their submissions), parsed by services/nport.py (full list with CUSIP/ISIN, shares, valUSD, pctVal,
 assetCat; no ticker; ~2 months behind); Yahoo `funds_data`/`info` gives category, expense ratio, turnover,
 assets, NAV, yield, sector weights (clients/yahoo.fund_profile). Funds have their own store (storage.Store).
@@ -130,7 +130,7 @@ splits); the reliable route is each holding through the company pipeline in the 
 **Bond funds and unsupported funds (owner, 2026-12-09):** services/fund.kind sorts a fund into stock, bond or
 other: other when Yahoo's category is commodities, digital assets, "Trading--" (leveraged/inverse) or allocation,
 or when it has no N-PORT (commodity and crypto trusts: GLD, IBIT file 10-Ks under SIC 6221 and Yahoo calls them
-ETFs; company pages send them to `/fund`); else stock or bond by which is most of net assets (Treasury bills filed
+ETFs; stock pages send them to the fund pages); else stock or bond by which is most of net assets (Treasury bills filed
 as short-term vehicles count as debt by their maturity). Bond funds (services/bonds.py, from N-PORT debtSec):
 yield to maturity bond by bond from value / principal plus accrued interest, held to stated maturity, no calls,
 mortgage/asset-backed pools left out (some filers report their original principal: BND's priced at 8-10%);
@@ -202,7 +202,7 @@ yield on earning power (average EPS of up to the last 10 fiscal years, at least 
 Moody's Aaa yield, the same bar for every company (owner chose Aaa over the company's own cost of debt);
 shown a year and x10 over ten years (Graham's 9% vs 4% -> 50% example), on the Graham page, `!graham` and
 `!summary`. The Graham page also shows the price that leaves Graham's example margin (5 points a year,
-~50% over ten years): earning power / (Aaa + 5%), with its P/E. The web page (only, owner) also offers the past 5 years' average EPS (`/graham?margin=past5`); a projection of
+~50% over ten years): earning power / (Aaa + 5%), with its P/E. The web page (only, owner) also offers the past 5 years' average EPS (`?margin=past5` on the Graham page); a projection of
 future earnings was tried and removed (owner: not wise on the Graham page). FRED's API needs a free key, `DRAUPNIR_FRED_API_KEY`; without it the page says so and shows no value
 (FRED's keyless CSV download refuses automated requests). Not implemented: NCAV grade, utility/financial
 substitute tests (flagged by SIC), an interest-rate adjustment of the Graham/Serenity Numbers. SEC structured data starts in 2009, so criterion 4 (20-year dividend record) uses Yahoo's
@@ -254,29 +254,27 @@ src/draupnir/
     search.py            #   SearchHit
     portfolio.py         #   Position, Portfolio, Metrics, Holding, PortfolioWarning, PortfolioReport
   bot.py                 # Discord bot: chat commands over the same services; answers DRAUPNIR_DISCORD_USERS only
-  api/                   # localhost Flask UI + HTTP API: app factory (create_app) + blueprints
-    pages.py             #   what each page shows, gathered from the services (shared by routes and endpoints)
-    routes.py            #   HTML pages: parse request, call pages, render a template (replaced by frontend/, see below)
-    endpoints.py         #   JSON API under /api: the same pages as data; errors are {"error"} with a status
+  api/                   # localhost Flask JSON API behind frontend/: app factory (create_app) + blueprint
+    pages.py             #   what each page shows, gathered from the services
+    endpoints.py         #   JSON API under /api: the pages as data; errors are {"error"} with a status
     serializers.py       #   models -> JSON (fields + properties) / CSV
-    templates/, static/
   services/              # business logic. Receives data and clients as arguments.
     ingest.py            #   SEC companyfacts JSON -> company row + FinancialRows; to_quarterly. Pure.
     tag_map.csv          #   which SEC tags are loaded, on which statement, under which display name
     storage.py           #   in-memory company and fund stores (fetch on demand, 12 h freshness, LRU); no disk
-    graham.py            #   Graham defensive/enterprising criteria and grade (pure; page /graham)
+    graham.py            #   Graham defensive/enterprising criteria and grade (pure; page /stock/<t>/graham)
     industry.py          #   SIC code -> GICS-style sector name (pure)
     share_classes.py     #   several classes of common stock: cover-page counts per class, ticker-class equivalents (pure)
     rendered_reports.py  #   SEC's rendered XBRL pages (R*.htm, FilingSummary.xml): rows, scales, segment sums (pure)
     market.py            #   beta vs SPY and the CAPM cost of equity (pure; prices come in as callables)
     nport.py             #   SEC Form N-PORT XML -> a fund's holdings (pure)
-    fund.py              #   a fund's holdings summarized: largest, asset mix, countries; stock/bond/other kind (pure; page /fund)
+    fund.py              #   a fund's holdings summarized: largest, asset mix, countries; stock/bond/other kind (pure; pages /fund/<t>/<tool>)
     bonds.py             #   a bond fund's yield to maturity, duration, maturities, issuers (pure)
     portfolio.py         #   positions export -> holdings, concentration warnings, Sharpe/beta/alpha... (pure; page /portfolio)
-    ratios.py            #   key ratios + market-wide benchmarks (Graham, practice) at today's price (pure; page /ratios, bot !ratios)
+    ratios.py            #   key ratios + market-wide benchmarks (Graham, practice) at today's price (pure; page /stock/<t>/ratios, bot !ratios)
     financials.py        #   whom a financial company is compared with, and on which measures (pure; /stock/<t>/financials)
     search.py            #   stocks and ETFs by ticker or name: Yahoo's matches held to SEC's lists (pure)
-    financial_summary.py #   Intelligent Investor ch. 18 comparison table, one column per ticker (pure; page /financial_summary)
+    financial_summary.py #   Intelligent Investor ch. 18 comparison table, one column per ticker (pure; page /stock/<t>/summary)
     valuation/           #   the valuation calculator. Pure: no DB, no network.
       base.py            #     ValuationModel ABC, PriceLookup, ConsensusLookup, consensus_growth
       dcf.py, pe.py      #     concrete models; register new ones in MODELS (valuation/__init__.py)
@@ -306,12 +304,13 @@ arguments, so they stay pure, testable, and portable (e.g. to a serverless funct
 
 To add or replace a valuation model: subclass `services.valuation.base.ValuationModel`, implement
 `default_params` and `calculate`, add an instance to `MODELS` in `services/valuation/__init__.py`;
-it gets a page at `/valuation/<name>` automatically.
+it gets an API page at `/api/valuation/<name>` automatically; for a web page, add it to `STOCK_TOOLS` in
+`frontend/lib/tools.ts` and give its component in `frontend/app/stock/[ticker]/[tool]/page.tsx`.
 
-Frontend split (owner, 2026-12-13): the Jinja pages move to a Next.js app in `frontend/` (App Router, TypeScript,
-Tailwind; a few Vitest tests) over the JSON API in `api/endpoints.py`,
-page by page; the HTML routes, templates and cookies go once every page has moved. The Discord bot is unaffected.
-Still to move: the portfolio page, the data manual and compounding pages.
+Frontend split (owner, 2026-12-13): the web UI is a Next.js app in `frontend/` (App Router, TypeScript,
+Tailwind; a few Vitest tests) over the JSON API in `api/endpoints.py`. The old Flask/Jinja pages, their templates and
+cookies were removed on 2026-12-20 (owner) once every page had moved; Flask serves only `/api`. The Discord bot is unaffected.
+Site pages beside the analysis: `/portfolio` (upload, POST /api/portfolio), `/data-manual`, `/compounding` (footer links).
 Layout (owner, 2026-12-15): `/` = search plus the latest release notes (`lib/releases.ts`, add an entry per release);
 `/stock/<ticker>/<tool>` and `/fund/<ticker>/<tool>` = one sub-nav per kind, built from `lib/tools.ts` (a new analysis is an
 entry there plus its component in `[tool]/page.tsx`). `/api/search` = Yahoo's search held to what SEC lists (services/search.py).
@@ -331,7 +330,7 @@ an industry up to 20 SEC loads, with no rate limit or cache headers yet. Some er
 
 ```sh
 uv sync                    # install (Python >=3.11 managed by uv)
-uv run --env-file .env draupnir serve   # http://127.0.0.1:5000; companies are fetched on demand
+uv run --env-file .env draupnir serve   # JSON API on http://127.0.0.1:5000/api; companies are fetched on demand
 uv run --env-file .env draupnir discord # Discord bot (needs DRAUPNIR_DISCORD_TOKEN and _USERS; Message Content intent on)
 uv run --env-file .env draupnir all     # both in one process, sharing the company cache
 uv run pytest

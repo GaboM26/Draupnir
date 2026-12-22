@@ -129,6 +129,12 @@ def test_payout_when_the_dividend_lines_change_over_the_record():
     assert "FY2021, FY2022, FY2023, FY2024, FY2025 (years with dividends paid filed)" in steps["Payout"].formula
 
 
+def test_payout_per_share_skips_a_year_without_eps():
+    steps = _steps(_value(_company(overrides={(2017, "EPS (Diluted)"): None}), years=2))
+    assert steps["Payout"].value == 0.5                    # 9.0 / 18.0 per share, FY2017 left out
+    assert steps["Payout"].formula.startswith("9.0 (dividends per share) / 18.0")
+
+
 def test_typed_growth_and_zero_discount():
     result = _value(_company(), years=2, discount=0, growth=0.05, exit_pe=10)
     assert _steps(result)["Growth rate"].formula == "given"

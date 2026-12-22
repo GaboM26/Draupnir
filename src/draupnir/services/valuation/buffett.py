@@ -204,21 +204,22 @@ class BuffettModel(ValuationModel):
 
 def _payout(annual: AnnualFigures, used: list[int], net_income: dict[int, float],
             eps: dict[int, float]) -> tuple[float, str]:
-    """Step 3's payout and its formula: per share when every year that paid a dividend files one per share and
-    has EPS, else dividends paid / net income over the years whose dividends paid are known; 0 when the company paid
-    none. Dividends filed as negative amounts (outflows) count by their size."""
+    """Step 3's payout and its formula: per share (over the years with EPS) when every year that paid a dividend
+    files one per share, else dividends paid / net income over the years whose dividends paid are known; 0 when
+    the company paid none. Dividends filed as negative amounts (outflows) count by their size."""
     per_share = {y: abs(v) for y, v in annual.by_year(DIVIDENDS_PER_SHARE, "IS").items()}
     paid = {y: abs(v) for y, v in annual.by_year(DIVIDENDS_PAID, "CF").items()}
     paying = [y for y in used if per_share.get(y) or paid.get(y)]
     if not paying:
         return 0.0, "no dividends paid"
-    if all(per_share.get(y) and y in eps for y in paying):
+    if all(per_share.get(y) for y in paying):     # over the years with EPS
         shares_years = [y for y in used if y in eps]
         dividends, earnings = (cents(sum(f.get(y) or 0.0 for y in shares_years)) for f in (per_share, eps))
         if earnings <= 0:
             raise AnalysisError("EPS over the record adds up to a loss; no payout can be measured. Try the DCF.")
         return round(dividends / earnings, 4), f"{dividends} (dividends per share) / {earnings} (diluted EPS), summed"
-    # years that file only a per-share dividend are left out: their dividends paid are not known
+    # years that file only a per-share dividend are left out: their dividends paid are not known (a year that paid
+    # without a per-share figure is counted, so some year always is)
     counted = [y for y in used if y in paid or not per_share.get(y)]
     dividends, earnings = cents(sum(paid.get(y, 0.0) for y in counted)), cents(sum(net_income[y] for y in counted))
     if earnings <= 0:

@@ -45,7 +45,7 @@ The method, step by step (names match the code below):
          company_value   = sum(present_value) + terminal_present_value + cash - debt
      (the cash flows are the whole firm's, so debt is subtracted once, here). Debt is all of it, short-
      and long-term: non-current long-term debt + its current portion + short-term borrowings and
-     commercial paper (base.total_debt, as on the ratios page).
+     commercial paper (figures.total_debt, as on the ratios page).
          value_per_share = company_value / shares_outstanding
 
   6. Alternative ("exit multiple"): replace the terminal value with 12 x the last year's present value:
@@ -71,9 +71,11 @@ from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
 from draupnir.models.valuation import PERCENT, SHARES_MILLIONS, USD_MILLIONS, Step, ValuationResult
 from draupnir.services import market
-from draupnir.services.valuation.base import (EQUITY_RISK_PREMIUM, CapmLookup, ConsensusLookup, PriceLookup, ValuationModel,
-                                             DISCOUNT_LABEL, cents, consensus_growth, equity_cost,
-                                             growth_step, millions as m, parse_data_date, period_end, total_debt, whole_years)
+from draupnir.services.figures import period_end, total_debt
+from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
+from draupnir.services.valuation.base import (EQUITY_RISK_PREMIUM, DISCOUNT_LABEL, ValuationModel, consensus_growth, equity_cost,
+                                             growth_step, millions as m, whole_years)
+from draupnir.utils.helpers import cents, parse_data_date
 
 EXIT_MULTIPLE = 12
 FALLBACK_GROWTH = 0.09       # year-1 growth when none is given and analysts give none
@@ -125,7 +127,7 @@ class DcfInputs:
     fiscal_period: str          # e.g. "2010Q3"
     period_end: str             # YYYYMMDD; the price is taken on this date
     cash: float
-    debt: float                 # short- and long-term (base.total_debt)
+    debt: float                 # short- and long-term (figures.total_debt)
     operating_cash_flow: float  # trailing twelve months
     capital_expenditures: float # trailing twelve months
     shares_outstanding: float
@@ -138,6 +140,7 @@ class DcfInputs:
 class DcfModel(ValuationModel):
     name = "dcf"
     label = "Discounted Cash Flow"
+    blank = {"growth": "analysts' consensus", "discount": "CAPM"}
 
     def default_params(self) -> dict[str, float | None]:
         return {

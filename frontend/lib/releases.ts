@@ -9,6 +9,16 @@ export interface Release {
 export const RELEASES: Release[] = [
   {
     date: "2026-12-21",
+    title: "Buffettology valuation",
+    notes: [
+      "A stock's DCF and P/E pages are now one Valuation page, with a model dropdown: Buffettology (new, the default), discounted cash flow, or price / earnings.",
+      "Buffettology grows earnings by return on equity x the share the company keeps, adds the dividends, and sells at the company's past low, median and high P/E: it shows the most you can pay for a 12% yearly return and the return at today's price.",
+      "The gear button opens each model's settings: Buffettology holds for 15 years by default (type 10 for the classic spreadsheet), and takes your own fair P/E or growth rate.",
+      "In Discord: `!buffett TICKER`; the emailed report includes it.",
+    ],
+  },
+  {
+    date: "2026-12-21",
     title: "Breakdown and risk of funds",
     notes: [
       "Stock funds have a Breakdown page: their sectors beside the S&P 500's; click one to see the industries of the fund's 25 largest holdings in it.",

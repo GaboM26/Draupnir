@@ -12,8 +12,7 @@ export const STOCK_TOOLS: Tool<Company>[] = [
   { slug: "statements", label: "Statements" },
   { slug: "ratios", label: "Key ratios" },
   { slug: "financials", label: "Financials comparison", appliesTo: (company) => company.sector === "Financials" },
-  { slug: "dcf", label: "DCF" },
-  { slug: "pe", label: "P/E valuation" },
+  { slug: "valuation", label: "Valuation" },
   { slug: "graham", label: "Graham rating" },
   { slug: "summary", label: "Graham comparison" },
 ];

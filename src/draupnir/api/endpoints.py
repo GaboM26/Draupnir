@@ -129,7 +129,7 @@ def valuation(name: str):
     model = MODELS.get(name)
     if model is None:
         return error(f"No valuation model named {name}.", 404)
-    data = {"model": {"name": model.name, "label": model.label, "params": model.default_params()}}
+    data = {"model": {"name": model.name, "label": model.label, "params": model.default_params(), "blank": model.blank}}
     form = pages.valuation_form(model, request.args)
     if form["ticker"]:
         try:

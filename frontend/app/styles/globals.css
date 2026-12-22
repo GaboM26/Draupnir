@@ -117,6 +117,8 @@
   form.params { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; align-items: end; }
   form.params label { display: grid; gap: 4px; color: var(--muted); }
   form.params input { width: 100%; color: var(--ink); }
+  form.params .settings:not([hidden]) { display: contents; }
+  .model-picker { display: inline-grid; gap: 4px; color: var(--muted); margin-bottom: 14px; }
 
   /* Figures as cards */
   .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin: 16px 0; }

@@ -46,11 +46,35 @@ def test_bad_input_is_a_message():
 def test_summary_shows_each_model_or_why_not():
     reply = text(respond(sources(), "!summary abc"))
     assert "Discounted Cash Flow" in reply and "Graham rating" in reply and "$60.00" in reply
+    assert "Buffettology" not in reply                     # not on the summary yet (owner)
+
+
+def test_buffett_card_shows_each_exit_pe_and_the_return_today():
+    from tests.services.test_valuation_buffett import _company, _price
+
+    def fetch(ticker):
+        return COMPANY, _company()
+
+    buffett = Sources(storage.CompanyStore(fetch), price=lambda ticker, day: _price(day),
+                      quote=lambda ticker: (31.0, date(2026, 12, 21)), listing=lambda ticker: ListingHistory(None, {}))
+    reply = text(respond(buffett, "!buffett abc 2025Q4 years=2 discount=0.1"))
+    assert "Buffettology · 2025Q4" in reply
+    assert "Median past P/E (14.5): value **$31.00**" in reply
+    assert "return at today's price 10.00% a year" in reply  # $31 today is the 10% value
+    assert "Usage: `!buffett TICKER" in respond(buffett, "!buffett")[0].description
+
+    def no_quote(ticker):
+        raise AnalysisError("no price today")
+
+    from dataclasses import replace
+    reply = text(respond(replace(buffett, quote=no_quote), "!buffett abc 2025Q4 years=2 discount=0.1"))
+    assert "return at the period-end price -0.80% a year" in reply
 
 
 def test_help_lists_commands():
     reply = text(respond(sources(), "!help"))
-    assert all(name in reply for name in ("!dcf", "!pe", "!graham", "!summary", "!ratios"))
+    assert all(name in reply for name in ("!buffett", "!dcf", "!pe", "!graham", "!summary", "!ratios"))
+    assert "`exit_pe=past P/E range` `growth=ROE x share kept`" in reply
 
 
 def test_ratios_show_values_and_why_others_are_missing():
@@ -145,7 +169,8 @@ def test_email_sends_every_report_card():
     assert to is None
     assert subject == "Draupnir report: COCA COLA CO (KO)"
     for part in (plain, html):
-        assert all(title in part for title in ("Discounted Cash Flow", "Graham rating", "Key ratios", "PEPSICO INC"))
+        assert all(title in part for title in ("Discounted Cash Flow", "Graham rating", "Key ratios", "PEPSICO INC",
+                                               "No annual (10-K) figures"))    # Buffettology's card: no 10-Ks here
     assert "**" not in plain and "```" not in plain
     assert "<pre" in html and "<b>" in html and "**" not in html and "```" not in html
 

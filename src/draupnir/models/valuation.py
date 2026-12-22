@@ -64,6 +64,17 @@ PERCENT = "%"
 
 
 @dataclass(frozen=True)
+class Scenario:
+    """One exit multiple of a model that ends on a sale (Buffettology): what it sells for, the most to pay for the
+    model's required return, and the yearly return at the period-end price."""
+
+    label: str                      # e.g. "Median past P/E (14.2)"
+    exit_price: float               # per share, at the end of the horizon
+    value: float                    # per share today, at the required return
+    period_return: float | None     # yearly return at the period-end price; None when not solvable
+
+
+@dataclass(frozen=True)
 class ValuationResult:
     model: str
     ticker: str
@@ -75,6 +86,10 @@ class ValuationResult:
     steps: tuple[Step, ...] = ()
     warnings: tuple[str, ...] = ()
     """What makes the value less reliable (assumed inputs, a value resting on the terminal value, ...)."""
+    dividends: tuple[float, ...] = ()
+    """Projected dividends per share, year 1 first (models that end on a sale; with `scenarios`)."""
+    scenarios: tuple[Scenario, ...] = ()
+    """The sale at each exit multiple; `intrinsic_value` is the headline one's value."""
 
     @property
     def upside(self) -> float | None:

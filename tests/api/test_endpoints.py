@@ -466,3 +466,24 @@ def test_unsupported_fund_keeps_price_costs_and_beta(fund_client):
     data = fund_client.get("/api/fund?ticker=gld").get_json()
     assert data["kind"] == "other" and data["quote"]["price"] == 101.0
     assert data["profile"]["expense_ratio"] == 0.004 and data["capm"]["beta"]["raw"] == 0.12
+
+
+def test_buffettology_gives_the_return_at_todays_price_for_each_exit_pe():
+    from tests.services.test_valuation_buffett import _company, _price
+
+    def fetch(ticker):
+        return COMPANY, _company()
+
+    client = create_app(storage.CompanyStore(fetch), price=lambda ticker, day: _price(day),
+                        quote=lambda ticker: (31.0, date(2026, 12, 21)), listing=lambda ticker: ListingHistory(None, {}),
+                        tickers=lambda: [{"ticker": "abc", "name": "ABC CORP"}]).test_client()
+    model = client.get("/api/valuation/buffett").get_json()["model"]
+    assert model["params"] == {"years": 15, "discount": 0.12, "exit_pe": None, "growth": None}
+    assert model["blank"] == {"exit_pe": "past P/E range", "growth": "ROE x share kept"}
+    data = client.get("/api/valuation/buffett?ticker=abc&period=2025Q4&years=2&discount=0.1").get_json()
+    assert [s["value"] for s in data["result"]["scenarios"]] == [22.0, 31.0, 40.0]
+    assert data["result"]["dividends"] == [1.1, 1.21]
+    assert data["quote"]["returns"][1] == 0.1               # $31 today is the median P/E's 10% value
+    assert data["quote"]["returns"][0] < 0.1 < data["quote"]["returns"][2]
+    bad = client.get("/api/valuation/buffett?ticker=abc&period=2025Q4&exit_pe=-3")
+    assert bad.status_code == 422 and "exit_pe must be positive" in bad.get_json()["error"]

@@ -21,10 +21,10 @@ describe("StockShell", () => {
   });
 
   it("marks the page shown and keeps the fiscal period", async () => {
-    Object.assign(navigation, { path: "/stock/ko/dcf", query: "period=2025Q4&growth=0.1" });
+    Object.assign(navigation, { path: "/stock/ko/valuation", query: "model=dcf&period=2025Q4&growth=0.1" });
     answers({ company: company("ko", "Consumer Staples") });
     render(<StockShell ticker="ko">page</StockShell>);
-    expect((await screen.findByRole("link", { name: "DCF" })).getAttribute("aria-current")).toBe("page");
+    expect((await screen.findByRole("link", { name: "Valuation" })).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: "Statements" }).getAttribute("href")).toBe("/stock/ko/statements?period=2025Q4");
   });
 

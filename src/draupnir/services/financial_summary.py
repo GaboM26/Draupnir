@@ -48,7 +48,9 @@ from draupnir.models.financial_summary import (CONSENSUS_SECTION, COUNT, GROWTH,
 from draupnir.models.graham import ListingHistory
 from draupnir.models.valuation import EpsConsensus
 from draupnir.services import graham, ratios
-from draupnir.services.valuation.base import expected_eps_growth
+from draupnir.services.figures import (CURRENT_ASSETS, CURRENT_LIABILITIES, DIVIDENDS_PAID, DIVIDENDS_PER_SHARE, EPS, EQUITY,
+                                       NET_INCOME, SALES, SHARES, AnnualFigures)
+from draupnir.services.growth import expected_eps_growth
 
 PREFERRED = ("Preferred Stock (Outstanding)", "Preferred Stock")                         # BS
 PREFERRED_DIVIDENDS = ("Preferred Dividends", "Preferred Dividends Declared",
@@ -66,7 +68,7 @@ def summarize(ticker: str, company_name: str, financials: pd.DataFrame, price: f
               consensus: EpsConsensus | str | None = None) -> FinancialSummary:
     """Graham's chapter 18 figures. `consensus` (analysts' estimates, or why there are none) adds their
     section; None leaves it out."""
-    annual = graham.AnnualFigures(financials)
+    annual = AnnualFigures(financials)
     t = annual.latest_year
     notes: list[str] = []
 
@@ -76,16 +78,16 @@ def summarize(ticker: str, company_name: str, financials: pd.DataFrame, price: f
     def income(names: tuple[str, ...]) -> float | None:
         return annual.value(names, "IS", t)
 
-    shares = bs(graham.SHARES)
-    equity = bs(graham.EQUITY)
-    current_assets, current_liabilities = bs(graham.CURRENT_ASSETS), bs(graham.CURRENT_LIABILITIES)
+    shares = bs(SHARES)
+    equity = bs(EQUITY)
+    current_assets, current_liabilities = bs(CURRENT_ASSETS), bs(CURRENT_LIABILITIES)
     debt = ratios.total_debt(bs, notes) if annual.has_balance_sheet(t) else None
-    sales, net_income = income(graham.SALES), income(graham.NET_INCOME)
-    eps = annual.by_year(graham.EPS, "IS")
+    sales, net_income = income(SALES), income(NET_INCOME)
+    eps = annual.by_year(EPS, "IS")
     interest, pretax = income(ratios.INTEREST_EXPENSE), income(PRETAX_INCOME)
-    dividend_rate = income(graham.DIVIDENDS_PER_SHARE)
+    dividend_rate = income(DIVIDENDS_PER_SHARE)
     if dividend_rate is None:
-        dividend_rate = _divide(annual.value(graham.DIVIDENDS_PAID, "CF", t), shares)
+        dividend_rate = _divide(annual.value(DIVIDENDS_PAID, "CF", t), shares)
 
     # Preferred stock: as converted into common when the 10-K says how many shares that adds.
     preferred = _reported(bs(PREFERRED))

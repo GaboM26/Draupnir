@@ -6,15 +6,14 @@ import Graham from "@/app/components/stock/Graham";
 import Ratios from "@/app/components/stock/Ratios";
 import Statements from "@/app/components/stock/Statements";
 import Summary from "@/app/components/stock/Summary";
-import { Dcf, PriceEarnings } from "@/app/components/stock/Valuation";
+import Valuation from "@/app/components/stock/Valuation";
 import { STOCK_TOOLS } from "@/lib/tools";
 
 const PAGES: Record<string, ComponentType> = {
   statements: Statements,
   ratios: Ratios,
   financials: Financials,
-  dcf: Dcf,
-  pe: PriceEarnings,
+  valuation: Valuation,
   graham: Graham,
   summary: Summary,
 };

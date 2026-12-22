@@ -27,6 +27,9 @@ const nextConfig: NextConfig = {
     return [
       { source: "/stock/:ticker", destination: `/stock/:ticker/${STOCK_TOOLS[0].slug}`, permanent: false },
       { source: "/fund/:ticker", destination: `/fund/:ticker/${FUND_TOOLS[0].slug}`, permanent: false },
+      // the DCF and P/E pages became models of the Valuation page (its query, such as the period, is kept)
+      { source: "/stock/:ticker/dcf", destination: "/stock/:ticker/valuation?model=dcf", permanent: false },
+      { source: "/stock/:ticker/pe", destination: "/stock/:ticker/valuation?model=pe", permanent: false },
     ];
   },
   async rewrites() {

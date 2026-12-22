@@ -7,7 +7,7 @@ export default function Compounding() {
   return (
     <>
       <h1>Compounding and discounting</h1>
-      <p>Both valuation models rest on one idea: money grows at a rate, and money expected later is worth less today.</p>
+      <p>Every valuation model rests on one idea: money grows at a rate, and money expected later is worth less today.</p>
       <h2>Growing a value</h2>
       <p>
         A value <var>V</var> growing at rate <var>r</var> per year for <var>n</var> years becomes{" "}

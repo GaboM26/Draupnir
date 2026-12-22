@@ -65,18 +65,19 @@ from draupnir.models.ratios import (
     MULTIPLE, NUMBER, PERCENT, PERCENT_2, USD, USD_MILLIONS, IndustryComparison, Ratio, RatioGroup, RatioReport,
 )
 from draupnir.models.valuation import CapmInputs
-from draupnir.services import graham, market
+from draupnir.services import figures, graham, market
 from draupnir.services.industry import FINANCIALS
-from draupnir.services.valuation.base import parse_data_date, period_end, total_debt
-from draupnir.services.valuation.pe import annual_eps, average, measured_growth, read_eps_history
+from draupnir.services.eps import annual_eps, average, measured_growth, read_eps_history
+from draupnir.services.figures import period_end, total_debt
+from draupnir.utils.helpers import parse_data_date
 
 # --- Which statement lines are used (display names, services/tag_map.csv); first found wins -------
-REVENUE = graham.SALES                                                                  # IS
+REVENUE = figures.SALES                                                                  # IS
 GROSS_PROFIT = ("Gross Profit",)                                                        # IS
 OPERATING_INCOME = ("Operating Income",)                                                # IS
-NET_INCOME = graham.NET_INCOME                                                          # IS
-EPS = graham.EPS                                                                        # IS
-DIVIDENDS_PER_SHARE = graham.DIVIDENDS_PER_SHARE                                        # IS
+NET_INCOME = figures.NET_INCOME                                                          # IS
+EPS = figures.EPS                                                                        # IS
+DIVIDENDS_PER_SHARE = figures.DIVIDENDS_PER_SHARE                                        # IS
 INTEREST_EXPENSE = ("Interest Expense", "Interest Expense (Nonoperating)", "Interest Expense (Operating)")  # IS
 DEPRECIATION = ("Depreciation And Amortization", "Depreciation And Amortization (Without Depletion)",
                 "Depreciation Amortization And Accretion")  # CF; some file the second as a part of the first
@@ -84,20 +85,20 @@ OPERATING_CASH_FLOW = ("Cash From Operating Activities",
                        "Net Cash Provided By Used In Operating Activities Continuing Operations")  # CF
 CAPITAL_EXPENDITURES = ("Capital Expenditures", "Payments To Acquire Productive Assets",
                         "Payments To Acquire Machinery And Equipment")                  # CF, cash paid only
-DIVIDENDS_PAID = graham.DIVIDENDS_PAID                                                  # CF
+DIVIDENDS_PAID = figures.DIVIDENDS_PAID                                                  # CF
 CASH = ("Cash And Cash Equivalents",)                                                   # BS
-CURRENT_ASSETS = graham.CURRENT_ASSETS                                                  # BS
-CURRENT_LIABILITIES = graham.CURRENT_LIABILITIES                                        # BS
+CURRENT_ASSETS = figures.CURRENT_ASSETS                                                  # BS
+CURRENT_LIABILITIES = figures.CURRENT_LIABILITIES                                        # BS
 TOTAL_ASSETS = ("Total Assets",)                                                        # BS
-EQUITY = graham.EQUITY                                                                  # BS
-GOODWILL = graham.GOODWILL                                                              # BS
-INTANGIBLES = graham.INTANGIBLES                                                        # BS
+EQUITY = figures.EQUITY                                                                  # BS
+GOODWILL = figures.GOODWILL                                                              # BS
+INTANGIBLES = figures.INTANGIBLES                                                        # BS
 CREDIT_PROVISION = ("Provision For Credit Losses",)                                     # IS, the total
 LOAN_PROVISION = ("Provision For Loan Losses", "Provision For Credit Losses (Loans Only)")  # IS, a part of it
 COMMITMENTS_PROVISION = ("Provision For Unfunded Commitments",)                         # IS, the rest
 NET_LOANS = ("Loans, Net Of Allowance", "Notes Receivable Net")                         # BS
 GROSS_LOANS = ("Loans, Before Allowance",)                                              # BS
-SHARES = graham.SHARES                                                                  # BS
+SHARES = figures.SHARES                                                                  # BS
 
 TTM_QUARTERS = 4
 MAX_YEAR_SPAN_DAYS = 300   # first to last end date of four consecutive quarters is ~273 days

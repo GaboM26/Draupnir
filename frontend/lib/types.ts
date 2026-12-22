@@ -368,6 +368,25 @@ export interface PortfolioBreakdown {
   cash: number;
 }
 
+export interface Backtest {
+  portfolio_metrics: PortfolioMetrics; // a fund's own on its risk page
+  market_metrics: PortfolioMetrics;
+  months: number;
+  first: string;
+  last: string;
+  risk_free: number;
+  excluded: [symbol: string, why: string][];
+}
+
+export interface FundBreakdown {
+  sectors: PortfolioSector[]; // Yahoo's weights; the industries are its largest holdings', then "Other holdings"
+  market: [sector: string, weight: number][];
+  as_of: string; // the holdings report
+  largest: number; // stocks among the largest holdings
+  largest_weight: number;
+  placed_weight: number; // of them, with a known industry
+}
+
 export interface PortfolioPage {
   filename: string;
   report: {
@@ -391,15 +410,7 @@ export interface PortfolioPage {
     herfindahl: number;
     top_five_weight: number;
     warnings: { level: "high" | "note"; text: string }[];
-    backtest: {
-      portfolio_metrics: PortfolioMetrics;
-      market_metrics: PortfolioMetrics;
-      months: number;
-      first: string;
-      last: string;
-      risk_free: number;
-      excluded: [symbol: string, why: string][];
-    } | null;
+    backtest: Backtest | null;
     backtest_note: string;
     breakdown: PortfolioBreakdown | null;
     effective_positions: number | null;

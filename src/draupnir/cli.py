@@ -180,7 +180,10 @@ def _web_app(services: _Services):
                       portfolio=functools.partial(portfolio.analyze, closes=yahoo.adjusted_closes, is_fund=_is_fund,
                                                   classify=_classify(sec),
                                                   fund_profile=yahoo.fund_profile),
-                      search=find)
+                      search=find,
+                      fund_breakdown=functools.partial(portfolio.fund_breakdown, classify=yahoo.classification,
+                                                       fund_profile=yahoo.fund_profile),
+                      fund_risk=functools.partial(portfolio.fund_backtest, closes=yahoo.adjusted_closes))
 
 
 def _classify(sec: SecClient) -> portfolio.Classify:

@@ -56,7 +56,7 @@ def _holding(element: ET.Element) -> Holding:
         title=_text(element, "title") or "",
         cusip=_identifier(_text(element, "cusip")),
         isin=_identifier(ids.find("isin").get("value") if ids is not None and ids.find("isin") is not None else None),
-        ticker=_identifier(ids.find("ticker").get("value") if ids is not None and ids.find("ticker") is not None else None),
+        ticker=_us_ticker(element, ids),
         balance=_number(_text(element, "balance")),
         units=_text(element, "units") or "",
         value_usd=_number(_text(element, "valUSD")),
@@ -67,6 +67,18 @@ def _holding(element: ET.Element) -> Holding:
                         or (issuer.get("issuerCat") if (issuer := element.find("issuerConditional")) is not None else None),
         **_debt(element.find("debtSec")),
     )
+
+
+def _us_ticker(element: ET.Element, ids: ET.Element | None) -> str | None:
+    """The filed ticker of a US security. A foreign one's is often its home exchange's, which can be another company's
+    in the US (Roche is filed as ROP, Roper's ticker): left out, for services/fund.with_tickers to look up."""
+    filed = ids.find("ticker") if ids is not None else None
+    if filed is None:
+        return None
+    isin = ids.find("isin")
+    code = _identifier(isin.get("value")) if isin is not None else None
+    country = code[:2] if code else _identifier(_text(element, "invCountry"))
+    return _identifier(filed.get("value")) if country in (None, "US") else None
 
 
 def _debt(debt: ET.Element | None) -> dict:

@@ -22,6 +22,8 @@ export const FUND_TOOLS: Tool<FundPage>[] = [
   { slug: "overview", label: "Overview" },
   { slug: "bonds", label: "Yield and duration", appliesTo: (fund) => fund.bond !== null },
   { slug: "holdings", label: "Holdings", appliesTo: (fund) => fund.summary !== null },
+  { slug: "breakdown", label: "Breakdown", appliesTo: (fund) => fund.kind === "stock" },
+  { slug: "risk", label: "Risk" },
 ];
 
 export type SecurityKind = "stock" | "fund";

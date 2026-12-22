@@ -180,6 +180,23 @@ def test_fund(fund_client):
     assert fund_client.get("/api/fund?ticker=abc").status_code == 404
 
 
+def test_fund_breakdown_is_for_stock_funds(fund_client):
+    data = fund_client.get("/api/fund/breakdown?ticker=etf").get_json()
+    assert data["sectors"][0]["name"] == "No sector data" and data["as_of"] == "2026-09-30"
+    tech = next(s for s in data["sectors"] if s["name"] == "Information Technology")
+    assert tech["industries"][0]["holdings"] == [["AAPL", 0.6]]
+    for ticker in ("bond", "gld"):
+        page = fund_client.get(f"/api/fund/breakdown?ticker={ticker}")
+        assert page.status_code == 404 and "is not a stock fund" in page.get_json()["error"]
+
+
+def test_fund_risk_is_for_every_fund(fund_client, client):
+    for ticker in ("etf", "bond", "gld"):
+        assert fund_client.get(f"/api/fund/risk?ticker={ticker}").get_json()["portfolio_metrics"]["volatility"] > 0
+    assert fund_client.get("/api/fund/risk?ticker=abc").status_code == 404
+    assert client.get("/api/fund/risk?ticker=etf").status_code == 404      # no fund data on that server
+
+
 def test_portfolio():
     from tests.services.test_portfolio import EXPORT, _closes
 

@@ -187,6 +187,18 @@ def fund():
     return data
 
 
+@api.get("/fund/breakdown")
+def fund_breakdown():
+    """?ticker=: a stock fund's sectors beside the S&P 500's, each with the industries of its largest holdings."""
+    return serializers.to_json(pages.fund_breakdown(_required_ticker()))
+
+
+@api.get("/fund/risk")
+def fund_risk():
+    """?ticker=: the fund's risk and return over up to 60 months, beside the S&P 500's."""
+    return serializers.to_json(pages.fund_risk(_required_ticker()))
+
+
 @api.post("/portfolio")
 def portfolio():
     """multipart/form-data with the export in field "positions"."""

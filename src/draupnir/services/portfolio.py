@@ -24,6 +24,9 @@
                      Yahoo's sector weights of its stocks and its bonds, cash and other assets; cash on its own; what
                      SEC or Yahoo say nothing about has no sector data
 
+  a fund             the same tools for one fund: `fund_breakdown` opens Yahoo's sector weights onto its largest holdings,
+                     in Yahoo's sectors so that they add up; `fund_backtest` is a portfolio of the fund alone
+
 A holding Yahoo cannot price, or with fewer than market.MIN_MONTHS months of prices, is left out of the backtest
 (named on the page) and the others are scaled up to its weight; without the market's or the T-bill's prices
 there is no backtest. Holdings, weights and concentration need no prices and are always shown.
@@ -43,8 +46,8 @@ from datetime import date, datetime, timedelta
 import pandas as pd
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.fund import FundProfile
-from draupnir.models.portfolio import (Backtest, Breakdown, Classification, Holding, Metrics, Part, Portfolio,
+from draupnir.models.fund import FundProfile, FundSummary
+from draupnir.models.portfolio import (Backtest, Breakdown, Classification, FundBreakdown, Holding, Metrics, Part, Portfolio,
                                        PortfolioReport, PortfolioWarning, Position, Sector)
 from draupnir.services import market
 
@@ -67,6 +70,7 @@ OTHER_ASSETS = "Other assets"
 NO_SECTOR = "No sector data"
 ROUNDING = 0.0005       # parts of a fund this small are rounding, not shown
 NO_INDUSTRY = "No SEC industry"
+OTHER_HOLDINGS = "Other holdings"
 LOOKUP_WORKERS = 8      # sector lookups at once (SEC, Yahoo)
 
 Classify = Callable[[str], Classification]
@@ -269,6 +273,46 @@ def breakdown(holdings: Sequence[Holding], classify: Classify, fund_profile: Fun
         sectors.append(_sector(CASH, {}, through_funds[CASH], held))
     return Breakdown(sectors=tuple(sorted(sectors, key=lambda s: s.weight, reverse=True)), market=benchmark,
                      stocks=sum(h.weight for h in stocks), funds=sum(h.weight for h in funds), cash=cash)
+
+
+def fund_breakdown(ticker: str, summary: FundSummary, classify: Classify, fund_profile: FundProfiles) -> FundBreakdown:
+    """A stock fund's sectors, largest first, each with the industries of its holdings among the fund's largest. The
+    rest of a sector is one part; there is none when the filed holdings already reach Yahoo's (newer) weight."""
+    profile = fund_profile(ticker)
+    if not profile.sectors:
+        raise AnalysisError(f"Yahoo Finance has no sector weights for {ticker.upper()}.")
+    stocks = [h for h in summary.largest if h.is_common_stock and h.weight > 0]
+    named = [h for h in stocks if h.ticker]
+    with ThreadPoolExecutor(LOOKUP_WORKERS) as pool:
+        classes = list(pool.map(lambda h: _classification(classify, h.ticker), named))
+    weights = dict(_fund_parts(profile))
+    by_industry: dict[str, dict[str, list[tuple[str, float]]]] = defaultdict(lambda: defaultdict(list))
+    for holding, found in zip(named, classes):
+        if found.sector in weights and found.industry:
+            by_industry[found.sector][found.industry].append((holding.ticker, holding.weight))
+
+    sectors = []
+    for name, weight in _largest_first(list(weights.items())):
+        industries = _sector(name, by_industry[name], []).industries
+        rest = weight - sum(part.weight for part in industries)
+        if industries and rest > ROUNDING:
+            industries += (Part(OTHER_HOLDINGS, rest, ()),)
+        sectors.append(Sector(name, weight, industries, ()))
+    placed = sum(weight for parts in by_industry.values() for held in parts.values() for _, weight in held)
+    return FundBreakdown(sectors=tuple(sectors), market=_profile(fund_profile, market.MARKET).sectors,
+                         as_of=summary.holdings.report_date, largest=len(stocks),
+                         largest_weight=sum(h.weight for h in stocks), placed_weight=placed)
+
+
+def fund_backtest(ticker: str, day: date, closes: market.CloseHistory) -> Backtest:
+    """The fund's own risk and return over the window; AnalysisError when its prices do not allow it."""
+    alone = Portfolio((Position(ticker.upper(), ticker.upper(), None, None, 1.0, None),), None)
+    report = analyze(alone, day, closes)
+    if report.backtest is None:
+        beta = report.holdings[0].beta      # why the fund itself was left out, when it was
+        reason = beta if isinstance(beta, str) else report.backtest_note
+        raise AnalysisError(f"No risk measures for {ticker.upper()}: {reason}")
+    return report.backtest
 
 
 def _classification(classify: Classify, symbol: str) -> Classification:

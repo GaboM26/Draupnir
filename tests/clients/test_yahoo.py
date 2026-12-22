@@ -89,3 +89,14 @@ def test_share_sum_adds_the_asset_classes_yahoo_gives():
 
     assert _share_sum({"preferredPosition": 0.01, "otherPosition": 0.0002}, "preferredPosition", "otherPosition") == 0.0102
     assert _share_sum({}, "preferredPosition") is None
+
+
+def test_classification_uses_the_fund_sector_names(monkeypatch):
+    infos = {"O": {"sectorKey": "real-estate", "industry": "REIT - Retail"}, "KO": {"sectorKey": "consumer-defensive",
+             "industry": "Beverages"}, "ODD": {}}
+    monkeypatch.setattr(yahoo.yf, "Ticker", lambda symbol: type("T", (), {"info": infos[symbol]})())
+    yahoo.classification.cache_clear()
+    assert yahoo.classification("O").sector == "Real Estate" and yahoo.classification("KO").sector == "Consumer Staples"
+    with pytest.raises(AnalysisError, match="no sector for ODD"):
+        yahoo.classification("ODD")
+    yahoo.classification.cache_clear()

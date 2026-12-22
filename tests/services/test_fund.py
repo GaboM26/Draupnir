@@ -36,16 +36,18 @@ def test_tickers_are_filled_for_the_largest_positions_without_one():
         position("Filed Co", "222222222", None, "FILD", 0.30),
         position("Foreign Co", None, "GB0000000001", None, 0.10),
         position("Unknown Co", None, None, None, 0.05),
+        position("UBS Group AG", "H42097107", "CH0244767585", None, 0.20),
     ), "0000-26-1")
     asked = []
 
     def lookup(ids):
         asked.append(ids)
-        return ["AAPL" if value == "037833100" else None if value == "GB0000000001" else "SMAL" for _, value in ids]
+        return ["AAPL" if value == "037833100" else None if value == "GB0000000001"
+                else "UBS" if value == "CH0244767585" else "SMAL" for _, value in ids]
 
-    filled = fund.with_tickers(holdings, lookup, largest=4)
-    assert asked == [[("cusip", "037833100"), ("isin", "GB0000000001"), ("cusip", "111111111")]]
-    assert [h.ticker for h in filled.holdings] == ["SMAL", "AAPL", "FILD", None, None]
+    filled = fund.with_tickers(holdings, lookup, largest=5)
+    assert asked == [[("cusip", "037833100"), ("isin", "CH0244767585"), ("isin", "GB0000000001"), ("cusip", "111111111")]]
+    assert [h.ticker for h in filled.holdings] == ["SMAL", "AAPL", "FILD", None, None, "UBS"]
     only_filed = FundHoldings("Example", date(2026, 9, 30), 1000.0, holdings.holdings[2:3], "0000-26-1")
     assert fund.with_tickers(only_filed, lookup) is only_filed and len(asked) == 1     # nothing to look up
 

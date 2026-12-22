@@ -47,11 +47,15 @@ describe("FundShell", () => {
   const fund = { kind: "stock", holdings: null, summary: null, bond: null, expected: null, profile: null, profile_note: "none",
                  quote: { error: "no price" }, premium: null, capm: null };
 
-  it("shows only the pages the fund has", async () => {
-    answers({ fund });
-    render(<FundShell ticker="gld">page</FundShell>);
+  it("shows only the pages the fund has: a breakdown for stock funds only", async () => {
+    answers({ "fund?ticker=gld": { ...fund, kind: "other" }, "fund?ticker=vti": fund });
+    const { unmount } = render(<FundShell ticker="gld">page</FundShell>);
     await screen.findByText("page");
-    expect(tools()).toEqual(["Overview"]);
+    expect(tools()).toEqual(["Overview", "Risk"]);
+    unmount();
+    render(<FundShell ticker="vti">page</FundShell>);
+    await screen.findByText("page");
+    expect(tools()).toEqual(["Overview", "Breakdown", "Risk"]);
   });
 
   it("offers the stock pages when the ticker is not a fund", async () => {

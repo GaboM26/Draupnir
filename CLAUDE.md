@@ -159,7 +159,13 @@ small slices turned to face left; 7 validated colors repeated, never two neighbo
 a table with SPY's sector weights (Yahoo) and the difference; clicking a sector shows its SEC industries (sicDescription) and their
 holdings, funds as one "Through funds" line. A stock's sector/industry come from SEC submissions (industry.classification, cached
 in cli._classify); a fund is split by Yahoo's asset classes: its stocks by Yahoo's sector weights, then "Bonds", "Cash" (beside the portfolio's
-own cash) and "Other assets"; what SEC or Yahoo say nothing about is "No sector data"; S&P 500 sectors not held show at 0%. No sector concentration warnings (owner). Planned next: the same Breakdown and Risk tabs on fund pages.
+own cash) and "Other assets"; what SEC or Yahoo say nothing about is "No sector data"; S&P 500 sectors not held show at 0%. No sector concentration warnings (owner).
+Fund pages (owner, 2026-12-21): Breakdown for stock funds only, Risk for every fund; own requests (`/api/fund/breakdown`, `/api/fund/risk`)
+so the overview stays fast. Same components as the portfolio's (components/SectorViews.tsx, RiskMeasures.tsx). Breakdown = Yahoo's sector
+weights; a sector opens onto the industries of the 25 largest N-PORT holdings (those with a ticker), the rest "Other holdings".
+Filed tickers of non-US securities are dropped (home-exchange ones: Roche as ROP) and looked up at OpenFIGI (nport._us_ticker).
+Their sector and industry are Yahoo's (yahoo.classification), not SEC's as in the portfolio: only then do they add up within the fund's
+weights (SEC codes put ACN in Industrials). Risk = portfolio.analyze on the fund alone. Offered: look-through of funds in the portfolio page.
 
 ### Next steps (in order)
 

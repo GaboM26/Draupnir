@@ -137,6 +137,18 @@ class Breakdown:
 
 
 @dataclass(frozen=True)
+class FundBreakdown:
+    """A stock fund by sector (Yahoo's current weights), each opening onto the industries of its largest holdings."""
+
+    sectors: tuple[Sector, ...]             # as a Breakdown's; the industries end with the sector's other holdings
+    market: tuple[tuple[str, float], ...]   # the S&P 500's (SPY's) sector weights; empty when Yahoo has none
+    as_of: date                             # of the holdings (N-PORT)
+    largest: int                            # how many stocks there are among the largest holdings
+    largest_weight: float                   # their fraction of the fund
+    placed_weight: float                    # the part of it with a known sector and industry
+
+
+@dataclass(frozen=True)
 class PortfolioWarning:
     level: str      # "high" or "note"
     text: str

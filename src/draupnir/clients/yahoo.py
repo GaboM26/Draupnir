@@ -22,6 +22,7 @@ from yfinance.data import YfData
 from draupnir.models.errors import AnalysisError
 from draupnir.models.fund import FundProfile
 from draupnir.models.graham import ListingHistory
+from draupnir.models.portfolio import Classification
 from draupnir.models.search import FUND, STOCK, SearchHit
 from draupnir.models.valuation import EpsConsensus
 
@@ -236,6 +237,19 @@ SECTOR_NAMES = {  # Yahoo's sector keys -> the GICS-style names used elsewhere
     "communication_services": "Communication Services", "financial_services": "Financials",
     "utilities": "Utilities", "industrials": "Industrials", "energy": "Energy", "healthcare": "Health Care",
 }
+
+
+@functools.lru_cache(maxsize=1024)
+def classification(ticker: str) -> Classification:
+    """A stock's sector and industry on Yahoo, the same sectors as a fund's `sectors`. AnalysisError (not cached) when none."""
+    try:
+        info = yf.Ticker(_symbol(ticker)).info or {}
+    except Exception as exc:  # yfinance raises many types for network and parsing failures
+        raise AnalysisError(f"Yahoo Finance has no listing for {ticker.upper()}: {exc}") from exc
+    key = (info.get("sectorKey") or "").replace("-", "_").replace("real_estate", "realestate")
+    if key not in SECTOR_NAMES:
+        raise AnalysisError(f"Yahoo Finance gives no sector for {ticker.upper()}.")
+    return Classification(SECTOR_NAMES[key], info.get("industry"))
 
 
 RATINGS = (("aaa", "AAA"), ("aa", "AA"), ("a", "A"), ("bbb", "BBB"), ("bb", "BB"), ("b", "B"),

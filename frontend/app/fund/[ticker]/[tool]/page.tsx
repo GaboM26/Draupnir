@@ -2,14 +2,18 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import type { ComponentType } from "react";
 import Bonds from "@/app/components/fund/Bonds";
+import Breakdown from "@/app/components/fund/Breakdown";
 import Holdings from "@/app/components/fund/Holdings";
 import Overview from "@/app/components/fund/Overview";
+import Risk from "@/app/components/fund/Risk";
 import { FUND_TOOLS } from "@/lib/tools";
 
 const PAGES: Record<string, ComponentType> = {
   overview: Overview,
   bonds: Bonds,
   holdings: Holdings,
+  breakdown: Breakdown,
+  risk: Risk,
 };
 
 export async function generateMetadata({ params }: PageProps<"/fund/[ticker]/[tool]">): Promise<Metadata> {

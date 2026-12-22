@@ -60,6 +60,11 @@ class AnnualFigures:
     def value(self, names: tuple[str, ...], statement: str, year: int) -> float | None:
         return self.by_year(names, statement).get(year)
 
+    def year_ends(self, statement: str) -> dict[int, str]:
+        """{fiscal year: its end date (YYYYMMDD)}, the latest date of the year's rows on `statement`."""
+        rows = self._rows[self._rows["stmt"] == statement]
+        return {int(year): end for year, end in rows.groupby("fy")["data_date"].max().items()}
+
     def years_with(self, *statements: str) -> set[int]:
         """Fiscal years with at least one annual row on any of `statements`."""
         return set(self._rows.loc[self._rows["stmt"].isin(statements), "fy"])

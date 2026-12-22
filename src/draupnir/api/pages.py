@@ -16,6 +16,7 @@ from draupnir.models.valuation import verdict
 from draupnir.services import bonds, financial_summary as summary_service, financials as financials_service
 from draupnir.services import fund as fund_service, graham as graham_service
 from draupnir.services import portfolio as portfolio_service, ratios as ratios_service, storage
+from draupnir.services.returns import return_with_sale
 from draupnir.services.valuation import ValuationModel
 
 STATEMENT_TITLES = (("BS", "Balance sheet"), ("IS", "Income statement"), ("CF", "Cash flow statement"))
@@ -132,6 +133,8 @@ def valuation(model: ValuationModel, form: dict) -> dict:
     today = quote(form["ticker"])
     if "price" in today:
         today["verdict"] = verdict(result.intrinsic_value, today["price"])
+        today["returns"] = [return_with_sale(today["price"], result.dividends, scenario.exit_price)
+                            for scenario in result.scenarios]
     return {"company": data.company, "result": result, "quote": today}
 
 

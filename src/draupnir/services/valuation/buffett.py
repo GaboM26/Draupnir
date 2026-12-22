@@ -1,0 +1,237 @@
+"""Buffettology model (Mary Buffett and David Clark, Buffettology, 1997): a company's equity treated as a bond whose
+coupon is its return on equity. The earnings it keeps earn that return again, so they grow; the owner receives the
+dividends along the way and sells at a past P/E at the end. The method, step by step (names match the code below):
+
+  1. Fiscal-year (10-K) figures up to the period end, the last fiscal year t and up to nine before it: every year
+     with net income and an equity at its start (the year before's year-end equity). At least 3 years; refused
+     when an equity at the start of a year is zero or negative (buybacks or losses left little or no equity, and a
+     return on it means nothing).
+
+  2. Return on equity, pooled over those years, so one odd year cannot swing it:
+         roe = sum(net_income[y]) / sum(equity[y - 1])
+
+  3. Payout, the share of earnings paid out as dividends, on the same years:
+         payout = sum(dividends_per_share[y]) / sum(eps[y])           when dividends per share are filed
+         payout = sum(dividends_paid[y]) / sum(net_income[y])          else (share-class companies file none)
+     A year with no dividend line counts as none paid; a company that pays none has a payout of 0.
+
+  4. Growth: what is kept, earning the return on equity, held between 0% and 20%; a typed `growth` as given:
+         growth = roe x (1 - payout)
+
+  5. Project EPS from the last fiscal year's diluted EPS (it must be positive), with dividends at the payout:
+         eps[0] = eps[t]
+         eps[y] = eps[y - 1] x (1 + growth),   dividend[y] = eps[y] x payout        for y = 1 .. years
+
+  6. The sale at the end: eps[years] x a P/E. Past P/Es are each fiscal year's end price / that year's EPS over the
+     years of step 1 (loss years skipped); the low, median and high are three scenarios. A typed `exit_pe` (your
+     fair multiple) is the only scenario instead.
+         exit_price = eps[years] x pe
+
+  7. The most to pay for the required return `discount` (default 12% a year): dividends and sale discounted back,
+         value = sum(dividend[y] / (1 + discount)^y) + exit_price / (1 + discount)^years
+     The headline value is the median P/E's (or your multiple's).
+
+  8. The yearly return at the period-end price: the rate at which the dividends and the sale are worth that price
+     (Excel's RATE; services/returns.py). Pages and the bot compute it at today's price from `dividends` and
+     each scenario's `exit_price`.
+
+Per share throughout, so buybacks do not dilute the projection. No taxes. Every amount is rounded to cents and each
+rate to 0.01%, at the points listed, so results can be reproduced by hand from the step table.
+"""
+
+from collections.abc import Mapping
+from statistics import median
+
+import pandas as pd
+
+from draupnir.models.errors import AnalysisError
+from draupnir.models.financial import split_fiscal_period
+from draupnir.models.valuation import PERCENT, Scenario, Step, ValuationResult
+from draupnir.services.figures import DIVIDENDS_PAID, DIVIDENDS_PER_SHARE, EPS, EQUITY, NET_INCOME, AnnualFigures, period_end
+from draupnir.services.growth import held
+from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
+from draupnir.services.returns import present_value, return_with_sale
+from draupnir.services.valuation.base import DISCOUNT_LABEL, ValuationModel, growth_step, millions as _m, whole_years
+from draupnir.utils.helpers import cents, parse_data_date
+
+HISTORY_YEARS = 10          # fiscal years looked back on, the last included
+FEWEST_YEARS = 3
+FEW_PE_YEARS = 5            # fewer past P/Es than this: the range is thin (warned)
+HIGH_ROE = 0.40             # above this, buybacks or write-downs have likely shrunk equity (warned)
+EPS_OFF_MEDIAN = 0.25       # last year's EPS this far from its 3-year median: a one-off year (warned)
+PE_OFF_MEDIAN = 2           # a past P/E over twice the median: that year's earnings were a one-off (warned)
+REQUIRED_RETURN = 0.12
+
+
+class BuffettModel(ValuationModel):
+    name = "buffett"
+    label = "Buffettology"
+    blank = {"exit_pe": "past P/E range", "growth": "ROE x share kept"}
+
+    def default_params(self) -> dict[str, float | None]:
+        return {
+            "years": 15,                    # holding period
+            "discount": REQUIRED_RETURN,    # required annual return
+            "exit_pe": None,                # P/E at the sale; None = the past low / median / high
+            "growth": None,                 # annual EPS growth; None = ROE x (1 - payout)
+        }
+
+    def calculate(
+        self,
+        ticker: str,
+        fiscal_period: str,
+        financials: pd.DataFrame,
+        price: PriceLookup,
+        params: Mapping[str, float | None],
+        consensus: ConsensusLookup | None = None,
+        capm: CapmLookup | None = None,
+    ) -> ValuationResult:
+        years = whole_years(params, "years")
+        if years < 1:
+            raise AnalysisError("Hold for at least one year.")
+        discount = params["discount"]
+        if discount <= -1:
+            raise AnalysisError(f"discount must be above -1 (-100%), got {discount}.")
+        exit_pe = params["exit_pe"]
+        if exit_pe is not None and exit_pe <= 0:
+            raise AnalysisError(f"exit_pe must be positive, got {exit_pe}.")
+
+        year, quarter = split_fiscal_period(fiscal_period)
+        end = period_end(financials, year, quarter)
+        found_period = f"{year}{quarter}"
+        try:
+            annual = AnnualFigures(financials[financials["data_date"] <= end])
+        except AnalysisError:
+            raise AnalysisError(f"No annual (10-K) figures loaded up to {found_period}.") from None
+        price_date = parse_data_date(end)
+        current_price = cents(price(ticker, price_date))
+        warnings: list[str] = []
+
+        # Step 1: the years used.
+        net_income = annual.by_year(NET_INCOME, "IS")
+        equity = annual.by_year(EQUITY, "BS")
+        eps = annual.by_year(EPS, "IS")
+        t = annual.latest_year
+        used = [y for y in range(t - HISTORY_YEARS + 1, t + 1) if y in net_income and y - 1 in equity]
+        if len(used) < FEWEST_YEARS:
+            raise AnalysisError(f"Fewer than {FEWEST_YEARS} fiscal years to FY{t} have both net income and the equity "
+                                "at the start of the year; Buffettology needs a record. Try the DCF.")
+        negative = [y for y in used if equity[y - 1] <= 0]
+        if negative:
+            raise AnalysisError(f"Equity at the start of FY{', FY'.join(map(str, negative))} was zero or negative "
+                                "(buybacks or losses), so a return on equity means nothing. Try the DCF.")
+        span = f"FY{used[0]}-FY{used[-1]}" + (f", {len(used)} years" if len(used) != used[-1] - used[0] + 1 else "")
+        steps = [Step("Years used", len(used), span)]
+
+        # Step 2: return on equity.
+        income_sum, equity_sum = cents(sum(net_income[y] for y in used)), cents(sum(equity[y - 1] for y in used))
+        roe = round(income_sum / equity_sum, 4)
+        steps.append(Step("Return on equity", roe, f"{_m(income_sum)} (net income) / {_m(equity_sum)} "
+                                                   "(equity at the start of each year), millions", PERCENT))
+        if roe > HIGH_ROE:
+            warnings.append(f"Return on equity is {roe:.0%}: buybacks or write-downs have likely shrunk equity, which "
+                            "inflates it and so the growth it implies.")
+
+        # Step 3: payout.
+        payout, payout_formula = _payout(annual, used, net_income, eps)
+        steps.append(Step("Payout", payout, payout_formula, PERCENT))
+        if payout > 1:
+            warnings.append(f"The company paid out {payout:.0%} of its earnings: it keeps nothing to grow on.")
+
+        # Step 4: growth.
+        if params["growth"] is not None:
+            growth, how = params["growth"], "given"
+        else:
+            implied = round(roe * (1 - payout), 4)
+            growth, how = held(implied, f"{roe} (return on equity) x (1 - {payout}) (payout)")
+            if growth != implied:
+                warnings.append(f"Return on equity x share kept gives {implied:.2%} a year; held to {growth:.0%}.")
+        steps.append(growth_step(growth, how))
+
+        # Step 5: EPS and dividends.
+        if t not in eps or eps[t] <= 0:
+            raise AnalysisError(f"Diluted EPS for FY{t} is {'not reported' if t not in eps else eps[t]}; "
+                                "Buffettology projects from a profit. Try the DCF.")
+        recent = [eps[y] for y in range(t - 2, t + 1) if y in eps]
+        typical = cents(median(recent))
+        if len(recent) == 3 and typical > 0 and abs(eps[t] / typical - 1) > EPS_OFF_MEDIAN:
+            warnings.append(f"FY{t} EPS ({eps[t]}) is more than {EPS_OFF_MEDIAN:.0%} off its 3-year median ({typical}): "
+                            "a one-off year moves the whole projection.")
+        projected, dividends = cents(eps[t]), []
+        steps.append(Step(f"EPS, FY{t} (year 0)", projected, "10-K diluted EPS"))
+        for y in range(1, years + 1):
+            previous, projected = projected, cents(projected * (1 + growth))
+            dividends.append(cents(projected * payout))
+            steps.append(Step(f"EPS, year {y}", projected, f"{previous} x (1 + {growth})"))
+        steps.append(Step(f"Dividends, years 1-{years}", cents(sum(dividends)), f"each year's EPS x {payout}"))
+        steps.append(Step(DISCOUNT_LABEL, discount, "required annual return" + ("" if discount != REQUIRED_RETURN
+                                                                                else " (default)"), PERCENT))
+        dividends_value = cents(present_value(dividends, discount))
+        steps.append(Step("Dividends, present value", dividends_value, f"each year's dividend / (1 + {discount})^year"))
+
+        # Steps 6-8: the sale at each exit multiple.
+        if exit_pe is not None:
+            multiples = [("Your exit P/E", round(exit_pe, 2))]
+        else:
+            past = _past_pes(ticker, annual, used, eps, price, steps)
+            if not past:
+                raise AnalysisError("No past P/E: every year in the record is a loss or has no price. "
+                                    "Type an exit P/E (your fair multiple).")
+            if len(past) < FEW_PE_YEARS:
+                warnings.append(f"Only {len(past)} past P/E{'s' if len(past) > 1 else ''}: a thin range for the sale.")
+            multiples = [("Low past P/E", min(past)), ("Median past P/E", cents(median(past))),
+                         ("High past P/E", max(past))]
+            if max(past) > PE_OFF_MEDIAN * multiples[1][1]:
+                warnings.append(f"The high past P/E ({max(past)}) is over {PE_OFF_MEDIAN} times the median: that year's "
+                                "earnings were likely a one-off low, so read the high scenario with care.")
+        scenarios = []
+        for label, pe in multiples:
+            exit_price = cents(projected * pe)
+            value = cents(dividends_value + exit_price / (1 + discount) ** years)
+            period_return = return_with_sale(current_price, dividends, exit_price)
+            scenarios.append(Scenario(f"{label} ({pe})", exit_price, value, period_return))
+            steps.append(Step(f"Sale in {years} years at {label.lower()}", exit_price, f"{projected} (EPS) x {pe}"))
+            steps.append(Step(f"Value at {label.lower()}", value,
+                              f"{dividends_value} + {exit_price} / (1 + {discount})^{years}"))
+        headline = scenarios[0] if exit_pe is not None else scenarios[1]
+        return ValuationResult(self.name, ticker, found_period, price_date, current_price, headline.value,
+                               tuple(steps), tuple(warnings), tuple(dividends), tuple(scenarios))
+
+
+def _payout(annual: AnnualFigures, used: list[int], net_income: dict[int, float],
+            eps: dict[int, float]) -> tuple[float, str]:
+    """Step 3's payout and its formula: per share when every year that paid a dividend files one per share and
+    has EPS, else dividends paid / net income; 0 when the company paid none."""
+    per_share = annual.by_year(DIVIDENDS_PER_SHARE, "IS")
+    paid = {y: abs(v) for y, v in annual.by_year(DIVIDENDS_PAID, "CF").items()}
+    paying = [y for y in used if per_share.get(y) or paid.get(y)]
+    if not paying:
+        return 0.0, "no dividends paid"
+    if all(per_share.get(y) and y in eps for y in paying):
+        shares_years = [y for y in used if y in eps]
+        dividends, earnings = (cents(sum(f.get(y) or 0.0 for y in shares_years)) for f in (per_share, eps))
+        if earnings <= 0:
+            raise AnalysisError("EPS over the record adds up to a loss; no payout can be measured. Try the DCF.")
+        return round(dividends / earnings, 4), f"{dividends} (dividends per share) / {earnings} (diluted EPS), summed"
+    dividends, earnings = cents(sum(paid.get(y) or 0.0 for y in used)), cents(sum(net_income[y] for y in used))
+    if earnings <= 0:
+        raise AnalysisError("Net income over the record adds up to a loss; no payout can be measured. Try the DCF.")
+    return round(dividends / earnings, 4), f"{_m(dividends)} (dividends paid) / {_m(earnings)} (net income), millions"
+
+
+def _past_pes(ticker: str, annual: AnnualFigures, used: list[int], eps: dict[int, float], price: PriceLookup,
+              steps: list[Step]) -> list[float]:
+    """Each used year's P/E at its fiscal year end (a step each), loss years and years without a price skipped."""
+    ends, pes = annual.year_ends("IS"), []
+    for y in used:
+        if eps.get(y, 0) <= 0 or y not in ends:
+            continue
+        try:
+            close = cents(price(ticker, parse_data_date(ends[y])))
+        except AnalysisError:
+            continue
+        pe = cents(close / eps[y])
+        pes.append(pe)
+        steps.append(Step(f"FY{y} P/E", pe, f"{close} (price on {parse_data_date(ends[y])}) / {eps[y]} (EPS)"))
+    return pes
+

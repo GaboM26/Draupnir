@@ -35,6 +35,7 @@ from draupnir.models.graham import (Criterion, GrahamCategory, GrahamRating, Gro
 from draupnir.models.valuation import PERCENT, CapmInputs, EpsConsensus, Step, ValuationResult, verdict
 from draupnir.services import bonds, financial_summary, fund, graham, peers, ratios, storage
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup, QuoteLookup
+from draupnir.services.returns import return_with_sale
 from draupnir.services.valuation import MODELS, ValuationModel
 
 log = logging.getLogger(__name__)
@@ -121,7 +122,7 @@ def _valuation(model: ValuationModel, sources: Sources, args: list[str]) -> tupl
     return result, data.company
 
 
-# ---- !dcf / !pe ---------------------------------------------------------------------------------
+# ---- !buffett / !dcf / !pe ---------------------------------------------------------------------------------
 
 def _valuation_embed(model: ValuationModel) -> Callable[[Sources, list[str]], discord.Embed]:
     def build(sources: Sources, args: list[str]) -> discord.Embed:
@@ -137,11 +138,20 @@ def _valuation_embed(model: ValuationModel) -> Callable[[Sources, list[str]], di
         if result.warnings:   # before the calculation table, so size trims drop the table first
             embed.add_field(name="⚠️ Read this value with care", inline=False,
                             value=_clip("\n".join(f"• {w}" for w in result.warnings), FIELD_LIMIT))
+        if result.scenarios:
+            embed.add_field(name="At each exit P/E", inline=False, value="\n".join(
+                f"{s.label}: value **${s.value:,.2f}** · return at today's price "
+                f"{_return_text(return_with_sale(price, result.dividends, s.exit_price))}" for s in result.scenarios))
         _add_table(embed, "Calculation", result.steps)
-        embed.set_footer(text=f"{FOOTER} · reported figures; growth: analysts' consensus, discount: CAPM, unless given · m = millions "
+        blanks = ", ".join(f"{key}: {meaning}" for key, meaning in model.blank.items())
+        embed.set_footer(text=f"{FOOTER} · reported figures; {blanks}, unless given · m = millions "
                               "· per-share figures on today's share basis")
         return _fit(embed)
     return build
+
+
+def _return_text(rate: float | None) -> str:
+    return "n/a" if rate is None else f"{rate:.2%} a year"
 
 
 def _add_table(embed: discord.Embed, name: str, steps: tuple[Step, ...]) -> None:
@@ -423,6 +433,9 @@ def _ratio_text(ratio) -> str:
 
 SUMMARY_RATIOS = ("EV/EBITDA", "P/E", "P/S", "PEG", "FCF yield", "ROE", "Net debt / EBITDA")   # a financial company adds its Financials group
 
+SUMMARY_MODELS = ("dcf", "pe")     # Buffettology not yet (owner, 2026-12-21)
+
+
 def summary_embed(sources: Sources, args: list[str]) -> discord.Embed:
     """One field per model; a model that cannot value the company shows why instead. A fund gets its fund card."""
     ticker = _ticker(args, "!summary TICKER")
@@ -433,7 +446,7 @@ def summary_embed(sources: Sources, args: list[str]) -> discord.Embed:
     quote = _quote(sources, ticker)
     embed = _embed(data.company, ticker, f"Summary · latest filing {data.latest_period}",
                    f"Price today: {quote.text}", discord.Colour.blurple())
-    for model in MODELS.values():
+    for model in (MODELS[name] for name in SUMMARY_MODELS):
         try:
             result, _ = _valuation(model, sources, [ticker])
         except AnalysisError as exc:
@@ -689,7 +702,7 @@ def _figure_text(figure: fs.Figure) -> str:
 
 # ---- !email ------------------------------------------------------------------------------------
 
-EMAIL_COMMANDS = ("!summary", "!dcf", "!pe", "!graham", "!ratios", "!compare")
+EMAIL_COMMANDS = ("!summary", "!buffett", "!dcf", "!pe", "!graham", "!ratios", "!compare")
 EMAIL_ADDRESS = re.compile(r"[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[^@\s,;<>\".]+")   # one plain address, no display name
 
 
@@ -792,8 +805,7 @@ def help_embed(sources: Sources, args: list[str]) -> discord.Embed:
 
 
 def _params_help(model: ValuationModel) -> str:
-    derived = {"growth": "consensus", "discount": "CAPM"}
-    return " ".join(f"`{key}={derived.get(key, 'history') if value is None else f'{value:g}'}`"
+    return " ".join(f"`{key}={model.blank.get(key, 'history') if value is None else f'{value:g}'}`"
                     for key, value in model.default_params().items())
 
 
@@ -804,6 +816,10 @@ COMMANDS: dict[str, tuple[Callable[[Sources, list[str]], discord.Embed | list[di
     "!compare": (compare_embed, "`!compare TICKER [TICKER]`\nThe Intelligent Investor's chapter 18 financial summary, "
                                 "side by side: TICKER beside the company closest to it in size in its industry, "
                                 "or beside the second TICKER."),
+    "!buffett": (_valuation_embed(MODELS["buffett"]),
+                 f"`!buffett TICKER [PERIOD] [key=value ...]`\nBuffettology: growth from return on equity x share kept, "
+                 f"dividends plus a sale at the past P/E range; the price that earns the required return, and the "
+                 f"return at today's price. Defaults: {_params_help(MODELS['buffett'])}"),
     "!dcf": (_valuation_embed(MODELS["dcf"]),
              f"`!dcf TICKER [PERIOD] [key=value ...]`\nDiscounted cash flow. Defaults: {_params_help(MODELS['dcf'])}"),
     "!pe": (_valuation_embed(MODELS["pe"]),
@@ -814,7 +830,7 @@ COMMANDS: dict[str, tuple[Callable[[Sources, list[str]], discord.Embed | list[di
     "!explain": (explain_embed, "`!explain TICKER RATIO [graham]`\nOne ratio in full: benchmark, what the literature "
                                 "says, how it is computed. e.g. `!explain ko peg`, `!explain aapl ev/ebitda graham`"),
     "!graham": (graham_embed, "`!graham TICKER`\nBenjamin Graham's defensive and enterprising criteria, and the grade."),
-    "!email": (email_embed, "`!email TICKER [ADDRESS]`\nThe full report (summary, DCF, P/E, Graham, ratios, chapter 18 "
+    "!email": (email_embed, "`!email TICKER [ADDRESS]`\nThe full report (summary, Buffettology, DCF, P/E, Graham, ratios, chapter 18 "
                             "comparison) for TICKER, sent as one email to ADDRESS, or to the bot's default address."),
     "!help": (help_embed, "This list."),
 }

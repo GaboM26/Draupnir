@@ -31,6 +31,8 @@ class ValuationModel(ABC):
     """Stable identifier used in URLs and the CLI, e.g. 'dcf'."""
     label: ClassVar[str]
     """Human-readable name, e.g. 'Discounted Cash Flow'."""
+    blank: ClassVar[dict[str, str]] = {}
+    """What a parameter left blank (default None) becomes, in a few words, e.g. {'discount': 'CAPM'}."""
 
     @abstractmethod
     def default_params(self) -> dict[str, float | None]:

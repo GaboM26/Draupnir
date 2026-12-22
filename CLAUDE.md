@@ -3,7 +3,7 @@
 Fundamental stock analysis on SEC EDGAR data: pull a company's financial statements,
 normalize them into quarterly figures, and estimate intrinsic value (DCF and P/E models).
 Served to the owner through a small localhost web UI (enter a ticker, see statements, valuations,
-the Graham rating, key ratios with benchmarks, Graham's chapter-18 financial summary table, for an ETF its fund page, and an uploaded portfolio's risk) and a Discord bot (`!summary`, `!compare`, `!dcf`, `!pe`, `!ratios`, `!explain`, `!graham`, `!email`, `!help`).
+the Graham rating, key ratios with benchmarks, Graham's chapter-18 financial summary table, for an ETF its fund page, and an uploaded portfolio's risk) and a Discord bot (`!summary`, `!compare`, `!buffett`, `!dcf`, `!pe`, `!ratios`, `!explain`, `!graham`, `!email`, `!help`).
 
 ## Known bugs
 
@@ -44,6 +44,16 @@ the last projected year's rate down to the terminal rate over N more years, show
 value" line before the terminal value; default 0 = the previous model unchanged. The statements and ratios pages (one line), the
 financial summary page, `!compare` (a section) and `!summary` / `!ratios` (a field) show the estimates: EPS for the
 current and next fiscal year, expected EPS growth (unheld) and forward P/E on next year's estimate.
+
+Buffettology (owner, 2026-12-21; the default valuation): one stock page "Valuation" with a model dropdown (`?model=buffett|dcf|pe`;
+old /dcf and /pe addresses redirect) and each model's settings behind a gear. services/valuation/buffett.py: pooled ROE (net income /
+start-of-year equity) and payout (dividends per share / EPS, else dividends paid / net income) over up to ten 10-K years; growth =
+ROE x (1 - payout), held 0-20%; EPS per share for `years` (15, owner; 10 = the classic spreadsheet), dividends at the payout, sale at
+the past low / median / high fiscal-year-end P/E (or a typed `exit_pe`); value = the price that earns `discount` (12%, owner); the
+yearly return at today's price per exit P/E (pages and bot, services/returns.py). No taxes (owner). Refused with negative starting
+equity (MO). Warned: ROE over 40% (buybacks: AAPL ~100%, NVDA, MSFT sit at the 20% cap, values 2-5x the price), payout over 100%,
+growth held, a one-off last-year EPS or a high P/E over twice the median (KO FY2017: 157). `!buffett TICKER`; in `!email`, not in
+`!summary` yet (owner). Later (offered): Burry-style owner earnings in place of net income; IV15 is this model at 15%.
 
 Beta and CAPM discount rate (since 2026-12-06, owner): beta = covariance / variance of five years of monthly
 total returns (Yahoo adjusted closes) against SPY, adjusted 2/3 raw + 1/3 (services/market.py). The ratios
@@ -281,6 +291,7 @@ src/draupnir/
     figures.py           #   reading statement rows: shared line names, fiscal-year (10-K) figures, period end, total debt (pure)
     eps.py               #   EPS history: quarterly diluted EPS, yearly sums, growth from 10-K EPS (pure)
     growth.py            #   growth limits (0-20%) and analysts' expected EPS growth (pure)
+    returns.py           #   yearly return of a price for a stream of cash (Excel's RATE, bisection; pure)
     storage.py           #   in-memory company and fund stores (fetch on demand, 12 h freshness, LRU); no disk
     graham.py            #   Graham defensive/enterprising criteria and grade (pure; page /stock/<t>/graham)
     industry.py          #   SIC code -> GICS-style sector name (pure)
@@ -297,7 +308,7 @@ src/draupnir/
     financial_summary.py #   Intelligent Investor ch. 18 comparison table, one column per ticker (pure; page /stock/<t>/summary)
     valuation/           #   the valuation calculator. Pure: no DB, no network.
       base.py            #     ValuationModel ABC, PriceLookup, ConsensusLookup, consensus_growth
-      dcf.py, pe.py      #     concrete models; register new ones in MODELS (valuation/__init__.py)
+      buffett.py, dcf.py, pe.py  # concrete models; register new ones in MODELS (valuation/__init__.py)
   clients/               # external services. The only package that does network I/O.
     sec.py               #   SEC EDGAR: ticker lists (companies, funds), submissions + companyfacts JSON, filing files (R pages, N-PORT), rate limit, User-Agent
     fred.py              #   FRED API: Moody's Aaa corporate bond yield (Graham's growth formula)

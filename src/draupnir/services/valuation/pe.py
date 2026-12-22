@@ -68,6 +68,7 @@ FALLBACK_GROWTH = 0.09
 class PeModel(ValuationModel):
     name = "pe"
     label = "Price / Earnings"
+    blank = {"growth": "analysts' consensus", "discount": "CAPM"}
 
     def default_params(self) -> dict[str, float | None]:
         return {

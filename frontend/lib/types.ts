@@ -169,6 +169,14 @@ export interface ValuationModel {
   name: string;
   label: string;
   params: Record<string, number | null>; // null: worked out from the company when left blank
+  blank: Record<string, string>; // what a parameter left blank becomes, in a few words
+}
+
+export interface Scenario {
+  label: string;
+  exit_price: number;
+  value: number;
+  period_return: number | null;
 }
 
 export interface ValuationPage {
@@ -182,8 +190,10 @@ export interface ValuationPage {
     verdict: string;
     steps: Step[];
     warnings: string[];
+    dividends: number[];
+    scenarios: Scenario[]; // Buffettology: the sale at each exit P/E
   };
-  quote: (Quote & { verdict: string }) | Reason;
+  quote: (Quote & { verdict: string; returns: (number | null)[] }) | Reason; // returns: one per scenario
 }
 
 export type Outcome = "Pass" | "Fail" | "Not enough data" | "Not applicable";

@@ -140,6 +140,7 @@ class DcfInputs:
 class DcfModel(ValuationModel):
     name = "dcf"
     label = "Discounted Cash Flow"
+    blank = {"growth": "analysts' consensus", "discount": "CAPM"}
 
     def default_params(self) -> dict[str, float | None]:
         return {

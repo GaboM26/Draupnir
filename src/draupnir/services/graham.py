@@ -39,7 +39,7 @@ GROWTH FORMULA (The Intelligent Investor, ch. 11; the 4.4 / Y adjustment is Grah
   value = eps3 x (8.5 + 2g) x 4.4 / Y
   g    annual EPS growth in percent, measured as in defensive criterion 5:
            (median(EPS t-2 .. t) / median(EPS t-9 .. t-7)) ^ (1/7) - 1     (window centres 7 years apart)
-       held to 0-20% (services/valuation/base.GROWTH_LIMITS). Graham meant expected growth over the next
+       held to 0-20% (services/growth.GROWTH_LIMITS). Graham meant expected growth over the next
        7-10 years; choice: past growth, so the page stays historical. Not computed when it cannot be
        measured (no default rate).
   Y    Moody's seasoned Aaa corporate bond yield today, in percent (FRED); 4.4 was its level in 1962.
@@ -86,7 +86,11 @@ import pandas as pd
 from draupnir.models.errors import AnalysisError
 from draupnir.models.graham import (Criterion, GrahamCategory, GrahamRating, GrowthValue, ListingHistory,
                                     MarginOfSafety, Outcome, WarrantAdjustment)
-from draupnir.services.valuation.base import QuoteLookup, held, parse_data_date
+from draupnir.services.figures import (CURRENT_ASSETS, CURRENT_LIABILITIES, DIVIDENDS_PAID, DIVIDENDS_PER_SHARE, EPS, EQUITY,
+                                       GOODWILL, INTANGIBLES, NET_INCOME, SALES, SHARES, AnnualFigures)
+from draupnir.services.growth import held
+from draupnir.services.lookups import QuoteLookup
+from draupnir.utils.helpers import parse_data_date
 
 WarrantLookup = Callable[[str], tuple[str, float, date]]
 """ticker -> (listed warrant's symbol, its latest price, that price's date); AnalysisError when none trades."""
@@ -105,26 +109,11 @@ EARNING_POWER_WINDOWS = {PAST_10: (10, 7), PAST_5: (5, 5)}       # basis: (years
 # By display name (services/tag_map.csv, else the SEC tag split into words). For each year the first
 # name in a list that has a value is used.
 
-SALES = ("Total Revenue", "Net Sales", "Revenue From Contract With Customer Excluding Assessed Tax",
-         "Sales Revenue Goods Net", "Sales Revenue Services Net",
-         "Real Estate Revenue", "Homebuilding Revenue")                                            # IS
-# "Profit Loss" includes minority interests; used only when no net income line is reported.
-NET_INCOME = ("Net Income", "Net Income Loss Available To Common Stockholders Basic", "Profit Loss")  # IS
-EPS = ("EPS (Diluted)", "EPS (Basic)")                                                             # IS
-DIVIDENDS_PER_SHARE = ("Dividends Per Share", "Common Stock Dividends Per Share Cash Paid")         # IS
-DIVIDENDS_PAID = ("Dividends Paid", "Payments Of Dividends Common Stock")                          # CF
-CURRENT_ASSETS = ("Total Current Assets",)                                                         # BS
-CURRENT_LIABILITIES = ("Total Current Liabilities",)                                               # BS
 # Non-current debt first; the last three include the current portion and are used only as a fallback.
 LONG_TERM_DEBT = ("Long-Term Debt (Non-current)", "Long Term Debt And Capital Lease Obligations",
                   "Unsecured Long Term Debt", "Long Term Debt",
                   "Long Term Debt And Capital Lease Obligations Including Current Maturities",
                   "Senior Notes", "Debt And Capital Lease Obligations")                            # BS
-EQUITY = ("Total Stockholders' Equity",
-          "Stockholders Equity Including Portion Attributable To Noncontrolling Interest")        # BS
-GOODWILL = ("Goodwill",)                                                                           # BS
-INTANGIBLES = ("Intangible Assets, Net",)                                                          # BS
-SHARES = ("Shares Outstanding",)                                                                   # BS
 WARRANTS = ("Warrants Outstanding",)                                                               # BS, count
 WARRANT_FAIR_VALUE = ("Warrants (Fair Value)",)                                                    # BS, USD
 
@@ -284,64 +273,14 @@ def _first(rows: pd.DataFrame, names: tuple[str, ...]) -> float | None:
     return None
 
 
-class AnnualFigures:
-    """A company's fiscal-year (10-K) figures, by fiscal year.
-
-    Annual rows are those filed for fiscal period "FY": full-year values (qtrs "4") on the income
-    and cash flow statements, and every balance-sheet row (year-end values; stored with qtrs "0" on a
-    first load and "4" afterwards). When a year was filed more than once (e.g. an amended 10-K), the
-    last row loaded wins.
-    """
-
-    def __init__(self, financials: pd.DataFrame):
-        fy_rows = financials[(financials["fq"] == "FY") & financials["value"].notna()]
-        flows = fy_rows[fy_rows["stmt"].isin(["IS", "CF"]) & (fy_rows["qtrs"] == "4")]
-        balances = fy_rows[fy_rows["stmt"] == "BS"]
-        self._rows = pd.concat([flows, balances])
-        self._rows = self._rows.assign(fy=self._rows["fy"].astype(int))
-        if self._rows.empty:
-            raise AnalysisError("No annual (10-K) figures loaded for this company.")
-        self.years = set(self._rows["fy"])
-        self.latest_year = max(self.years)
-
-    def by_year(self, names: tuple[str, ...], statement: str) -> dict[int, float]:
-        """{fiscal year: value} using, for each year, the first of `names` reported that year."""
-        rows = self._rows[self._rows["stmt"] == statement]
-        values: dict[int, float] = {}
-        for name in names:
-            for year, group in rows[rows["tag_renamed"] == name].groupby("fy"):
-                values.setdefault(int(year), float(group["value"].iloc[-1]))
-        return values
-
-    def value(self, names: tuple[str, ...], statement: str, year: int) -> float | None:
-        return self.by_year(names, statement).get(year)
-
-    def years_with(self, *statements: str) -> set[int]:
-        """Fiscal years with at least one annual row on any of `statements`."""
-        return set(self._rows.loc[self._rows["stmt"].isin(statements), "fy"])
-
-    def has_balance_sheet(self, year: int) -> bool:
-        return bool(((self._rows["stmt"] == "BS") & (self._rows["fy"] == year)).any())
-
-    def dividends_by_year(self) -> dict[int, float]:
-        """{fiscal year: dividend measure}, 0 for years with an income or cash flow statement
-        but no dividend line.
-
-        Choice: a year counts as paying when either dividends per share or dividends paid (cash flow)
-        is positive; the value is whichever is found first, per share preferred.
-        """
-        per_share = self.by_year(DIVIDENDS_PER_SHARE, "IS")
-        paid = self.by_year(DIVIDENDS_PAID, "CF")
-        return {year: per_share.get(year) or paid.get(year) or 0.0 for year in self.years_with("IS", "CF")}
-
-    def describe_dividend(self, year: int) -> str:
-        per_share = self.value(DIVIDENDS_PER_SHARE, "IS", year)
-        if per_share:
-            return f"FY{year} dividends per share: {per_share:,.2f}"
-        paid = self.value(DIVIDENDS_PAID, "CF", year)
-        if paid:
-            return f"FY{year} dividends paid: {_usd(paid)}"
-        return f"FY{year}: no dividend reported"
+def _describe_dividend(annual: AnnualFigures, year: int) -> str:
+    per_share = annual.value(DIVIDENDS_PER_SHARE, "IS", year)
+    if per_share:
+        return f"FY{year} dividends per share: {per_share:,.2f}"
+    paid = annual.value(DIVIDENDS_PAID, "CF", year)
+    if paid:
+        return f"FY{year} dividends paid: {_usd(paid)}"
+    return f"FY{year}: no dividend reported"
 
 
 # --- Criteria ---------------------------------------------------------------------------------------
@@ -456,7 +395,7 @@ def _current_dividend(annual: AnnualFigures, t: int) -> Criterion:
     dividends = annual.dividends_by_year()
     if t not in dividends:
         return Criterion("3", rule, benchmark, f"No FY{t} income or cash flow statement loaded", Outcome.UNKNOWN)
-    return Criterion("3", rule, benchmark, annual.describe_dividend(t), _outcome(dividends[t] > 0))
+    return Criterion("3", rule, benchmark, _describe_dividend(annual, t), _outcome(dividends[t] > 0))
 
 
 def _eps_above_four_years_ago(eps: dict[int, float], t: int) -> Criterion:

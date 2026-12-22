@@ -34,7 +34,8 @@ from draupnir.models.graham import (Criterion, GrahamCategory, GrahamRating, Gro
                                    WarrantAdjustment)
 from draupnir.models.valuation import PERCENT, CapmInputs, EpsConsensus, Step, ValuationResult, verdict
 from draupnir.services import bonds, financial_summary, fund, graham, peers, ratios, storage
-from draupnir.services.valuation import CapmLookup, ConsensusLookup, MODELS, PriceLookup, QuoteLookup, ValuationModel
+from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup, QuoteLookup
+from draupnir.services.valuation import MODELS, ValuationModel
 
 log = logging.getLogger(__name__)
 

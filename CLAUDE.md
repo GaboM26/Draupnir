@@ -277,6 +277,10 @@ src/draupnir/
   services/              # business logic. Receives data and clients as arguments.
     ingest.py            #   SEC companyfacts JSON -> company row + FinancialRows; to_quarterly. Pure.
     tag_map.csv          #   which SEC tags are loaded, on which statement, under which display name
+    lookups.py           #   the callables services get in place of clients (price on a date, today's quote, consensus, CAPM)
+    figures.py           #   reading statement rows: shared line names, fiscal-year (10-K) figures, period end, total debt (pure)
+    eps.py               #   EPS history: quarterly diluted EPS, yearly sums, growth from 10-K EPS (pure)
+    growth.py            #   growth limits (0-20%) and analysts' expected EPS growth (pure)
     storage.py           #   in-memory company and fund stores (fetch on demand, 12 h freshness, LRU); no disk
     graham.py            #   Graham defensive/enterprising criteria and grade (pure; page /stock/<t>/graham)
     industry.py          #   SIC code -> GICS-style sector name (pure)
@@ -302,6 +306,9 @@ src/draupnir/
     mail.py              #   SMTP (STARTTLS) for `!email`
   utils/
     helpers.py           # generic helpers with no domain knowledge; only when shared by 2+ modules
+
+Shared helpers live in their own small modules (above), never in one feature's file: Graham, the ratios and the
+Graham comparison load no valuation model (tests/services/test_imports.py).
 tests/                   # mirrors src/draupnir/ (tests/api/, tests/services/, tests/models/)
 frontend/                # Next.js web UI (App Router, TypeScript, Tailwind) over the JSON API
   app/                   #   pages (`<route>/page.tsx`), components/, styles/globals.css

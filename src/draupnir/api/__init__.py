@@ -12,7 +12,7 @@ from draupnir.models.search import SearchHit
 from draupnir.services.graham import AaaYieldLookup, WarrantLookup
 from draupnir.services.peers import IndustryMedians
 from draupnir.services.storage import CompanyStore, Store
-from draupnir.services.valuation import CapmLookup, ConsensusLookup, PriceLookup, QuoteLookup
+from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup, QuoteLookup
 
 ListingLookup = Callable[[str], ListingHistory]
 """ticker -> Yahoo trading record; AnalysisError when Yahoo has none."""

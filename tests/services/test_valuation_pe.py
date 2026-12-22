@@ -6,7 +6,7 @@ import pytest
 from draupnir.models.errors import AnalysisError
 from draupnir.models.valuation import Beta, CapmInputs
 from draupnir.services.valuation import MODELS
-from draupnir.services.valuation.pe import measured_growth
+from draupnir.services.eps import measured_growth
 
 
 def _eps(data_date, fy, fq, value, stmt="IS", qtrs="0"):

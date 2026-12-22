@@ -10,32 +10,19 @@ return a ValuationResult. They never touch the database or the network themselve
 
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping
-from datetime import date, datetime
+from collections.abc import Mapping
 from typing import ClassVar
 
 import pandas as pd
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.valuation import PERCENT, CapmInputs, EpsConsensus, Step, ValuationResult
+from draupnir.models.valuation import PERCENT, CapmInputs, Step, ValuationResult
 from draupnir.services import market
-
-PriceLookup = Callable[[str, date], float]
-"""(ticker, date) -> closing price on that date or the next trading day."""
-
-QuoteLookup = Callable[[str], tuple[float, date]]
-"""ticker -> (latest price, its date); AnalysisError when there is none."""
-
-ConsensusLookup = Callable[[str], EpsConsensus]
-"""ticker -> analysts' EPS estimates today; AnalysisError when there are none."""
-
-CapmLookup = Callable[[str, date], CapmInputs]
-"""(ticker, day) -> beta over the five years up to `day` and the risk-free rate on it (services/market.py);
-AnalysisError when there are not enough prices."""
+from draupnir.services.growth import expected_eps_growth, held
+from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
 
 FALLBACK_DISCOUNT = 0.09       # discount rate when none is given and CAPM has no prices
 EQUITY_RISK_PREMIUM = market.EQUITY_RISK_PREMIUM
-GROWTH_LIMITS = (0.0, 0.20)     # a growth rate is held between these: high rates rarely last
 GROWTH_LABEL = "Growth rate"
 
 
@@ -101,13 +88,6 @@ def whole_years(params: Mapping[str, float | None], key: str) -> int:
     return int(value)
 
 
-def held(rate: float, how: str) -> tuple[float, str]:
-    """`rate` held to GROWTH_LIMITS, and `how` saying so when it was."""
-    low, high = GROWTH_LIMITS
-    kept = min(max(rate, low), high)
-    return kept, how if kept == rate else f"{how} = {rate}, held to {low}-{high}"
-
-
 def consensus_growth(ticker: str, financials: pd.DataFrame, end: str,
                      consensus: ConsensusLookup | None) -> tuple[float | None, str]:
     """Analysts' expected annual EPS growth for a valuation as of `end` (YYYYMMDD): their five-year rate
@@ -124,21 +104,6 @@ def consensus_growth(ticker: str, financials: pd.DataFrame, end: str,
         return None, str(exc)
     rate, how = expected_eps_growth(estimate)
     return (None, how) if rate is None else held(rate, how)
-
-
-def expected_eps_growth(estimate: EpsConsensus) -> tuple[float | None, str]:
-    """Analysts' expected annual EPS growth, not held to any limit: their five-year rate when they give
-    one, else next fiscal year's estimate against the last reported year, annualized over the two years.
-    (rate, how it was found); rate None, with the reason, when a loss makes it meaningless."""
-    source = f"analysts' consensus, {estimate.analysts} analysts (Yahoo Finance)"
-    if estimate.long_term_growth is not None:
-        return round(estimate.long_term_growth, 4), f"{estimate.long_term_growth} (five-year EPS growth, {source})"
-    if estimate.last_year_eps <= 0 or estimate.next_year_eps <= 0:
-        return None, (f"analysts' EPS {estimate.last_year_eps} (last year) -> {estimate.next_year_eps} (next year) "
-                      "includes a loss; no growth rate")
-    rate = round((estimate.next_year_eps / estimate.last_year_eps) ** (1 / 2) - 1, 4)
-    return rate, (f"({estimate.next_year_eps} (next fiscal year, estimate) / {estimate.last_year_eps} "
-                  f"(last fiscal year))^(1/2) - 1 ({source})")
 
 
 DISCOUNT_LABEL = "Discount rate"
@@ -185,54 +150,6 @@ def growth_step(rate: float, how: str) -> Step:
     return Step(GROWTH_LABEL, rate, how, PERCENT)
 
 
-def period_end(rows: pd.DataFrame, year: str, quarter: str) -> str:
-    """Latest `data_date` (YYYYMMDD) among `rows` filed for fiscal `year` + `quarter`."""
-    dates = rows.loc[(rows["fy"] == year) & (rows["fq"] == quarter), "data_date"].dropna()
-    if dates.empty:
-        raise AnalysisError(f"No single-quarter figures loaded for {year}{quarter}.")
-    return dates.max()
-
-
-def parse_data_date(value: str) -> date:
-    return datetime.strptime(value, "%Y%m%d").date()
-
-
-def cents(amount: float) -> float:
-    """Round to cents. Models round every intermediate amount, so each displayed step can be
-    recomputed by hand from the steps before it."""
-    return round(amount, 2)
-
-
 def millions(amount: float) -> str:
     """Company-level amount for a step formula, in millions: 26195000000 -> '26,195.0'."""
     return f"{amount / 1_000_000:,.1f}"
-
-
-# --- Total debt on a balance sheet (DCF, ratios, financial summary) ----------------------------------
-
-DEBT_NONCURRENT = ("Long-Term Debt (Non-current)", "Long Term Debt And Capital Lease Obligations",
-                   "Unsecured Long Term Debt", "Long Term Debt And Finance Leases (Non-current)")  # BS
-DEBT_CURRENT = ("Long-Term Debt (Current)", "Long Term Debt And Capital Lease Obligations (Current)")  # BS
-DEBT_CURRENT_TOTAL = ("Debt (Current)",)          # BS: all debt due within a year, borrowings included
-DEBT_INCLUDING_CURRENT = ("Long Term Debt And Capital Lease Obligations Including Current Maturities",
-                          "Long Term Debt", "Senior Notes",
-                          "Debt And Capital Lease Obligations")                         # BS, used when no split is filed
-SHORT_TERM_BORROWINGS = ("Short-Term Borrowings", "Commercial Paper")                   # BS
-
-
-def total_debt(value: Callable[[tuple[str, ...]], float | None], notes: list[str]) -> float:
-    """Short- plus long-term debt on a filed balance sheet, `value` reading its lines; a balance sheet
-    with no debt line counts as zero debt (noted). Debt due within a year is the filed total (DebtCurrent)
-    or the sum of its parts, whichever is larger: filers differ on whether the total takes in the
-    borrowings they also show apart, and the larger never counts one debt twice."""
-    short_term = value(SHORT_TERM_BORROWINGS) or 0.0
-    noncurrent = value(DEBT_NONCURRENT)
-    if noncurrent is not None:
-        return noncurrent + max(value(DEBT_CURRENT_TOTAL) or 0.0, (value(DEBT_CURRENT) or 0.0) + short_term)
-    including_current = value(DEBT_INCLUDING_CURRENT)
-    if including_current is not None:
-        return including_current + short_term
-    if short_term:
-        return short_term
-    notes.append("No debt line on the balance sheet; counted as zero debt.")
-    return 0.0

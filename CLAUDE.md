@@ -307,7 +307,7 @@ src/draupnir/
     search.py            #   stocks and ETFs by ticker or name: Yahoo's matches held to SEC's lists (pure)
     financial_summary.py #   Intelligent Investor ch. 18 comparison table, one column per ticker (pure; page /stock/<t>/summary)
     valuation/           #   the valuation calculator. Pure: no DB, no network.
-      base.py            #     ValuationModel ABC, PriceLookup, ConsensusLookup, consensus_growth
+      base.py            #     ValuationModel ABC, consensus_growth, CAPM discount (lookup types: services/lookups.py)
       buffett.py, dcf.py, pe.py  # concrete models; register new ones in MODELS (valuation/__init__.py)
   clients/               # external services. The only package that does network I/O.
     sec.py               #   SEC EDGAR: ticker lists (companies, funds), submissions + companyfacts JSON, filing files (R pages, N-PORT), rate limit, User-Agent
@@ -338,8 +338,8 @@ arguments, so they stay pure, testable, and portable (e.g. to a serverless funct
 
 To add or replace a valuation model: subclass `services.valuation.base.ValuationModel`, implement
 `default_params` and `calculate`, add an instance to `MODELS` in `services/valuation/__init__.py`;
-it gets an API page at `/api/valuation/<name>` automatically; for a web page, add it to `STOCK_TOOLS` in
-`frontend/lib/tools.ts` and give its component in `frontend/app/stock/[ticker]/[tool]/page.tsx`.
+it gets an API page at `/api/valuation/<name>` automatically; for the web page, add it to `MODELS` in
+`frontend/app/components/stock/Valuation.tsx` (the Valuation page's dropdown) and, if it needs them, its own hints there.
 
 Frontend split (owner, 2026-12-13): the web UI is a Next.js app in `frontend/` (App Router, TypeScript,
 Tailwind; a few Vitest tests) over the JSON API in `api/endpoints.py`. The old Flask/Jinja pages, their templates and

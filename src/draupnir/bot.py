@@ -139,8 +139,9 @@ def _valuation_embed(model: ValuationModel) -> Callable[[Sources, list[str]], di
             embed.add_field(name="⚠️ Read this value with care", inline=False,
                             value=_clip("\n".join(f"• {w}" for w in result.warnings), FIELD_LIMIT))
         if result.scenarios:
+            at_price = "today's price" if quote.price else "the period-end price"
             embed.add_field(name="At each exit P/E", inline=False, value="\n".join(
-                f"{s.label}: value **${s.value:,.2f}** · return at today's price "
+                f"{s.label}: value **${s.value:,.2f}** · return at {at_price} "
                 f"{_return_text(return_with_sale(price, result.dividends, s.exit_price))}" for s in result.scenarios))
         _add_table(embed, "Calculation", result.steps)
         blanks = ", ".join(f"{key}: {meaning}" for key, meaning in model.blank.items())

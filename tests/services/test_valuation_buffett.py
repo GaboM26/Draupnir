@@ -120,6 +120,34 @@ def test_dividends_paid_when_none_per_share_is_filed():
     assert _steps(result)["Payout"].value == 0.25          # 50m / 200m
 
 
+def test_payout_when_the_dividend_lines_change_over_the_record():
+    rows = _company(overrides={(y, "Dividends Per Share"): None for y in range(2021, 2026)})
+    paid = rows[(rows["tag_renamed"] == "Net Income") & (rows["fq"] == "FY") & (rows["fy"] >= "2021")].assign(
+        stmt="CF", tag_renamed="Dividends Paid", value=10 * M)     # per share to 2020, paid from 2021
+    steps = _steps(_value(pd.concat([rows, paid]), years=2))
+    assert steps["Payout"].value == 0.5                    # 50m / 100m over FY2021-FY2025, not 50m / 200m
+    assert "FY2021, FY2022, FY2023, FY2024, FY2025 (years with dividends paid filed)" in steps["Payout"].formula
+
+
+def test_typed_growth_and_zero_discount():
+    result = _value(_company(), years=2, discount=0, growth=0.05, exit_pe=10)
+    assert _steps(result)["Growth rate"].formula == "given"
+    assert result.dividends == (1.05, 1.1)                 # EPS 2.1, 2.21 (2.205 rounded) x 0.5
+    assert result.intrinsic_value == 24.25                 # 1.05 + 1.1 + 2.21 x 10, undiscounted
+    with pytest.raises(AnalysisError, match="growth must be above -1"):
+        _value(_company(), growth=-2)
+
+
+def test_a_year_without_a_price_has_no_pe():
+    def price(ticker, day):
+        if day.year == 2019:
+            raise AnalysisError("no price")
+        return _price(day)
+
+    steps = _steps(_value(_company(), price=price, years=2))
+    assert "FY2019 P/E" not in steps and "FY2020 P/E" in steps
+
+
 def test_high_return_on_equity_and_one_off_year_are_warned():
     result = _value(_company(net_income=50 * M, overrides={(2025, "EPS (Diluted)"): 4.0}), years=2)
     assert any("Return on equity is 50%" in w for w in result.warnings)
@@ -148,6 +176,7 @@ def test_a_loss_last_year_is_refused():
 def test_annual_return():
     assert annual_return(100, [110]) == 0.1
     assert annual_return(100, [50, 50]) == 0.0
+    assert annual_return(100, [10, 10, 110]) == 0.1         # a bond at par
     assert annual_return(1, [1000]) is None                 # over 100% a year
     assert annual_return(0, [10]) is None
     assert annual_return(10, [0, 0]) is None

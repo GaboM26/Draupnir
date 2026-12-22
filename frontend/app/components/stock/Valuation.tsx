@@ -62,7 +62,10 @@ function Valued({ model }: { model: ValuationModel }) {
   const query = useSearchParams();
   const typed = Object.fromEntries(["period", ...Object.keys(model.params)].map((key) => [key, query.get(key) ?? ""]));
   const [state, retry] = useApi<ValuationPage>(`valuation/${model.name}`, { ticker, ...typed });
-  const [open, setOpen] = useState(() => Object.keys(model.params).some((key) => typed[key] !== ""));
+  // open when a setting in the address differs from its default (a Recalculate writes them all)
+  const [open, setOpen] = useState(() =>
+    Object.entries(model.params).some(([key, value]) => typed[key] !== "" && typed[key] !== String(value ?? "")),
+  );
   return (
     <>
       <Answer state={state} retry={retry} loading="Valuing…">
@@ -146,7 +149,7 @@ function Valued({ model }: { model: ValuationModel }) {
                 name={key}
                 defaultValue={typed[key] || (value ?? "")}
                 inputMode="decimal"
-                required={value !== null}
+                required={open && value !== null} // a hidden input cannot show why it is invalid
                 placeholder={value === null ? (model.blank[key] ?? "from history") : undefined}
               />
             </label>

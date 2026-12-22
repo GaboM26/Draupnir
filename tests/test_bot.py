@@ -63,6 +63,13 @@ def test_buffett_card_shows_each_exit_pe_and_the_return_today():
     assert "return at today's price 10.00% a year" in reply  # $31 today is the 10% value
     assert "Usage: `!buffett TICKER" in respond(buffett, "!buffett")[0].description
 
+    def no_quote(ticker):
+        raise AnalysisError("no price today")
+
+    from dataclasses import replace
+    reply = text(respond(replace(buffett, quote=no_quote), "!buffett abc 2025Q4 years=2 discount=0.1"))
+    assert "return at the period-end price -0.80% a year" in reply
+
 
 def test_help_lists_commands():
     reply = text(respond(sources(), "!help"))

@@ -47,6 +47,11 @@ describe("Valuation", () => {
     expect((screen.getByRole("textbox", { name: "Exit pe" }) as HTMLInputElement).placeholder).toBe("past P/E range");
   });
 
+  it("keeps the gear closed when the address holds only the defaults (as after a Recalculate)", async () => {
+    show("model=buffett&period=2025Q4&years=15&discount=0.12&exit_pe=&growth=");
+    expect((await screen.findByRole("button", { name: /Settings/ })).getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("opens the settings when one is typed in the address", async () => {
     show("years=10");
     expect((await screen.findByRole("button", { name: /Settings/ })).getAttribute("aria-expanded")).toBe("true");

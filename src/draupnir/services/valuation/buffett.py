@@ -36,7 +36,8 @@ dividends along the way and sells at a past P/E at the end. The method, step by 
      each scenario's `exit_price`.
 
 Per share throughout, so buybacks do not dilute the projection. No taxes. Every amount is rounded to cents and each
-rate to 0.01%, at the points listed, so results can be reproduced by hand from the step table.
+measured rate (return on equity, payout, growth, P/E to cents) to 0.01%, at the points listed, so results can be
+reproduced by hand from the step table; typed rates are used as given.
 """
 
 from collections.abc import Mapping
@@ -92,6 +93,8 @@ class BuffettModel(ValuationModel):
         discount = params["discount"]
         if discount <= -1:
             raise AnalysisError(f"discount must be above -1 (-100%), got {discount}.")
+        if params["growth"] is not None and params["growth"] <= -1:
+            raise AnalysisError(f"growth must be above -1 (-100%), got {params['growth']}.")
         exit_pe = params["exit_pe"]
         if exit_pe is not None and exit_pe <= 0:
             raise AnalysisError(f"exit_pe must be positive, got {exit_pe}.")
@@ -190,8 +193,9 @@ class BuffettModel(ValuationModel):
             value = cents(dividends_value + exit_price / (1 + discount) ** years)
             period_return = return_with_sale(current_price, dividends, exit_price)
             scenarios.append(Scenario(f"{label} ({pe})", exit_price, value, period_return))
-            steps.append(Step(f"Sale in {years} years at {label.lower()}", exit_price, f"{projected} (EPS) x {pe}"))
-            steps.append(Step(f"Value at {label.lower()}", value,
+            at = label[0].lower() + label[1:]
+            steps.append(Step(f"Sale in {years} years at {at}", exit_price, f"{projected} (EPS) x {pe}"))
+            steps.append(Step(f"Value at {at}", value,
                               f"{dividends_value} + {exit_price} / (1 + {discount})^{years}"))
         headline = scenarios[0] if exit_pe is not None else scenarios[1]
         return ValuationResult(self.name, ticker, found_period, price_date, current_price, headline.value,
@@ -201,8 +205,9 @@ class BuffettModel(ValuationModel):
 def _payout(annual: AnnualFigures, used: list[int], net_income: dict[int, float],
             eps: dict[int, float]) -> tuple[float, str]:
     """Step 3's payout and its formula: per share when every year that paid a dividend files one per share and
-    has EPS, else dividends paid / net income; 0 when the company paid none."""
-    per_share = annual.by_year(DIVIDENDS_PER_SHARE, "IS")
+    has EPS, else dividends paid / net income over the years whose dividends paid are known; 0 when the company paid
+    none. Dividends filed as negative amounts (outflows) count by their size."""
+    per_share = {y: abs(v) for y, v in annual.by_year(DIVIDENDS_PER_SHARE, "IS").items()}
     paid = {y: abs(v) for y, v in annual.by_year(DIVIDENDS_PAID, "CF").items()}
     paying = [y for y in used if per_share.get(y) or paid.get(y)]
     if not paying:
@@ -213,10 +218,14 @@ def _payout(annual: AnnualFigures, used: list[int], net_income: dict[int, float]
         if earnings <= 0:
             raise AnalysisError("EPS over the record adds up to a loss; no payout can be measured. Try the DCF.")
         return round(dividends / earnings, 4), f"{dividends} (dividends per share) / {earnings} (diluted EPS), summed"
-    dividends, earnings = cents(sum(paid.get(y) or 0.0 for y in used)), cents(sum(net_income[y] for y in used))
+    # years that file only a per-share dividend are left out: their dividends paid are not known
+    counted = [y for y in used if y in paid or not per_share.get(y)]
+    dividends, earnings = cents(sum(paid.get(y, 0.0) for y in counted)), cents(sum(net_income[y] for y in counted))
     if earnings <= 0:
         raise AnalysisError("Net income over the record adds up to a loss; no payout can be measured. Try the DCF.")
-    return round(dividends / earnings, 4), f"{_m(dividends)} (dividends paid) / {_m(earnings)} (net income), millions"
+    years = "" if len(counted) == len(used) else f", FY{', FY'.join(map(str, counted))} (years with dividends paid filed)"
+    return (round(dividends / earnings, 4),
+            f"{_m(dividends)} (dividends paid) / {_m(earnings)} (net income), millions{years}")
 
 
 def _past_pes(ticker: str, annual: AnnualFigures, used: list[int], eps: dict[int, float], price: PriceLookup,

@@ -133,6 +133,7 @@ def test_payout_per_share_skips_a_year_without_eps():
     steps = _steps(_value(_company(overrides={(2017, "EPS (Diluted)"): None}), years=2))
     assert steps["Payout"].value == 0.5                    # 9.0 / 18.0 per share, FY2017 left out
     assert steps["Payout"].formula.startswith("9.0 (dividends per share) / 18.0")
+    assert "FY2016, FY2018," in steps["Payout"].formula and "(years with EPS)" in steps["Payout"].formula
 
 
 def test_typed_growth_and_zero_discount():

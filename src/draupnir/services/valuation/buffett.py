@@ -119,6 +119,9 @@ class BuffettModel(ValuationModel):
         if len(used) < FEWEST_YEARS:
             raise AnalysisError(f"Fewer than {FEWEST_YEARS} fiscal years to FY{t} have both net income and the equity "
                                 "at the start of the year; Buffettology needs a record. Try the DCF.")
+        if t not in eps or eps[t] <= 0:
+            raise AnalysisError(f"Diluted EPS for FY{t} is {'not reported' if t not in eps else eps[t]}; "
+                                "Buffettology projects from a profit. Try the DCF.")
         negative = [y for y in used if equity[y - 1] <= 0]
         if negative:
             raise AnalysisError(f"Equity at the start of FY{', FY'.join(map(str, negative))} was zero or negative "
@@ -152,9 +155,6 @@ class BuffettModel(ValuationModel):
         steps.append(growth_step(growth, how))
 
         # Step 5: EPS and dividends.
-        if t not in eps or eps[t] <= 0:
-            raise AnalysisError(f"Diluted EPS for FY{t} is {'not reported' if t not in eps else eps[t]}; "
-                                "Buffettology projects from a profit. Try the DCF.")
         recent = [eps[y] for y in range(t - 2, t + 1) if y in eps]
         typical = cents(median(recent))
         if len(recent) == 3 and typical > 0 and abs(eps[t] / typical - 1) > EPS_OFF_MEDIAN:
@@ -217,7 +217,9 @@ def _payout(annual: AnnualFigures, used: list[int], net_income: dict[int, float]
         dividends, earnings = (cents(sum(f.get(y) or 0.0 for y in shares_years)) for f in (per_share, eps))
         if earnings <= 0:
             raise AnalysisError("EPS over the record adds up to a loss; no payout can be measured. Try the DCF.")
-        return round(dividends / earnings, 4), f"{dividends} (dividends per share) / {earnings} (diluted EPS), summed"
+        years = "" if len(shares_years) == len(used) else f", FY{', FY'.join(map(str, shares_years))} (years with EPS)"
+        return (round(dividends / earnings, 4),
+                f"{dividends} (dividends per share) / {earnings} (diluted EPS), summed{years}")
     # years that file only a per-share dividend are left out: their dividends paid are not known (a year that paid
     # without a per-share figure is counted, so some year always is)
     counted = [y for y in used if y in paid or not per_share.get(y)]

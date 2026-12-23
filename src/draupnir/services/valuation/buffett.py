@@ -2,20 +2,21 @@
 coupon is its return on equity. The earnings it keeps earn that return again, so they grow; the owner receives the
 dividends along the way and sells at a past P/E at the end. The method, step by step (names match the code below):
 
-  1. Fiscal-year (10-K) figures up to the period end, the last fiscal year t and up to nine before it: every year
-     with net income and an equity at its start (the year before's year-end equity). At least 3 years; refused
-     when an equity at the start of a year is zero or negative (buybacks or losses left little or no equity, and a
-     return on it means nothing).
+  1. Fiscal-year (10-K) figures up to the period end, the last fiscal year t with net income and up to nine before
+     it: every year with net income and an equity at its start (the year before's year-end equity). At least 3 years;
+     refused when an equity at the start of a year is zero or negative (buybacks or losses left little or no equity,
+     and a return on it means nothing).
 
   2. Return on equity, pooled over those years, so one odd year cannot swing it:
          roe = sum(net_income[y]) / sum(equity[y - 1])
+     Net income is what is left for the common shares: the filed figure, else net income less preferred dividends.
 
   3. Payout, the share of earnings paid out as dividends, in the last fiscal year; a typed `payout` as given:
          payout = dividends_per_share[t] / eps[t]                     when dividends per share are filed
          payout = dividends_paid[t] / net_income[t]                    else (share-class companies file none)
      After a loss that year, the payout pooled over the years of step 1 (sums of the same figures) instead. A year
-     with no dividend line counts as none paid. A dividend per share that gives under half the payout of the
-     dividends paid is one quarter's, filed as the year's (Visa), and is not used.
+     with no dividend line counts as none paid. A dividend per share that gives about a quarter of the payout
+     of the dividends paid is one quarter's, filed as the year's (Visa), and is not used.
 
   4. Growth: what is kept, earning the return on equity, held between 0% and 20%; a typed `growth` as given:
          growth = roe x (1 - payout)
@@ -54,7 +55,7 @@ from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
 from draupnir.models.valuation import PERCENT, SHARES_MILLIONS, USD_MILLIONS, Scenario, Step, ValuationResult
 from draupnir.services.figures import (DILUTED_SHARES, DIVIDENDS_PAID, DIVIDENDS_PER_SHARE, EPS, EQUITY, NET_INCOME,
-                                      SHARES, AnnualFigures, period_end)
+                                      NET_INCOME_COMMON, PREFERRED_DIVIDENDS, SHARES, AnnualFigures, period_end)
 from draupnir.services.growth import held
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
 from draupnir.services.returns import present_value, return_with_sale
@@ -67,7 +68,7 @@ FEW_PE_YEARS = 5            # fewer past P/Es than this: the range is thin (warn
 HIGH_ROE = 0.40             # above this, buybacks or write-downs have likely shrunk equity (warned)
 EPS_OFF_LAST_YEAR = 0.25    # the starting EPS this far from last year's EPS (warned)
 PAYOUT_OFF_RECORD = 0.20    # last year's payout this many points from the record's (warned)
-QUARTERLY_DIVIDEND = 0.5    # a per-share payout under this part of the dividends-paid one: a quarter's dividend
+QUARTERLY_DIVIDEND = (0.2, 0.3)     # a per-share payout this part of the dividends-paid one: a quarter's dividend
 SHARES_OFF_COVER = 0.25     # diluted shares this far from the shares outstanding count another share class
 PE_OFF_MEDIAN = 2           # a past P/E over twice the median: that year's earnings were a one-off (warned)
 REQUIRED_RETURN = 0.12
@@ -126,7 +127,9 @@ class BuffettModel(ValuationModel):
         net_income = annual.by_year(NET_INCOME, "IS")
         equity = annual.by_year(EQUITY, "BS")
         eps = annual.by_year(EPS, "IS")
-        t = annual.latest_year
+        if not net_income:
+            raise AnalysisError(f"No annual net income reported up to {found_period}. Try the DCF.")
+        t = max(net_income)     # not the latest year filed: SEC marks some 10-Qs "FY", with a balance sheet only (BXP)
         used = [y for y in range(t - HISTORY_YEARS + 1, t + 1) if y in net_income and y - 1 in equity]
         if len(used) < FEWEST_YEARS:
             raise AnalysisError(f"Fewer than {FEWEST_YEARS} fiscal years to FY{t} have both net income and the equity "
@@ -139,9 +142,12 @@ class BuffettModel(ValuationModel):
         steps = [Step("Years used", len(used), span)]
 
         # Step 2: return on equity.
-        income_sum, equity_sum = cents(sum(net_income[y] for y in used)), cents(sum(equity[y - 1] for y in used))
+        common = _for_common(annual, net_income)
+        income_sum, equity_sum = cents(sum(common[y] for y in used)), cents(sum(equity[y - 1] for y in used))
         roe = round(income_sum / equity_sum, 4)
-        steps.append(Step("Return on equity", roe, f"{_m(income_sum)} (net income) / {_m(equity_sum)} "
+        steps.append(Step("Return on equity", roe, f"{_m(income_sum)} (net income"
+                                                   f"{' for common' if any(common[y] != net_income[y] for y in used) else ''}"
+                                                   f") / {_m(equity_sum)} "
                                                    "(equity at the start of each year), millions", PERCENT))
         if roe <= 0:
             raise AnalysisError(f"Net income over {span} adds up to a loss; Buffettology projects from a profit. "
@@ -154,7 +160,7 @@ class BuffettModel(ValuationModel):
         if params["payout"] is not None:
             payout, payout_formula = params["payout"], "given"
         else:
-            payout, payout_formula = _payout(annual, used, net_income, eps, warnings)
+            payout, payout_formula = _payout(annual, t, used, net_income, eps, warnings)
         steps.append(Step("Payout", payout, payout_formula, PERCENT))
         if payout > 1:
             warnings.append(f"The company pays out {payout:.0%} of its earnings: it keeps nothing to grow on.")
@@ -170,15 +176,15 @@ class BuffettModel(ValuationModel):
         steps.append(growth_step(growth, how))
 
         # Step 5: EPS and dividends.
-        equity_now, equity_from = _equity_at(financials, end, equity, t)
+        equity_now, equity_from = _equity_at(financials, end, annual, t)
         if equity_now <= 0:
             raise AnalysisError(f"Equity ({equity_from}) is zero or negative (buybacks or losses), so it earns nothing "
                                 "to project. Try the DCF.")
         shares, shares_from = _diluted_shares(financials, end)
         steps += [Step("Equity", equity_now, equity_from, USD_MILLIONS),
-                  Step("Diluted shares", shares, shares_from, SHARES_MILLIONS)]
+                  Step("Shares", shares, shares_from, SHARES_MILLIONS)]
         if t in eps:
-            steps.append(Step(f"EPS, FY{t}", eps[t], "10-K diluted EPS, for comparison"))
+            steps.append(Step(f"EPS, FY{t}", cents(eps[t]), "10-K diluted EPS, for comparison"))
         projected, dividends = cents(roe * equity_now / shares), []
         if projected <= 0:
             raise AnalysisError("The equity per share is too small to project earnings from. Try the DCF.")
@@ -188,7 +194,7 @@ class BuffettModel(ValuationModel):
                             f"the record {'flatters' if projected > eps[t] else 'understates'} it.")
         for y in range(1, years + 1):
             if y == 1:
-                formula = f"{roe} (return on equity) x {_m(equity_now)} (equity) / {_m(shares)} (diluted shares), millions"
+                formula = f"{roe} (return on equity) x {_m(equity_now)} (equity) / {_m(shares)} (shares), millions"
             else:
                 previous, projected = projected, cents(projected * (1 + growth))
                 formula = f"{previous} x (1 + {growth})"
@@ -242,12 +248,22 @@ def _at_period_end(financials: pd.DataFrame, end: str, names: tuple[str, ...], s
     return None
 
 
-def _equity_at(financials: pd.DataFrame, end: str, by_year: dict[int, float], t: int) -> tuple[float, str]:
-    """Equity at the period end, else at the last fiscal year end that reports one, and where it is from."""
-    value = _at_period_end(financials, end, EQUITY, "BS")
+def _for_common(annual: AnnualFigures, net_income: dict[int, float]) -> dict[int, float]:
+    """Net income left for the common shares, by year: as filed, else less the preferred dividends."""
+    filed = annual.by_year(NET_INCOME_COMMON, "IS")
+    preferred = annual.by_year(PREFERRED_DIVIDENDS, "IS")
+    return {y: min(value, filed.get(y, value - abs(preferred.get(y, 0.0)))) for y, value in net_income.items()}
+
+
+def _equity_at(financials: pd.DataFrame, end: str, annual: AnnualFigures, t: int) -> tuple[float, str]:
+    """Equity at the period end, else at the last fiscal year end that reports one, and where it is from. The line
+    the last 10-K reports comes first, so today's equity counts minority interests only when the record does."""
+    names = tuple(sorted(EQUITY, key=lambda name: annual.value((name,), "BS", t) is None))
+    value = _at_period_end(financials, end, names, "BS")
     if value is not None:
         return value, f"balance sheet of {parse_data_date(end)}"
-    year = max(y for y in by_year if y <= t)
+    by_year = annual.by_year(EQUITY, "BS")
+    year = max(by_year)
     return by_year[year], f"FY{year} balance sheet; none at the period end"
 
 
@@ -263,15 +279,15 @@ def _diluted_shares(financials: pd.DataFrame, end: str) -> tuple[float, str]:
     raise AnalysisError(f"No share count reported for the period ending {parse_data_date(end)}.")
 
 
-def _payout(annual: AnnualFigures, used: list[int], net_income: dict[int, float], eps: dict[int, float],
+def _payout(annual: AnnualFigures, t: int, used: list[int], net_income: dict[int, float], eps: dict[int, float],
             warnings: list[str]) -> tuple[float, str]:
-    """Step 3's payout and its formula: the last fiscal year's, else (a loss) the record's. Warned when the two are
+    """Step 3's payout and its formula: fiscal year t's, else (a loss) the record's. Warned when the two are
     far apart. Dividends filed as negative amounts (outflows) count by their size."""
-    t = annual.latest_year
     per_share = {y: abs(v) for y, v in annual.by_year(DIVIDENDS_PER_SHARE, "IS").items()}
     paid = {y: abs(v) for y, v in annual.by_year(DIVIDENDS_PAID, "CF").items()}
+    low, high = QUARTERLY_DIVIDEND
     quarterly = {y for y in per_share if paid.get(y) and eps.get(y, 0) > 0 and net_income.get(y, 0) > 0
-                 and per_share[y] / eps[y] < QUARTERLY_DIVIDEND * paid[y] / net_income[y]}
+                 and low <= (per_share[y] / eps[y]) / (paid[y] / net_income[y]) <= high}
     per_share = {y: v for y, v in per_share.items() if y not in quarterly}
 
     record, record_formula = _record_payout(per_share, paid, used, net_income, eps)
@@ -279,15 +295,16 @@ def _payout(annual: AnnualFigures, used: list[int], net_income: dict[int, float]
         latest, formula = 0.0, "no dividends paid" + ("" if record == 0 else f" in FY{t}")
     elif per_share.get(t) and eps.get(t, 0) > 0:
         latest, formula = (round(per_share[t] / eps[t], 4),
-                           f"{per_share[t]} (dividends per share) / {eps[t]} (diluted EPS), FY{t}")
+                           f"{round(per_share[t], 4)} (dividends per share) / {round(eps[t], 4)} (diluted EPS), FY{t}")
     elif paid.get(t) and net_income.get(t, 0) > 0:
         latest, formula = (round(paid[t] / net_income[t], 4),
                            f"{_m(paid[t])} (dividends paid) / {_m(net_income[t])} (net income), millions, FY{t}"
                            + ("; the dividend per share filed is one quarter's" if t in quarterly else ""))
-    elif record is None:
-        raise AnalysisError(f"No payout can be measured: FY{t} has no profit and neither does the record. Type a payout.")
     else:
-        return record, f"{record_formula}; FY{t} has no profit to measure it on"
+        why = f"FY{t} has no {'diluted EPS' if net_income[t] > 0 and t not in eps else 'profit'} to measure it on"
+        if record is None:
+            raise AnalysisError(f"No payout can be measured: {why}, and the record adds up to a loss. Type a payout.")
+        return record, f"{record_formula}; {why}"
     if record is not None and abs(latest - record) > PAYOUT_OFF_RECORD:
         warnings.append(f"FY{t}'s payout is {latest:.0%}, against {record:.0%} over the record; the projection and its growth "
                         "rest on the first. Type a payout if that year was unusual.")
@@ -302,15 +319,16 @@ def _record_payout(per_share: dict[int, float], paid: dict[int, float], used: li
     if not paying:
         return 0.0, "no dividends paid"
     if all(per_share.get(y) for y in paying):
-        years, dividends, earnings, what = [y for y in used if y in eps], per_share, eps, "per share"
+        years, dividends, earnings = [y for y in used if y in eps], per_share, eps
+        names, shown = ("dividends per share", "diluted EPS"), cents
     else:      # a year that files only a per-share dividend is left out: its dividends paid are not known
-        years, dividends, earnings, what = ([y for y in used if y in paid or not per_share.get(y)], paid, net_income,
-                                            "paid")
-    total = sum(earnings[y] for y in years)
+        years, dividends, earnings = [y for y in used if y in paid or not per_share.get(y)], paid, net_income
+        names, shown = ("dividends paid", "net income, millions"), _m
+    given, total = sum(dividends.get(y, 0.0) for y in years), sum(earnings[y] for y in years)
     if total <= 0:
         return None, ""
-    return (round(sum(dividends.get(y, 0.0) for y in years) / total, 4),
-            f"dividends {what} / earnings, summed over {len(years)} years to FY{years[-1]}")
+    return (round(given / total, 4), f"{shown(given)} ({names[0]}) / {shown(total)} ({names[1]}), summed over "
+                                     f"FY{', FY'.join(map(str, years))}")
 
 
 def _past_pes(ticker: str, annual: AnnualFigures, used: list[int], eps: dict[int, float], price: PriceLookup,

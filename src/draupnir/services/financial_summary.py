@@ -48,15 +48,14 @@ from draupnir.models.financial_summary import (CONSENSUS_SECTION, COUNT, GROWTH,
 from draupnir.models.graham import ListingHistory
 from draupnir.models.valuation import EpsConsensus
 from draupnir.services import graham, ratios
-from draupnir.services.figures import (CURRENT_ASSETS, CURRENT_LIABILITIES, DIVIDENDS_PAID, DIVIDENDS_PER_SHARE, EPS, EQUITY,
-                                       NET_INCOME, SALES, SHARES, AnnualFigures)
+from draupnir.services.figures import (
+    CURRENT_ASSETS, CURRENT_LIABILITIES, DIVIDENDS_PAID, DIVIDENDS_PER_SHARE,
+    EPS, EQUITY, NET_INCOME, NET_INCOME_COMMON, PREFERRED_DIVIDENDS, SALES,
+    SHARES, AnnualFigures)
 from draupnir.services.growth import expected_eps_growth
 
 PREFERRED = ("Preferred Stock (Outstanding)", "Preferred Stock")                         # BS
-PREFERRED_DIVIDENDS = ("Preferred Dividends", "Preferred Dividends Declared",
-                       "Preferred Dividends And Other Adjustments")                       # IS
 CONVERSION_SHARES = ("Shares From Conversion Of Preferred",)                              # IS, diluted EPS
-NET_FOR_COMMON = ("Net Income Loss Available To Common Stockholders Basic",)              # IS
 PRETAX_INCOME = ("Income Before Taxes",)                                                 # IS
 GROWTH_YEARS = (5, 10)
 NONE_REPORTED = "none reported"
@@ -100,7 +99,7 @@ def summarize(ticker: str, company_name: str, financials: pd.DataFrame, price: f
         common_equity = equity                          # its capital becomes the common's
         preferred_note = "assumed converted into common"
     else:
-        net_for_common = income(NET_FOR_COMMON)
+        net_for_common = income(NET_INCOME_COMMON)
         if net_for_common is None:
             net_for_common = _minus(net_income, preferred_dividends or 0.0)
         common_equity = _minus(equity, preferred or 0.0)

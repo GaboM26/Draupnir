@@ -15,6 +15,9 @@ SALES = ("Total Revenue", "Net Sales", "Revenue From Contract With Customer Excl
          "Sales Revenue Goods Net", "Sales Revenue Services Net",
          "Real Estate Revenue", "Homebuilding Revenue")                                            # IS
 # "Profit Loss" includes minority interests; used only when no net income line is reported.
+NET_INCOME_COMMON = ("Net Income Loss Available To Common Stockholders Basic",)                    # IS
+PREFERRED_DIVIDENDS = ("Preferred Dividends", "Preferred Dividends Declared",
+                       "Preferred Dividends And Other Adjustments")                               # IS
 NET_INCOME = ("Net Income", "Net Income Loss Available To Common Stockholders Basic", "Profit Loss")  # IS
 EPS = ("EPS (Diluted)", "EPS (Basic)")                                                             # IS
 DIVIDENDS_PER_SHARE = ("Dividends Per Share", "Common Stock Dividends Per Share Cash Paid")         # IS

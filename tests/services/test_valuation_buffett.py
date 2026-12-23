@@ -154,7 +154,7 @@ def test_record_payout_when_the_dividend_lines_change():
     rows = _company(overrides={**{(y, "Dividends Per Share"): None for y in range(2021, 2026)},
                                (2025, "EPS (Diluted)"): -1.0, (2025, "Net Income"): -10 * M})
     step = _steps(_value(_with_paid(rows, 10 * M, range(2021, 2026)), years=2))["Payout"]
-    assert step.value == 0.7143 and "5 years" in step.formula                                # 50m / 70m
+    assert step.value == 0.7143 and "FY2021, FY2022, FY2023, FY2024, FY2025" in step.formula                                # 50m / 70m
 
 
 def test_typed_payout():
@@ -173,7 +173,62 @@ def test_starts_from_the_quarter_s_equity_and_diluted_shares():
             {**row, "stmt": "IS", "tag_renamed": "Weighted Average Shares (Diluted)", "value": diluted}])])
     assert _steps(_value(quarter(12 * M), "2026Q1", years=2))["EPS, year 1"].value == 2.0   # 0.2 x 120m / 12m
     other_class = _steps(_value(quarter(M / 150), "2026Q1", years=2))
-    assert other_class["EPS, year 1"].value == 2.4 and other_class["Diluted shares"].formula == "shares outstanding"
+    assert other_class["EPS, year 1"].value == 2.4 and other_class["Shares"].formula == "shares outstanding"
+
+
+def _rows(year, stmt, lines, fq="FY", qtrs="4", end="1231"):
+    return pd.DataFrame([{"stmt": stmt, "tag_renamed": line, "value": value, "fy": str(year), "fq": fq, "qtrs": qtrs,
+                          "data_date": f"{year}{end}"} for line, value in lines.items()])
+
+
+def test_a_later_fiscal_year_with_only_a_balance_sheet_is_not_the_last_year():
+    # BXP's 10-Q to 2026-06-30 is marked FY in SEC's data: no dividend line there does not mean none paid
+    odd = {"Total Stockholders' Equity": 120 * M, "Shares Outstanding": 10 * M}
+    rows = pd.concat([_company(), _rows(2026, "BS", odd, end="0630"), _rows(2026, "BS", odd, "Q4", "0", "0630")])
+    steps = _steps(_value(rows, "2026Q4", years=2))
+    assert steps["Payout"].value == 0.5 and "FY2025" in steps["Payout"].formula
+    assert steps["Years used"].formula == "FY2016-FY2025"
+
+
+@pytest.mark.parametrize("line", [{"Preferred Dividends": 2 * M},
+                                  {"Net Income Loss Available To Common Stockholders Basic": 18 * M}])
+def test_preferred_dividends_are_not_the_common_shares_earnings(line):
+    rows = pd.concat([_company(), *(_rows(y, "IS", line) for y in range(2016, 2026))])
+    steps = _steps(_value(rows, years=2))
+    assert steps["Return on equity"].value == 0.18 and "net income for common" in steps["Return on equity"].formula
+    assert steps["EPS, year 1"].value == 1.98              # 18% x 110m / 10m
+
+
+def test_a_small_common_dividend_beside_preferred_ones_is_not_a_quarter_s():
+    rows = _with_paid(_company(dps=0.32), 9 * M, range(2016, 2026))      # 16% per share, 45% of net income paid
+    assert _steps(_value(rows, years=2))["Payout"].value == 0.16
+
+
+def test_payout_without_last_year_s_eps_says_so():
+    step = _steps(_value(_company(overrides={(2025, "EPS (Diluted)"): None}), years=2))["Payout"]
+    assert step.value == 0.5 and "FY2025 has no diluted EPS" in step.formula
+
+
+def test_equity_today_is_the_line_the_record_uses():
+    including = "Stockholders Equity Including Portion Attributable To Noncontrolling Interest"
+    rows = _company()
+    rows.loc[rows["tag_renamed"] == "Total Stockholders' Equity", "tag_renamed"] = including
+    quarter = {"Total Stockholders' Equity": 90 * M, including: 120 * M, "Shares Outstanding": 10 * M}
+    rows = pd.concat([rows, _rows(2026, "BS", quarter, "Q1", "0", "0331")])
+    assert _steps(_value(rows, "2026Q1", years=2))["Equity"].value == 120 * M
+
+
+def test_equity_and_shares_missing_at_the_period_end():
+    rows = pd.concat([_company(), _rows(2026, "BS", {"Shares Outstanding": 10 * M}, "Q1", "0", "0331")])
+    step = _steps(_value(rows, "2026Q1", years=2))["Equity"]
+    assert step.value == pytest.approx(110 * M) and "FY2025 balance sheet" in step.formula
+    with pytest.raises(AnalysisError, match="No share count reported"):
+        _value(_company(overrides={(2025, "Shares Outstanding"): None}))
+
+
+def test_a_year_s_diluted_shares_are_used_when_no_quarter_s_are_filed():
+    rows = pd.concat([_company(), _rows(2025, "IS", {"Weighted Average Shares (Diluted)": 11 * M})])
+    assert _steps(_value(rows, years=2))["EPS, year 1"].value == 2.0      # 0.2 x 110m / 11m
 
 
 def test_negative_equity_today_is_refused():

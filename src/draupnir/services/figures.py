@@ -36,43 +36,57 @@ DILUTED_SHARES = ("Weighted Average Shares (Diluted)",)                         
 # oil producer its drilling, each beside "other" property. "Other" alone is all of it at Verizon and Eli Lilly.
 CAPEX = ("Capital Expenditures", "Payments To Acquire Productive Assets",
          "Payments To Acquire Machinery And Equipment")                                            # CF
-CAPEX_MAIN_PARTS = ("Payments For Flight Equipment", "Payments To Acquire Oil And Gas Property And Equipment",
-                    "Payments To Explore And Develop Oil And Gas Properties")                      # CF
+DRILLING = "Payments To Explore And Develop Oil And Gas Properties"
+OIL_AND_GAS_PROPERTY = "Payments To Acquire Oil And Gas Property And Equipment"     # drilling when filed alone (EOG)
+CAPEX_MAIN_PARTS = ("Payments For Flight Equipment", OIL_AND_GAS_PROPERTY, DRILLING)               # CF
 CAPEX_OTHER_PARTS = ("Payments To Acquire Other Productive Assets",
                      "Payments To Acquire Other Property Plant And Equipment")                     # CF
-# With one of these and no main part, "other" is a side line. Purchases of oil and gas properties are acquisitions.
+# With a sizable one of these and no main part, "other" is a side line. Purchases of oil and gas properties are acquisitions.
 CAPEX_NOT_ADDED = ("Payments To Acquire Oil And Gas Property", "Payments To Develop Real Estate Assets",
                    "Payments For Capital Improvements")                                            # CF
 SMALL_PART = 0.01            # a part missing in some quarters is ignored when under this share of the year's total
-PARTS_OFF_WHOLE = 0.05       # in a quarter with the whole line too, parts this far from it are not all of it
+PARTS_OFF_WHOLE = 0.05       # parts this far from a whole line are not the same spending
 YEAR_SPAN_DAYS = 300         # first to last end date of four consecutive quarters is ~273 days
 
 
-def capex_from_parts(single_quarter: pd.DataFrame, end: str) -> list[float] | None:
-    """Capital expenditures of each of the four quarters ending on `end` (oldest first), added up from the parts
-    a company files instead of one line. None when the parts are not all there: a main or sizable part is missing
-    in a quarter, they do not add up to the whole line in a quarter that has it, or only "other" property is filed
-    beside a line that shows the main spending is elsewhere."""
+def trailing_capex(single_quarter: pd.DataFrame, end: str) -> tuple[list[float] | None, bool]:
+    """Capital expenditures of each of the four quarters ending on `end` (oldest first), and whether a main part is
+    filed in that year. The whole line when every quarter has it and the main parts are not more than it (SkyWest's
+    is only buildings and ground equipment: it is then one more part); else the parts added up. None when they are
+    not all there: one over SMALL_PART of the year is missing in a quarter, they miss the whole line in a quarter that
+    has it, or only "other" property is filed beside a line that shows the main spending is elsewhere."""
     rows = single_quarter[(single_quarter["stmt"] == "CF") & single_quarter["value"].notna()
                           & (single_quarter["data_date"] <= end)]
     quarters = sorted(rows["data_date"].unique())[-4:]
     if len(quarters) < 4 or quarters[-1] != end or (parse_data_date(end) - parse_data_date(quarters[0])).days > YEAR_SPAN_DAYS:
-        return None
-    year = rows[rows["data_date"].isin(quarters)]
-    filed = set(year["tag_renamed"])
-    if not filed & set(CAPEX_MAIN_PARTS) and filed & set(CAPEX_NOT_ADDED):
-        return None
-    parts = (year[year["tag_renamed"].isin(CAPEX_MAIN_PARTS + CAPEX_OTHER_PARTS)]
-             .groupby(["tag_renamed", "data_date"])["value"].first().unstack().reindex(columns=quarters))
+        return None, False
+    lines = (rows[rows["data_date"].isin(quarters)].groupby(["tag_renamed", "data_date"])["value"].first()
+             .unstack().reindex(columns=quarters))
+    lines = lines[lines.abs().sum(axis=1) > 0]
+
+    def filed(names: tuple[str, ...]) -> pd.DataFrame:
+        return lines.reindex([n for n in names if n in lines.index])
+
+    main = filed(CAPEX_MAIN_PARTS)
+    if DRILLING in main.index:                          # beside it, the other oil and gas line is acquisitions (GRNT)
+        main = main.drop(index=OIL_AND_GAS_PROPERTY, errors="ignore")
+    whole = filed(CAPEX).bfill().iloc[:1]               # per quarter, the first of the names
+    parts = pd.concat([main, filed(CAPEX_OTHER_PARTS)])
+    if not whole.empty and whole.notna().all(axis=None):
+        if main.sum().sum() <= whole.sum().sum() * (1 + PARTS_OFF_WHOLE):
+            return [float(v) for v in whole.iloc[0]], not main.empty
+        parts = pd.concat([parts, whole])
+        whole = whole.iloc[:0]
+    elsewhere = filed(CAPEX_NOT_ADDED).abs().sum().sum()
+    if main.empty and elsewhere > PARTS_OFF_WHOLE * parts.sum().sum():
+        return None, False
     partial = parts[parts.isna().any(axis=1)]
-    whole = parts.drop(partial.index)
-    if whole.empty or partial.abs().sum().sum() > SMALL_PART * whole.sum().sum():
-        return None
     total = parts.sum()
-    whole_line = year[year["tag_renamed"].isin(CAPEX)].groupby("data_date")["value"].first()
-    if ((total[whole_line.index] - whole_line).abs() > PARTS_OFF_WHOLE * whole_line.abs()).any():
-        return None
-    return [float(v) for v in total]
+    if len(partial) == len(parts) or partial.abs().sum().sum() > SMALL_PART * total.sum():
+        return None, not main.empty
+    if not whole.empty and ((total - whole.iloc[0]).abs() > PARTS_OFF_WHOLE * whole.iloc[0].abs()).any():
+        return None, not main.empty
+    return [float(v) for v in total], not main.empty
 
 
 class AnnualFigures:

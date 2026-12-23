@@ -265,10 +265,11 @@ else no adjustment (said on the page). The modern view and industry medians keep
 
 ## Capital expenditures filed in parts (2026-12-23)
 
-`figures.capex_from_parts` (DCF and ratios): when no whole line covers the four quarters, aircraft or drilling plus "other"
-property are added up (VZ and LLY file "other" only; DAL, EOG, AR, FANG). Refused when a part is missing or the parts miss a whole
-line filed in the same quarter (ALK, MTDR, LNT). Purchases of oil and gas properties count as acquisitions. Property companies are not
-covered (PLD). The DCF then falls back to its wider list, which can still pick the non-cash line (CAPEX-TAGS: LNT, WEC, VNO, HR).
+`figures.trailing_capex` (DCF and ratios): the whole line, unless aircraft or drilling exceed it (SKYW's is ground equipment only);
+else aircraft or drilling plus "other" property added up (VZ and LLY file "other" only; DAL, EOG, AR, FANG). No figure when a sizable
+part is missing in a quarter or the parts miss a whole line filed in the same quarter (ALK, MTDR, MGY). Purchases of oil and gas
+properties count as acquisitions. Property companies are not covered (PLD). Without a main part filed, the DCF then falls back to
+its wider list, which can still pick the non-cash line (CAPEX-TAGS: LNT, WEC, VNO, NEE, WTI).
 
 ## Layout
 

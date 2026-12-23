@@ -285,9 +285,8 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
     depreciation = flows.value(DEPRECIATION, "CF")
     ebitda = _add(operating_income, depreciation)
     operating_cash_flow = flows.value(OPERATING_CASH_FLOW, "CF")
-    capex = flows.value(figures.CAPEX, "CF")
-    if capex is None and (parts := figures.capex_from_parts(single_quarter, end)):
-        capex = sum(parts)
+    capex_quarters, _ = figures.trailing_capex(single_quarter, end)
+    capex = None if capex_quarters is None else sum(capex_quarters)
     free_cash_flow = None if operating_cash_flow is None or capex is None else operating_cash_flow - capex
     dividends_per_share = flows.value(DIVIDENDS_PER_SHARE, "IS")
     if dividends_per_share is None:

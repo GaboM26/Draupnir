@@ -71,7 +71,7 @@ from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
 from draupnir.models.valuation import PERCENT, SHARES_MILLIONS, USD_MILLIONS, Step, ValuationResult
 from draupnir.services import market
-from draupnir.services.figures import CAPEX, capex_from_parts, period_end, total_debt
+from draupnir.services.figures import period_end, total_debt, trailing_capex
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
 from draupnir.services.valuation.base import (EQUITY_RISK_PREMIUM, DISCOUNT_LABEL, ValuationModel, consensus_growth, equity_cost,
                                              growth_step, millions as m, whole_years)
@@ -377,11 +377,12 @@ def read_inputs(financials: pd.DataFrame, fiscal_period: str) -> DcfInputs:
 
     to_date = single_quarter[single_quarter["data_date"] <= end]
     operating_cash_flow, ocf_formula = _trailing_sum(to_date, OPERATING_CASH_FLOW, end, "operating cash flow", found_period)
-    # The whole line when four quarters have it, else its parts added up, else the wider list (KNOWN-BUG CAPEX-TAGS).
-    parts = None if _trailing(to_date, "CF", CAPEX, end) else capex_from_parts(to_date, end)
-    capital_expenditures, capex_formula = (
-        (cents(sum(parts)), " + ".join(m(v) for v in parts)) if parts
-        else _trailing_sum(to_date, CAPITAL_EXPENDITURES, end, "capital expenditures", found_period))
+    capex, main_part_filed = trailing_capex(to_date, end)
+    if capex is not None:
+        capital_expenditures, capex_formula = cents(sum(capex)), " + ".join(m(v) for v in capex)
+    else:       # the wider list (KNOWN-BUG CAPEX-TAGS), but not against a filed main part it would leave out
+        capital_expenditures, capex_formula = _trailing_sum(to_date.iloc[:0] if main_part_filed else to_date,
+                                                            CAPITAL_EXPENDITURES, end, "capital expenditures", found_period)
     interest = _trailing(to_date, "IS", INTEREST_EXPENSE, end)
     return DcfInputs(
         fiscal_period=found_period,

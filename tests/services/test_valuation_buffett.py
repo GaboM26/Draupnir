@@ -135,6 +135,20 @@ def test_payout_is_the_last_year_s_and_warned_when_far_from_the_record():
     assert any("payout is 80%, against 53% over the record" in w for w in result.warnings)
 
 
+def test_a_payout_on_a_one_off_low_eps_is_the_record_s():
+    # CVS FY2025: the usual dividend on a depressed EPS; 200% of the record's earnings was never paid
+    result = _value(_company(overrides={(2025, "EPS (Diluted)"): 0.5}), years=2)
+    step = _steps(result)["Payout"]
+    assert step.value == 0.5405 and "unusually low EPS" in step.formula                     # 10.0 / 18.5
+    assert any("payout is 200% because its EPS (0.5)" in w for w in result.warnings)
+    assert not any("first year's dividend" in w for w in result.warnings)                  # $1.19 against $1.00
+
+
+def test_a_projected_dividend_far_from_the_one_paid_is_warned():
+    result = _value(_company(overrides={(2025, "EPS (Diluted)"): 1.5}), years=2)            # Nike FY2026
+    assert any("projected at $1.47 a share; the company paid $1.00 in FY2025" in w for w in result.warnings)
+
+
 def test_a_quarter_s_dividend_filed_as_the_year_s_is_not_used():
     rows = _with_paid(_company(dps=0.25), 10 * M, range(2016, 2026))                         # Visa
     step = _steps(_value(rows, years=2))["Payout"]

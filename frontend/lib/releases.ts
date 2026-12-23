@@ -12,7 +12,7 @@ export const RELEASES: Release[] = [
     title: "Buffettology starts from today's equity",
     notes: [
       "Buffettology now starts from what the latest balance sheet's equity earns at the company's average return on equity, instead of last year's EPS: one odd year no longer sets the whole projection, and a company with a single loss year gets a value.",
-      "The payout is the last fiscal year's instead of a ten-year average, and can be typed. The page warns when it is far from the record, or when the starting EPS is far from last year's.",
+      "The payout is the last fiscal year's instead of a ten-year average, and can be typed. After a one-off low year the longer record's is used. The page warns when it is far from the record, or when the first dividend or the starting EPS is far from last year's.",
       "Fixed: Johnson & Johnson's fiscal year 2020 was missing from every page.",
     ],
   },

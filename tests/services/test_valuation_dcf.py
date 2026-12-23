@@ -52,6 +52,14 @@ def test_worked_example():
     assert result.verdict == "Undervalued by 88.00%."
 
 
+@pytest.mark.parametrize("name", ["Payments To Acquire Other Productive Assets",                  # Verizon
+                                  "Payments To Acquire Other Property Plant And Equipment"])     # Eli Lilly
+def test_capital_expenditures_filed_under_another_name(name):
+    rows = FINANCIALS.replace("Capital Expenditures", name)
+    result = MODELS["dcf"].calculate("abc", "2010Q2", rows, lambda t, d: 50.0, PARAMS)
+    assert {s.label: s.value for s in result.steps}["Capital expenditures, last 12 months"] == 20.0
+
+
 def test_needs_four_consecutive_quarters_of_cash_flow():
     missing_q4 = FINANCIALS[FINANCIALS["fq"] != "Q4"]
     with pytest.raises(AnalysisError, match="each of the four quarters"):

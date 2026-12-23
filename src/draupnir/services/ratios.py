@@ -84,7 +84,8 @@ DEPRECIATION = ("Depreciation And Amortization", "Depreciation And Amortization 
 OPERATING_CASH_FLOW = ("Cash From Operating Activities",
                        "Net Cash Provided By Used In Operating Activities Continuing Operations")  # CF
 CAPITAL_EXPENDITURES = ("Capital Expenditures", "Payments To Acquire Productive Assets",
-                        "Payments To Acquire Machinery And Equipment")                  # CF, cash paid only
+                        "Payments To Acquire Machinery And Equipment", "Payments To Acquire Other Productive Assets",
+                        "Payments To Acquire Other Property Plant And Equipment")       # CF, cash paid only
 DIVIDENDS_PAID = figures.DIVIDENDS_PAID                                                  # CF
 CASH = ("Cash And Cash Equivalents",)                                                   # BS
 CURRENT_ASSETS = figures.CURRENT_ASSETS                                                  # BS

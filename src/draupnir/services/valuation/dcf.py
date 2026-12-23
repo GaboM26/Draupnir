@@ -111,6 +111,8 @@ CAPITAL_EXPENDITURES = (                                            # cash flow 
     "Payments To Acquire Machinery And Equipment",
     "Capital Expenditures Development Redevelopment",
     "Payments For Capital Improvements",
+    "Payments To Acquire Other Productive Assets",                  # Verizon's capital expenditures
+    "Payments To Acquire Other Property Plant And Equipment",       # Eli Lilly's
 )
 
 SHARES_OUTSTANDING = "Shares Outstanding"                           # balance sheet
@@ -404,7 +406,8 @@ def _trailing_sum(rows: pd.DataFrame, names: tuple[str, ...], end: str, descript
     if found is None:
         raise AnalysisError(
             f"No {description} reported for each of the four quarters to {fiscal_period}; the DCF model needs "
-            "a full year (trailing twelve months)."
+            "a full year (trailing twelve months). The company may file it under a line Draupnir does not read, so "
+            "asking again will not help."
         )
     return found
 

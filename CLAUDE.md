@@ -48,7 +48,7 @@ current and next fiscal year, expected EPS growth (unheld) and forward P/E on ne
 Buffettology (owner, 2026-12-21; the default valuation): one stock page "Valuation" with a model dropdown (`?model=buffett|dcf|pe`;
 old /dcf and /pe addresses redirect) and each model's settings behind a gear. services/valuation/buffett.py: pooled ROE (net income for common /
 start-of-year equity) over up to ten 10-K years; payout (dividends per share / EPS, else dividends paid / net income) of the last
-fiscal year, the record's after a loss, or typed (`payout`); growth = ROE x (1 - payout), held 0-20%; year-1 EPS = ROE x the period
+fiscal year, the record's after a loss or when over 100% on an EPS over 25% below year 1's (owner, 2026-12-23), or typed (`payout`); growth = ROE x (1 - payout), held 0-20%; year-1 EPS = ROE x the period
 end's equity / its diluted shares (since 2026-12-23, owner: the classic spreadsheet's way, in place of last year's EPS); EPS per share for `years` (15, owner; 10 = the classic spreadsheet), dividends at the payout, sale at
 the past low / median / high fiscal-year-end P/E (or a typed `exit_pe`); value = the price that earns `discount` (12%, owner); the
 yearly return at today's price per exit P/E (pages and bot, services/returns.py). No taxes (owner). The record starts after the last

@@ -108,6 +108,18 @@ def test_a_start_over_twice_last_year_s_eps_is_not_used():
     assert any("starts at FY2025's EPS instead" in w for w in result.warnings)
 
 
+def test_a_one_off_low_last_year_still_starts_from_the_record():
+    result = _value(_company(overrides={(2025, "EPS (Diluted)"): 0.3}), years=2)      # CVS FY2025, KO FY2017
+    assert _steps(result)["EPS, year 1"].value == 2.2
+    assert any("FY2025's was 0.3" in w for w in result.warnings)
+
+
+def test_refusal_when_the_last_year_s_starting_equity_is_missing():
+    eq = "Total Stockholders' Equity"
+    with pytest.raises(AnalysisError, match=r"was -\$5.0 million at the start of FY2024 \(.*start of FY2025 is not reported"):
+        _value(_company(overrides={(2023, eq): -5 * M, (2024, eq): None}))
+
+
 def test_short_record_is_warned():
     result = _value(_company(first=2024), years=2)
     assert any("rests on 2 fiscal years (FY2024, FY2025)" in w for w in result.warnings)

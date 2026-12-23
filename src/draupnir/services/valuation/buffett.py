@@ -26,13 +26,13 @@ dividends along the way and sells at a past P/E at the end. The method, step by 
      equity and diluted shares are the period end's (its 10-Q or 10-K). Dividends at the payout:
          eps[1] = roe x equity / shares
          eps[y] = eps[y - 1] x (1 + growth)   for y = 2 .. years,     dividend[y] = eps[y] x payout
-     When that is over twice last year's EPS (a profit), eps[1] is last year's EPS instead: a return measured on
-     equity that was barely above zero means nothing on today's (HD: 477%). Warned when eps[1] is far from the last fiscal year's EPS: a one-off year, or a company in decline that the
-     record flatters.
+     When the return is over 40% and that gives over twice last year's EPS (a profit), eps[1] is last year's EPS
+     instead: a return measured on equity barely above zero means nothing on today's (HD: 477%). Warned when eps[1]
+     is far from the last fiscal year's EPS: a one-off year, or a company in decline that the record flatters.
 
   6. The sale at the end: eps[years] x a P/E. Past P/Es are each fiscal year's end price / that year's EPS over the
-     last ten years, whatever their equity (loss years skipped); the low, median and high are three scenarios. A typed `exit_pe` (your
-     fair multiple) is the only scenario instead.
+     last ten years, whatever their equity (loss years skipped); the low, median and high are three scenarios. A
+     typed `exit_pe` (your fair multiple) is the only scenario instead.
          exit_price = eps[years] x pe
 
   7. The most to pay for the required return `discount` (default 12% a year): dividends and sale discounted back,
@@ -69,7 +69,7 @@ FEW_YEARS = 3               # a shorter record than this says little (warned)
 FEW_PE_YEARS = 5            # fewer past P/Es than this: the range is thin (warned)
 HIGH_ROE = 0.40             # above this, buybacks or write-downs have likely shrunk equity (warned)
 EPS_OFF_LAST_YEAR = 0.25    # the starting EPS this far from last year's EPS (warned)
-MOST_OVER_LAST_YEAR = 2     # a starting EPS over this many times last year's is not used
+MOST_OVER_LAST_YEAR = 2     # with a high ROE, a starting EPS over this many times last year's is not used
 PAYOUT_OFF_RECORD = 0.20    # last year's payout this many points from the record's (warned)
 QUARTERLY_DIVIDEND = (0.2, 0.3)     # a per-share payout this part of the dividends-paid one: a quarter's dividend
 COMMON_OFF_EPS = 0.10       # net income for common this far from diluted EPS x shares: not the same filing's
@@ -144,17 +144,20 @@ class BuffettModel(ValuationModel):
             used = [y for y in used if y > negative[-1]]
             if not used:
                 now, _ = _equity_at(financials, end, annual, t)
+                last = negative[-1]
                 raise AnalysisError(
-                    f"Buffettology projects from the return on equity, and equity was {_m(equity[negative[-1] - 1])} million "
-                    f"at the start of FY{negative[-1]}, its last fiscal year (buybacks or losses). It is "
-                    f"{_m(now)} million at this period's end. "
+                    f"Buffettology projects from the return on equity, and equity was {_usd(equity[last - 1])} at the start "
+                    f"of FY{last}{', its last fiscal year' if last == t else ''} (buybacks or losses). "
+                    + ("" if last == t else f"Equity at the start of FY{t} is not reported. ")
+                    + f"It is {_usd(now)} at this period's end. "
                     + ("It can be valued once a full fiscal year has started from positive equity." if now > 0 else
                        "It cannot be valued this way while equity is negative.")
                     + " Asking again gives the same answer until a new 10-K; the other models do not use equity, but read "
                       "their warnings.")
             warnings.append(f"Equity was zero or negative at the start of FY{negative[-1]}"
                             f"{' and earlier years' if len(negative) > 1 else ''} (buybacks or losses), so the return on "
-                            f"equity is measured only from FY{used[0]} on. The past P/Es still include those years.")
+                            f"equity is measured only from FY{used[0]} on."
+                            + (" The past P/Es still include those years." if exit_pe is None else ""))
         if len(used) < FEW_YEARS:
             warnings.append(f"The return on equity rests on {len(used)} fiscal year{'s' if len(used) > 1 else ''} "
                             f"(FY{', FY'.join(map(str, used))}), not a record: treat this value as a rough guess.")
@@ -198,7 +201,7 @@ class BuffettModel(ValuationModel):
         # Step 5: EPS and dividends.
         equity_now, equity_from = _equity_at(financials, end, annual, t)
         if equity_now <= 0:
-            raise AnalysisError(f"Equity is {_m(equity_now)} million ({equity_from}; buybacks or losses), and Buffettology "
+            raise AnalysisError(f"Equity is {_usd(equity_now)} ({equity_from}; buybacks or losses), and Buffettology "
                                 "projects what equity earns: it cannot value a company while that is zero or negative. The "
                                 "other models do not use equity, but read their warnings.")
         shares, shares_from = _diluted_shares(financials, end)
@@ -210,10 +213,10 @@ class BuffettModel(ValuationModel):
         if projected <= 0:
             raise AnalysisError("The equity per share is too small to project earnings from. Try the DCF.")
         first_formula = (f"{roe} (return on equity) x {_m(equity_now)} (equity) / {_m(shares)} (shares), millions")
-        if eps.get(t, 0) > 0 and projected > MOST_OVER_LAST_YEAR * eps[t]:
+        if roe > HIGH_ROE and cents(eps.get(t, 0)) > 0 and projected > MOST_OVER_LAST_YEAR * eps[t]:
             warnings.append(f"The record's return on today's equity would give an EPS of {projected}, over "
-                            f"{MOST_OVER_LAST_YEAR} times FY{t}'s {cents(eps[t])}: either past equity was too small for its return to "
-                            f"mean much, or earnings have fallen. The projection starts at FY{t}'s EPS instead; its growth "
+                            f"{MOST_OVER_LAST_YEAR} times FY{t}'s {cents(eps[t])}: past equity was too small for its return to mean much "
+                            f"on today's. The projection starts at FY{t}'s EPS instead; its growth "
                             "still rests on that return, so type a growth rate you believe.")
             first_formula = f"FY{t} EPS: {first_formula} = {projected} is over {MOST_OVER_LAST_YEAR} times it"
             projected = cents(eps[t])
@@ -263,6 +266,11 @@ class BuffettModel(ValuationModel):
         headline = scenarios[0] if exit_pe is not None else scenarios[1]
         return ValuationResult(self.name, ticker, found_period, price_date, current_price, headline.value,
                                tuple(steps), tuple(warnings), tuple(dividends), tuple(scenarios))
+
+
+def _usd(amount: float) -> str:
+    """A company-wide amount in a sentence: "-$2,238.0 million"."""
+    return f"{'-' if amount < 0 else ''}${_m(abs(amount))} million"
 
 
 def _at_period_end(financials: pd.DataFrame, end: str, names: tuple[str, ...], statement: str) -> float | None:
@@ -336,7 +344,7 @@ def _payout(annual: AnnualFigures, t: int, used: list[int], net_income: dict[int
     else:
         why = f"FY{t} has no {'diluted EPS' if net_income[t] > 0 and t not in eps else 'profit'} to measure it on"
         if record is None:
-            raise AnalysisError(f"No payout can be measured: {why}, and the record adds up to a loss. Type a payout.")
+            raise AnalysisError(f"No payout can be measured: {why}, and the record has no earnings to measure it on. Type a payout.")
         return record, f"{record_formula}; {why}"
     if record is not None and abs(latest - record) > PAYOUT_OFF_RECORD:
         warnings.append(f"FY{t}'s payout is {latest:.0%}, against {record:.0%} over the record; the projection and its growth "

@@ -201,7 +201,8 @@ function Hints({ model }: { model: string }) {
           Buffettology treats the company&apos;s equity like a bond whose interest is its return on equity: the earnings it
           keeps earn that return again, so they grow by return on equity x the share kept (held to 0-20%). You collect the
           dividends and sell at the end of the holding period. The first year&apos;s earnings are what the latest balance
-          sheet&apos;s equity earns at the record&apos;s return, not last year&apos;s EPS.
+          sheet&apos;s equity earns at the record&apos;s return, not last year&apos;s EPS (used only when a very high return
+          on a small past equity would more than double it). Years that started with negative equity are left out.
         </p>
         <p>
           Years is the holding period (15 by default; 10 is the classic spreadsheet). Discount is the return you require, 12%

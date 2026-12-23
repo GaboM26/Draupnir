@@ -52,7 +52,7 @@ fiscal year, the record's after a loss, or typed (`payout`); growth = ROE x (1 -
 end's equity / its diluted shares (since 2026-12-23, owner: the classic spreadsheet's way, in place of last year's EPS); EPS per share for `years` (15, owner; 10 = the classic spreadsheet), dividends at the payout, sale at
 the past low / median / high fiscal-year-end P/E (or a typed `exit_pe`); value = the price that earns `discount` (12%, owner); the
 yearly return at today's price per exit P/E (pages and bot, services/returns.py). No taxes (owner). The record starts after the last
-year with negative starting equity (warned; under 3 years also: SIRI has FY2025 only), refused when that is the last year (MO). Year-1 EPS over twice
+year with negative starting equity (warned; under 3 years also: SIRI has FY2025 only), refused when that is the last year (MO). With ROE over 40%, a year-1 EPS over twice
 last year's is not used: it starts at last year's (HD, whose equity was barely above zero; its growth still sits at the cap). Warned: ROE over 40% (buybacks: AAPL ~100%, NVDA, MSFT sit at the 20% cap, values 2-5x the price), payout over 100%,
 growth held, year-1 EPS over 25% from last year's, last year's payout over 20 points from the record's, or a high P/E over twice the median (KO FY2017: 157). `!buffett TICKER`; in `!email`, not in
 `!summary` yet (owner). Next (owner agreed in outline, 2026-12-23): Burry-style owner earnings in place of net income (/ equity x current equity) and growth

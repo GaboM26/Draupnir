@@ -15,7 +15,7 @@ export const RELEASES: Release[] = [
       "The payout is the last fiscal year's instead of a ten-year average, and can be typed. After a one-off low year the longer record's is used. The page warns when it is far from the record, or when the first dividend or the starting EPS is far from last year's.",
       "Companies whose equity was negative in the past (Sirius XM) are valued on the years since, with a warning when there are few; when that is not possible, the message says why.",
       "Fixed: some annual reports were missing from every page (Johnson & Johnson's fiscal year 2020), and so were dividends filed as ordinary dividends (Sirius XM).",
-      "The discounted cash flow model now values Verizon and Eli Lilly, whose capital spending is filed under other names.",
+      "The discounted cash flow model now values Verizon and Eli Lilly, whose capital spending is filed under other names, and airlines and oil producers that file it in parts (Delta, EOG).",
     ],
   },
   {

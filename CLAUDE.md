@@ -263,6 +263,13 @@ else no adjustment (said on the page). The modern view and industry medians keep
 - **Yahoo first trading day is not always the IPO**: Yahoo's records start 1962-01-02, so older listings
   show "before 1962". Dividends are by calendar year, the SEC figures by fiscal year.
 
+## Capital expenditures filed in parts (2026-12-23)
+
+`figures.capex_from_parts` (DCF and ratios): when no whole line covers the four quarters, aircraft or drilling plus "other"
+property are added up (VZ and LLY file "other" only; DAL, EOG, AR, FANG). Refused when a part is missing or the parts miss a whole
+line filed in the same quarter (ALK, MTDR, LNT). Purchases of oil and gas properties count as acquisitions. Property companies are not
+covered (PLD). The DCF then falls back to its wider list, which can still pick the non-cash line (CAPEX-TAGS: LNT, WEC, VNO, HR).
+
 ## Layout
 
 ```

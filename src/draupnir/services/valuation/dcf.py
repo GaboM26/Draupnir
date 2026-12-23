@@ -71,7 +71,7 @@ from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
 from draupnir.models.valuation import PERCENT, SHARES_MILLIONS, USD_MILLIONS, Step, ValuationResult
 from draupnir.services import market
-from draupnir.services.figures import period_end, total_debt
+from draupnir.services.figures import CAPEX, capex_from_parts, period_end, total_debt
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
 from draupnir.services.valuation.base import (EQUITY_RISK_PREMIUM, DISCOUNT_LABEL, ValuationModel, consensus_growth, equity_cost,
                                              growth_step, millions as m, whole_years)
@@ -111,8 +111,6 @@ CAPITAL_EXPENDITURES = (                                            # cash flow 
     "Payments To Acquire Machinery And Equipment",
     "Capital Expenditures Development Redevelopment",
     "Payments For Capital Improvements",
-    "Payments To Acquire Other Productive Assets",                  # Verizon's capital expenditures
-    "Payments To Acquire Other Property Plant And Equipment",       # Eli Lilly's
 )
 
 SHARES_OUTSTANDING = "Shares Outstanding"                           # balance sheet
@@ -379,7 +377,11 @@ def read_inputs(financials: pd.DataFrame, fiscal_period: str) -> DcfInputs:
 
     to_date = single_quarter[single_quarter["data_date"] <= end]
     operating_cash_flow, ocf_formula = _trailing_sum(to_date, OPERATING_CASH_FLOW, end, "operating cash flow", found_period)
-    capital_expenditures, capex_formula = _trailing_sum(to_date, CAPITAL_EXPENDITURES, end, "capital expenditures", found_period)
+    # The whole line when four quarters have it, else its parts added up, else the wider list (KNOWN-BUG CAPEX-TAGS).
+    parts = None if _trailing(to_date, "CF", CAPEX, end) else capex_from_parts(to_date, end)
+    capital_expenditures, capex_formula = (
+        (cents(sum(parts)), " + ".join(m(v) for v in parts)) if parts
+        else _trailing_sum(to_date, CAPITAL_EXPENDITURES, end, "capital expenditures", found_period))
     interest = _trailing(to_date, "IS", INTEREST_EXPENSE, end)
     return DcfInputs(
         fiscal_period=found_period,
@@ -406,8 +408,8 @@ def _trailing_sum(rows: pd.DataFrame, names: tuple[str, ...], end: str, descript
     if found is None:
         raise AnalysisError(
             f"No {description} reported for each of the four quarters to {fiscal_period}; the DCF model needs "
-            "a full year (trailing twelve months). The company may file it under a line Draupnir does not read, so "
-            "asking again will not help."
+            "a full year (trailing twelve months). The company may file it under a line Draupnir does not read, or not "
+            "for every quarter, so asking again before its next filing will not help."
         )
     return found
 

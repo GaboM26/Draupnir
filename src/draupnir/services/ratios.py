@@ -83,9 +83,6 @@ DEPRECIATION = ("Depreciation And Amortization", "Depreciation And Amortization 
                 "Depreciation Amortization And Accretion")  # CF; some file the second as a part of the first
 OPERATING_CASH_FLOW = ("Cash From Operating Activities",
                        "Net Cash Provided By Used In Operating Activities Continuing Operations")  # CF
-CAPITAL_EXPENDITURES = ("Capital Expenditures", "Payments To Acquire Productive Assets",
-                        "Payments To Acquire Machinery And Equipment", "Payments To Acquire Other Productive Assets",
-                        "Payments To Acquire Other Property Plant And Equipment")       # CF, cash paid only
 DIVIDENDS_PAID = figures.DIVIDENDS_PAID                                                  # CF
 CASH = ("Cash And Cash Equivalents",)                                                   # BS
 CURRENT_ASSETS = figures.CURRENT_ASSETS                                                  # BS
@@ -288,7 +285,9 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
     depreciation = flows.value(DEPRECIATION, "CF")
     ebitda = _add(operating_income, depreciation)
     operating_cash_flow = flows.value(OPERATING_CASH_FLOW, "CF")
-    capex = flows.value(CAPITAL_EXPENDITURES, "CF")
+    capex = flows.value(figures.CAPEX, "CF")
+    if capex is None and (parts := figures.capex_from_parts(single_quarter, end)):
+        capex = sum(parts)
     free_cash_flow = None if operating_cash_flow is None or capex is None else operating_cash_flow - capex
     dividends_per_share = flows.value(DIVIDENDS_PER_SHARE, "IS")
     if dividends_per_share is None:

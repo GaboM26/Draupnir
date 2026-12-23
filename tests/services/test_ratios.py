@@ -46,6 +46,13 @@ def test_worked_example():
     })
 
 
+def test_capital_expenditures_filed_in_parts():
+    parts = [("CF", "Payments For Flight Equipment", 4.0), ("CF", "Payments To Acquire Other Property Plant And Equipment", 1.0)]
+    rows = [r for r in PER_QUARTER if r[1] != "Capital Expenditures"]
+    report = ratios.compute("abc", "2010Q2", financials(rows + parts), 40.0, date(2026, 11, 30))
+    assert values(report)["FCF yield"] == pytest.approx(0.05)       # (60 - 20) / 800, as with the whole line
+
+
 def test_loss_and_missing_lines_give_reasons_not_numbers():
     loss = [(s, n, -v if n in ("Net Income", "EPS (Diluted)") else v) for s, n, v in PER_QUARTER]
     no_debt = [(n, v) for n, v in BALANCE if "Debt" not in n]

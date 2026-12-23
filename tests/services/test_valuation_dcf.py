@@ -60,6 +60,38 @@ def test_capital_expenditures_filed_under_another_name(name):
     assert {s.label: s.value for s in result.steps}["Capital expenditures, last 12 months"] == 20.0
 
 
+def _capex_as(parts):
+    """FINANCIALS with the capital expenditures filed as `parts`: {line: its value in each quarter, None = not filed}."""
+    dates = [("20090930", "2009", "Q3"), ("20091231", "2009", "Q4"), ("20100331", "2010", "Q1"), ("20100630", "2010", "Q2")]
+    rows = [_row("CF", name, v, *when) for name, values in parts.items() for v, when in zip(values, dates) if v is not None]
+    return pd.concat([FINANCIALS[FINANCIALS["tag_renamed"] != "Capital Expenditures"], pd.DataFrame(rows)], ignore_index=True)
+
+
+OTHER, DRILLING = "Payments To Acquire Other Property Plant And Equipment", "Payments To Explore And Develop Oil And Gas Properties"
+
+
+@pytest.mark.parametrize("parts, expected", [
+    ({DRILLING: [4.0] * 4, OTHER: [1.0] * 4}, 20.0),                                        # Antero: not 4.0
+    ({DRILLING: [5.0] * 4, OTHER: [0.01, None, None, None]}, 20.01),                        # Northern Oil: too small to matter
+    ({"Payments For Flight Equipment": [4.0] * 4, OTHER: [1.0] * 4,
+      "Payments To Acquire Productive Assets": [5.0, None, None, None]}, 20.0),            # Delta: the total stopped
+])
+def test_capital_expenditures_filed_in_parts_are_added_up(parts, expected):
+    result = MODELS["dcf"].calculate("abc", "2010Q2", _capex_as(parts), lambda t, d: 50.0, PARAMS)
+    assert {s.label: s.value for s in result.steps}["Capital expenditures, last 12 months"] == expected
+
+
+@pytest.mark.parametrize("parts", [
+    {DRILLING: [4.0, 4.0, 4.0, None], OTHER: [1.0] * 4},                                    # a main part is missing
+    {OTHER: [1.0] * 4, "Payments To Develop Real Estate Assets": [4.0] * 4},                # the main spending is elsewhere
+    {OTHER: [1.0] * 4, "Capital Expenditures": [5.0, None, 5.0, 5.0]},                      # Alliant: "other" is not the whole
+    {DRILLING: [4.0] * 4, "Payments To Acquire Productive Assets": [6.0, 6.0, None, None]},  # Matador: pipelines missing
+])
+def test_capital_expenditures_with_a_part_missing_are_refused(parts):
+    with pytest.raises(AnalysisError, match="No capital expenditures"):
+        MODELS["dcf"].calculate("abc", "2010Q2", _capex_as(parts), lambda t, d: 50.0, PARAMS)
+
+
 def test_needs_four_consecutive_quarters_of_cash_flow():
     missing_q4 = FINANCIALS[FINANCIALS["fq"] != "Q4"]
     with pytest.raises(AnalysisError, match="each of the four quarters"):

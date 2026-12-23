@@ -26,6 +26,7 @@ EQUITY = ("Total Stockholders' Equity",
 GOODWILL = ("Goodwill",)                                                                           # BS
 INTANGIBLES = ("Intangible Assets, Net",)                                                          # BS
 SHARES = ("Shares Outstanding",)                                                                   # BS
+DILUTED_SHARES = ("Weighted Average Shares (Diluted)",)                                            # IS
 
 
 class AnnualFigures:

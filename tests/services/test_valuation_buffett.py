@@ -13,7 +13,8 @@ MODEL = MODELS["buffett"]
 
 def _company(first=2016, last=2025, net_income=20 * M, equity=100 * M, eps=2.0, dps=1.0, overrides=None):
     """Fiscal years ending Dec 31: net income, diluted EPS, dividends per share and year-end equity (from the year
-    before `first`, the first year's starting equity), plus one quarterly row so the period LAST Q4 exists.
+    before `first`, the first year's starting equity; 10% more at the last year's end, so today's equity earns $2.20 a
+    share on 10m shares), plus one quarterly row so the period LAST Q4 exists.
     `overrides` = {(year, line): value}; a value of None leaves the line out that year."""
     overrides = overrides or {}
     rows = []
@@ -29,7 +30,8 @@ def _company(first=2016, last=2025, net_income=20 * M, equity=100 * M, eps=2.0, 
         add("IS", "Net Income", year, net_income)
         add("IS", "EPS (Diluted)", year, eps)
         add("IS", "Dividends Per Share", year, dps)
-        add("BS", "Total Stockholders' Equity", year, equity, qtrs="0")
+        add("BS", "Total Stockholders' Equity", year, equity * 1.1 if year == last else equity, qtrs="0")
+        add("BS", "Shares Outstanding", year, 10 * M, qtrs="0")
         add("IS", "Net Income", year, net_income / 4, fq="Q4", qtrs="0")
     return pd.DataFrame(rows)
 
@@ -51,9 +53,10 @@ def test_worked_example():
     result = _value(_company(), years=2, discount=0.1)
     steps = _steps(result)
     assert steps["Return on equity"].value == 0.2          # 200m / 1,000m
-    assert steps["Payout"].value == 0.5                    # 10.0 / 20.0 per share, summed
+    assert steps["Payout"].value == 0.5                    # 1.0 / 2.0 per share, FY2025
     assert steps["Growth rate"].value == 0.1               # 0.2 x (1 - 0.5)
-    assert steps["EPS, year 2"].value == 2.42              # 2.0 -> 2.2 -> 2.42
+    assert steps["EPS, year 1"].value == 2.2               # 0.2 x 110m (equity) / 10m shares, not FY2025's 2.0
+    assert steps["EPS, year 2"].value == 2.42              # 2.2 x 1.1
     assert result.dividends == (1.1, 1.21)
     assert steps["Dividends, present value"].value == 2.0  # 1.1 / 1.1 + 1.21 / 1.21
     assert [s.label for s in result.scenarios] == ["Low past P/E (10.0)", "Median past P/E (14.5)", "High past P/E (19.0)"]
@@ -99,7 +102,7 @@ def test_payout_over_everything_earned_keeps_nothing_to_grow():
     result = _value(_company(dps=2.5), years=2)
     assert _steps(result)["Payout"].value == 1.25
     assert _steps(result)["Growth rate"].value == 0.0
-    assert any("paid out 125%" in w for w in result.warnings)
+    assert any("pays out 125%" in w for w in result.warnings)
     assert any("held to 0%" in w for w in result.warnings)
 
 
@@ -117,30 +120,72 @@ def test_dividends_paid_when_none_per_share_is_filed():
     paid = rows[rows["tag_renamed"] == "Net Income"].query("fq == 'FY'").assign(
         stmt="CF", tag_renamed="Dividends Paid", value=-5 * M)      # filed as an outflow
     result = _value(pd.concat([rows, paid]), years=2)
-    assert _steps(result)["Payout"].value == 0.25          # 50m / 200m
+    assert _steps(result)["Payout"].value == 0.25          # 5m / 20m
 
 
-def test_payout_when_the_dividend_lines_change_over_the_record():
-    rows = _company(overrides={(y, "Dividends Per Share"): None for y in range(2021, 2026)})
-    paid = rows[(rows["tag_renamed"] == "Net Income") & (rows["fq"] == "FY") & (rows["fy"] >= "2021")].assign(
-        stmt="CF", tag_renamed="Dividends Paid", value=10 * M)     # per share to 2020, paid from 2021
-    steps = _steps(_value(pd.concat([rows, paid]), years=2))
-    assert steps["Payout"].value == 0.5                    # 50m / 100m over FY2021-FY2025, not 50m / 200m
-    assert "FY2021, FY2022, FY2023, FY2024, FY2025 (years with dividends paid filed)" in steps["Payout"].formula
+def _with_paid(rows, amount, years):
+    paid = rows[(rows["tag_renamed"] == "Net Income") & (rows["fq"] == "FY") & rows["fy"].astype(int).isin(years)]
+    return pd.concat([rows, paid.assign(stmt="CF", tag_renamed="Dividends Paid", value=amount)])
 
 
-def test_payout_per_share_skips_a_year_without_eps():
-    steps = _steps(_value(_company(overrides={(2017, "EPS (Diluted)"): None}), years=2))
-    assert steps["Payout"].value == 0.5                    # 9.0 / 18.0 per share, FY2017 left out
-    assert steps["Payout"].formula.startswith("9.0 (dividends per share) / 18.0")
-    assert "FY2016, FY2018," in steps["Payout"].formula and "(years with EPS)" in steps["Payout"].formula
+def test_payout_is_the_last_year_s_and_warned_when_far_from_the_record():
+    result = _value(_company(overrides={(2025, "Dividends Per Share"): 1.6}), years=2)      # Nike FY2026
+    assert _steps(result)["Payout"].value == 0.8
+    assert _steps(result)["Growth rate"].value == 0.04     # 0.2 x (1 - 0.8)
+    assert any("payout is 80%, against 53% over the record" in w for w in result.warnings)
+
+
+def test_a_quarter_s_dividend_filed_as_the_year_s_is_not_used():
+    rows = _with_paid(_company(dps=0.25), 10 * M, range(2016, 2026))                         # Visa
+    step = _steps(_value(rows, years=2))["Payout"]
+    assert step.value == 0.5 and "one quarter's" in step.formula
+
+
+def test_payout_after_a_loss_is_the_record_s():
+    rows = _company(overrides={(2025, "EPS (Diluted)"): -1.0, (2025, "Net Income"): -10 * M})
+    result = _value(rows, years=2)
+    step = _steps(result)["Payout"]
+    assert step.value == 0.5882 and "FY2025 has no profit" in step.formula                  # 10.0 / 17.0
+    assert any("FY2025's was -1.0" in w and "flatters" in w for w in result.warnings)
+
+
+def test_record_payout_when_the_dividend_lines_change():
+    # per share to 2020, dividends paid from 2021, a loss last year: only the years whose dividends paid are known
+    rows = _company(overrides={**{(y, "Dividends Per Share"): None for y in range(2021, 2026)},
+                               (2025, "EPS (Diluted)"): -1.0, (2025, "Net Income"): -10 * M})
+    step = _steps(_value(_with_paid(rows, 10 * M, range(2021, 2026)), years=2))["Payout"]
+    assert step.value == 0.7143 and "5 years" in step.formula                                # 50m / 70m
+
+
+def test_typed_payout():
+    steps = _steps(_value(_company(), years=2, payout=0.25))
+    assert steps["Payout"].formula == "given" and steps["Growth rate"].value == 0.15
+    with pytest.raises(AnalysisError, match="payout must be zero or more"):
+        _value(_company(), payout=-0.1)
+
+
+def test_starts_from_the_quarter_s_equity_and_diluted_shares():
+    row = {"fy": "2026", "fq": "Q1", "qtrs": "0", "data_date": "20260331"}
+    def quarter(diluted):
+        return pd.concat([_company(), pd.DataFrame([
+            {**row, "stmt": "BS", "tag_renamed": "Total Stockholders' Equity", "value": 120 * M},
+            {**row, "stmt": "BS", "tag_renamed": "Shares Outstanding", "value": 10 * M},
+            {**row, "stmt": "IS", "tag_renamed": "Weighted Average Shares (Diluted)", "value": diluted}])])
+    assert _steps(_value(quarter(12 * M), "2026Q1", years=2))["EPS, year 1"].value == 2.0   # 0.2 x 120m / 12m
+    other_class = _steps(_value(quarter(M / 150), "2026Q1", years=2))
+    assert other_class["EPS, year 1"].value == 2.4 and other_class["Diluted shares"].formula == "shares outstanding"
+
+
+def test_negative_equity_today_is_refused():
+    with pytest.raises(AnalysisError, match="balance sheet of 2025-12-31"):
+        _value(_company(overrides={(2025, "Total Stockholders' Equity"): -5 * M}))
 
 
 def test_typed_growth_and_zero_discount():
     result = _value(_company(), years=2, discount=0, growth=0.05, exit_pe=10)
     assert _steps(result)["Growth rate"].formula == "given"
-    assert result.dividends == (1.05, 1.1)                 # EPS 2.1, 2.21 (2.205 rounded) x 0.5
-    assert result.intrinsic_value == 24.25                 # 1.05 + 1.1 + 2.21 x 10, undiscounted
+    assert result.dividends == (1.1, 1.16)                 # EPS 2.2, 2.31 x 0.5
+    assert result.intrinsic_value == 25.36                 # 1.1 + 1.16 + 2.31 x 10, undiscounted
     with pytest.raises(AnalysisError, match="growth must be above -1"):
         _value(_company(), growth=-2)
 
@@ -158,7 +203,7 @@ def test_a_year_without_a_price_has_no_pe():
 def test_high_return_on_equity_and_one_off_year_are_warned():
     result = _value(_company(net_income=50 * M, overrides={(2025, "EPS (Diluted)"): 4.0}), years=2)
     assert any("Return on equity is 50%" in w for w in result.warnings)
-    assert any("FY2025 EPS (4.0) is more than 25% off" in w for w in result.warnings)
+    assert any("starts at an EPS of 5.5" in w and "FY2025's was 4.0" in w for w in result.warnings)
 
 
 def test_a_one_off_year_s_pe_is_warned():
@@ -175,9 +220,9 @@ def test_past_period_ignores_later_filings():
     assert result.current_price == 32.0                    # 2022-12-31
 
 
-def test_a_loss_last_year_is_refused():
-    with pytest.raises(AnalysisError, match="projects from a profit"):
-        _value(_company(overrides={(2025, "EPS (Diluted)"): -0.5}))
+def test_a_record_of_losses_is_refused():
+    with pytest.raises(AnalysisError, match="adds up to a loss"):
+        _value(_company(net_income=-20 * M, eps=-2.0))
 
 
 def test_annual_return():

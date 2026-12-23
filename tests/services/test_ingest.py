@@ -152,6 +152,23 @@ def test_value_missing_from_its_filing_comes_from_a_later_comparative():
     assert annual[("2017", "EPS (Diluted)")] == 11.38
 
 
+def test_an_event_dated_after_the_period_end_does_not_move_it():
+    # JNJ's FY2020 10-K (year to 2021-01-03) reports a dividend declared on 2021-01-04
+    k = "0005-21-000001"
+    facts = {"cik": 5, "facts": {"us-gaap": {
+        "NetIncomeLoss": {"units": {"USD": [_fact("2019-12-30", "2021-01-03", 14.0, k, 2020, "FY", "10-K")]}},
+        "StockholdersEquity": {"units": {"USD": [_fact(None, "2021-01-03", 63.0, k, 2020, "FY", "10-K")]}},
+        "CommonStockDividendsPerShareDeclared": {"units": {"USD/shares": [
+            _fact("2019-12-30", "2021-01-03", 3.98, k, 2020, "FY", "10-K"),
+            _fact(None, "2021-01-04", 1.01, k, 2020, "FY", "10-K")]}},
+    }}}
+    _, rows = ingest.parse_company({"cik": "5"}, facts, ingest.load_tag_map(), "five")
+    annual = rows[(rows["fq"] == "FY") & (rows["fy"] == "2020")]
+    assert set(annual["data_date"]) == {"20210103"}
+    assert {(name, value) for name, value in zip(annual["tag_renamed"], annual["value"])} == {
+        ("Net Income", 14.0), ("Total Stockholders' Equity", 63.0), ("Dividends Per Share", 3.98)}
+
+
 def test_share_classes_come_from_cover_pages_and_eps_is_restated_for_the_tickers_class():
     # Berkshire-like: two classes, class A worth 1,500 B; EPS filed per class A share.
     q3, k = "0006-26-000003", "0006-26-000004"

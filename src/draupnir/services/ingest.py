@@ -120,8 +120,11 @@ def _current_period_entries(facts: dict, tag_map: pd.DataFrame) -> pd.DataFrame:
     entries["qtrs"] = [_quarters(start, end) for start, end in zip(entries["start"], entries["end"])]
     entries["value_filed"] = entries["filed"]   # when the value itself was filed (differs for comparatives)
 
-    # A filing covers the period ending on the latest date it reports; older dates are comparatives.
-    is_current = entries["end"] == entries.groupby("accn")["end"].transform("max")
+    # A filing covers the period ending on the latest date its figures over a period (income, cash flow) run to;
+    # other dates are comparatives, or events after the period end (JNJ's FY2020 10-K reports a dividend declared
+    # the day after). A filing with no figure over a period is dated on its latest instant.
+    over_periods = entries["end"].where(entries["start"].notna()).groupby(entries["accn"]).transform("max")
+    is_current = entries["end"] == over_periods.fillna(entries.groupby("accn")["end"].transform("max"))
     current, comparatives = entries[is_current], entries[~is_current]
     # One filing per fiscal period: an amended or re-filed report replaces the earlier one.
     latest_accn = current.sort_values("filed", kind="stable").groupby(["fy", "fp"])["accn"].last()

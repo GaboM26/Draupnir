@@ -154,7 +154,7 @@ def test_record_payout_when_the_dividend_lines_change():
     rows = _company(overrides={**{(y, "Dividends Per Share"): None for y in range(2021, 2026)},
                                (2025, "EPS (Diluted)"): -1.0, (2025, "Net Income"): -10 * M})
     step = _steps(_value(_with_paid(rows, 10 * M, range(2021, 2026)), years=2))["Payout"]
-    assert step.value == 0.7143 and "FY2021, FY2022, FY2023, FY2024, FY2025" in step.formula                                # 50m / 70m
+    assert step.value == 0.7143 and "FY2021-FY2025" in step.formula      # 50m / 70m
 
 
 def test_typed_payout():
@@ -197,6 +197,13 @@ def test_preferred_dividends_are_not_the_common_shares_earnings(line):
     steps = _steps(_value(rows, years=2))
     assert steps["Return on equity"].value == 0.18 and "net income for common" in steps["Return on equity"].formula
     assert steps["EPS, year 1"].value == 1.98              # 18% x 110m / 10m
+
+
+def test_a_restated_net_income_for_common_is_not_mixed_with_the_original():
+    restated = {"Net Income Loss Available To Common Stockholders Basic": 8 * M, "Weighted Average Shares (Diluted)": 10 * M}
+    rows = pd.concat([_company(), _rows(2018, "IS", restated)])           # EPS 2.0 x 10m = 20m, not 8m (Ford FY2014)
+    step = _steps(_value(rows, years=2))["Return on equity"]
+    assert step.value == 0.2 and "for common" not in step.formula
 
 
 def test_a_small_common_dividend_beside_preferred_ones_is_not_a_quarter_s():

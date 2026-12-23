@@ -156,18 +156,31 @@ def test_an_event_dated_after_the_period_end_does_not_move_it():
     # JNJ's FY2020 10-K (year to 2021-01-03) reports a dividend declared on 2021-01-04
     k = "0005-21-000001"
     facts = {"cik": 5, "facts": {"us-gaap": {
-        "NetIncomeLoss": {"units": {"USD": [_fact("2019-12-30", "2021-01-03", 14.0, k, 2020, "FY", "10-K")]}},
-        "StockholdersEquity": {"units": {"USD": [_fact(None, "2021-01-03", 63.0, k, 2020, "FY", "10-K")]}},
+        "NetIncomeLoss": {"units": {"USD": [_fact("2019-12-30", "2021-01-03", 14.0, k, 2020, "FY", "10-K", "2021-02-22")]}},
+        "StockholdersEquity": {"units": {"USD": [_fact(None, "2021-01-03", 63.0, k, 2020, "FY", "10-K", "2021-02-22")]}},
         "CommonStockDividendsPerShareDeclared": {"units": {"USD/shares": [
-            _fact("2019-12-30", "2021-01-03", 3.98, k, 2020, "FY", "10-K"),
-            _fact(None, "2021-01-04", 1.01, k, 2020, "FY", "10-K"),
-            _fact("2021-01-04", "2021-04-04", 1.01, k, 2020, "FY", "10-K")]}},     # SPG files the next quarter's so
+            _fact("2019-12-30", "2021-01-03", 3.98, k, 2020, "FY", "10-K", "2021-02-22"),
+            _fact(None, "2021-01-04", 1.01, k, 2020, "FY", "10-K", "2021-02-22"),
+            _fact("2021-01-04", "2021-04-04", 1.01, k, 2020, "FY", "10-K", "2021-02-22")]}},     # SPG files the next quarter's so
     }}}
     _, rows = ingest.parse_company({"cik": "5"}, facts, ingest.load_tag_map(), "five")
     annual = rows[(rows["fq"] == "FY") & (rows["fy"] == "2020")]
     assert set(annual["data_date"]) == {"20210103"}
     assert {(name, value) for name, value in zip(annual["tag_renamed"], annual["value"])} == {
         ("Net Income", 14.0), ("Total Stockholders' Equity", 63.0), ("Dividends Per Share", 3.98)}
+
+
+def test_a_year_split_by_a_restart_is_dated_on_its_own_end():
+    # IHRT's 2019Q3 10-Q: accounts restarted on 2019-05-02, only the comparative covers nine months
+    q = "0006-19-000001"
+    facts = {"cik": 6, "facts": {"us-gaap": {
+        "NetIncomeLoss": {"units": {"USD": [
+            _fact("2018-01-01", "2018-09-30", -416.8, q, 2019, "Q3", filed="2019-11-07"),
+            _fact("2019-07-01", "2019-09-30", 12.0, q, 2019, "Q3", filed="2019-11-07")]}},
+        "Assets": {"units": {"USD": [_fact(None, "2019-09-30", 900.0, q, 2019, "Q3", filed="2019-11-07")]}},
+    }}}
+    entries = ingest._current_period_entries(facts, ingest.load_tag_map())
+    assert set(entries["end"]) == {"2019-09-30"} and set(entries["val"]) == {12.0, 900.0}
 
 
 def test_share_classes_come_from_cover_pages_and_eps_is_restated_for_the_tickers_class():

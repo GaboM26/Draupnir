@@ -14,6 +14,7 @@ dividends along the way and sells at a past P/E at the end. The method, step by 
   3. Payout, the share of earnings paid out as dividends, in the last fiscal year; a typed `payout` as given:
          payout = dividends_per_share[t] / eps[t]                     when dividends per share are filed
          payout = dividends_paid[t] / net_income[t]                    else (share-class companies file none)
+     Dividends paid can include preferred ones, so they are set against all net income (C: a little high).
      After a loss that year, the payout pooled over the years of step 1 (sums of the same figures) instead. A year
      with no dividend line counts as none paid. A dividend per share that gives about a quarter of the payout
      of the dividends paid is one quarter's, filed as the year's (Visa), and is not used.
@@ -69,6 +70,7 @@ HIGH_ROE = 0.40             # above this, buybacks or write-downs have likely sh
 EPS_OFF_LAST_YEAR = 0.25    # the starting EPS this far from last year's EPS (warned)
 PAYOUT_OFF_RECORD = 0.20    # last year's payout this many points from the record's (warned)
 QUARTERLY_DIVIDEND = (0.2, 0.3)     # a per-share payout this part of the dividends-paid one: a quarter's dividend
+COMMON_OFF_EPS = 0.10       # net income for common this far from diluted EPS x shares: not the same filing's
 SHARES_OFF_COVER = 0.25     # diluted shares this far from the shares outstanding count another share class
 PE_OFF_MEDIAN = 2           # a past P/E over twice the median: that year's earnings were a one-off (warned)
 REQUIRED_RETURN = 0.12
@@ -249,8 +251,12 @@ def _at_period_end(financials: pd.DataFrame, end: str, names: tuple[str, ...], s
 
 
 def _for_common(annual: AnnualFigures, net_income: dict[int, float]) -> dict[int, float]:
-    """Net income left for the common shares, by year: as filed, else less the preferred dividends."""
-    filed = annual.by_year(NET_INCOME_COMMON, "IS")
+    """Net income left for the common shares, by year: as filed, else less the preferred dividends. A filed figure
+    that disagrees with diluted EPS x diluted shares is a later restatement beside the original net income (Ford
+    FY2014) and is not used."""
+    eps, shares = annual.by_year(EPS, "IS"), annual.by_year(DILUTED_SHARES, "IS")
+    filed = {y: value for y, value in annual.by_year(NET_INCOME_COMMON, "IS").items() if y not in eps or y not in shares
+             or abs(eps[y] * shares[y] - value) <= COMMON_OFF_EPS * abs(value)}
     preferred = annual.by_year(PREFERRED_DIVIDENDS, "IS")
     return {y: min(value, filed.get(y, value - abs(preferred.get(y, 0.0)))) for y, value in net_income.items()}
 
@@ -328,7 +334,14 @@ def _record_payout(per_share: dict[int, float], paid: dict[int, float], used: li
     if total <= 0:
         return None, ""
     return (round(given / total, 4), f"{shown(given)} ({names[0]}) / {shown(total)} ({names[1]}), summed over "
-                                     f"FY{', FY'.join(map(str, years))}")
+                                     f"{_span(years)}")
+
+
+def _span(years: list[int]) -> str:
+    """"FY2016-FY2025", or each year when some are missing."""
+    if len(years) == years[-1] - years[0] + 1:
+        return f"FY{years[0]}-FY{years[-1]}" if len(years) > 1 else f"FY{years[0]}"
+    return f"FY{', FY'.join(map(str, years))}"
 
 
 def _past_pes(ticker: str, annual: AnnualFigures, used: list[int], eps: dict[int, float], price: PriceLookup,
@@ -344,6 +357,6 @@ def _past_pes(ticker: str, annual: AnnualFigures, used: list[int], eps: dict[int
             continue
         pe = cents(close / eps[y])
         pes.append(pe)
-        steps.append(Step(f"FY{y} P/E", pe, f"{close} (price on {parse_data_date(ends[y])}) / {eps[y]} (EPS)"))
+        steps.append(Step(f"FY{y} P/E", pe, f"{close} (price on {parse_data_date(ends[y])}) / {round(eps[y], 4)} (EPS)"))
     return pes
 

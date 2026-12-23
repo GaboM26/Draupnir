@@ -244,9 +244,9 @@ else no adjustment (said on the page). The modern view and industry medians keep
 
 - **Only tag_map.csv tags are loaded.** companyfacts has no statement layout, so statements show the
   mapped lines only, and a model input reported under an unmapped tag is "not reported". Add tags there.
-- **A filing's period = the latest date its year-to-date figures run to** (since 2026-12-23; dividends dated after the
-  period end, as in JNJ's FY2020 and SPG's FY2018-2019 10-Ks, no longer move it). A Q1 10-Q that also reports the next
-  quarter's dividend as a figure over that quarter would still be misread.
+- **A filing's period = the latest date its figures over a period run to, by the day it was filed** (since
+  2026-12-23; dividends dated after the period end, as in JNJ's FY2020 and SPG's FY2018-2019 10-Ks, no longer move it).
+  Matches SEC's report dates on the companies checked, CHRD's 2017Q2 aside.
 - **Quarterly derivation is filing to filing.** A missing 10-Q (e.g. no Q3) leaves Q4 flows underived,
   as before; `to_quarterly` is tested on synthetic rows plus one worked companyfacts example.
 - **Cash stated only per segment is still missing** (BRK: ratios page says "cash not reported", so

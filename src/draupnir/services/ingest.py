@@ -120,13 +120,20 @@ def _current_period_entries(facts: dict, tag_map: pd.DataFrame) -> pd.DataFrame:
     entries["qtrs"] = [_quarters(start, end) for start, end in zip(entries["start"], entries["end"])]
     entries["value_filed"] = entries["filed"]   # when the value itself was filed (differs for comparatives)
 
-    # A filing covers the period ending on the latest date its figures over a period (income, cash flow) run to, by
-    # the day it was filed; other dates are comparatives, or dividends after the period end: JNJ's FY2020 10-K reports
-    # one declared the day after, SPG's 10-Ks one for the next quarter. The year may be split in two (a restart after
-    # bankruptcy: IHRT 2019), so the figures need not cover it. With none, its latest instant.
-    over_periods = entries["end"].where(entries["start"].notna() & (entries["end"] <= entries["filed"]))
-    period_end = over_periods.groupby(entries["accn"]).transform("max").fillna(
-        entries.groupby("accn")["end"].transform("max"))
+    # A filing covers the period ending on the latest date that has both a balance sheet and figures over a period
+    # (income, cash flow) running to it; other dates are comparatives, or events after the period end: a dividend
+    # declared the day after (JNJ FY2020) or for the next quarter (SPG), a buyback in January (CAT FY2013). The year
+    # may be split in two (a restart after bankruptcy: IHRT 2019), so the figures need not cover it. Without such a
+    # date, the latest its figures over a period run to by the day it was filed, else its latest instant.
+    def latest_end(rows: pd.Series) -> pd.Series:
+        return entries["end"].where(rows).groupby(entries["accn"]).transform("max")
+
+    dated = entries["accn"] + " " + entries["end"]
+    over_period = entries["start"].notna()
+    balance_sheets = set(dated[(entries["stmt"] == "BS") & ~over_period])
+    period_end = (latest_end(over_period & dated.isin(balance_sheets))
+                  .fillna(latest_end(over_period & (entries["end"] <= entries["filed"])))
+                  .fillna(latest_end(entries["end"].notna())))
     is_current = entries["end"] == period_end
     current, comparatives = entries[is_current], entries[~is_current]
     # One filing per fiscal period: an amended or re-filed report replaces the earlier one.

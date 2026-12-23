@@ -158,9 +158,12 @@ def test_an_event_dated_after_the_period_end_does_not_move_it():
     facts = {"cik": 5, "facts": {"us-gaap": {
         "NetIncomeLoss": {"units": {"USD": [_fact("2019-12-30", "2021-01-03", 14.0, k, 2020, "FY", "10-K", "2021-02-22")]}},
         "StockholdersEquity": {"units": {"USD": [_fact(None, "2021-01-03", 63.0, k, 2020, "FY", "10-K", "2021-02-22")]}},
+        "PaymentsForRepurchaseOfCommonStock": {"units": {"USD": [                 # CAT's January buyback
+            _fact("2021-01-04", "2021-01-31", 1.7, k, 2020, "FY", "10-K", "2021-02-22")]}},
         "CommonStockDividendsPerShareDeclared": {"units": {"USD/shares": [
             _fact("2019-12-30", "2021-01-03", 3.98, k, 2020, "FY", "10-K", "2021-02-22"),
             _fact(None, "2021-01-04", 1.01, k, 2020, "FY", "10-K", "2021-02-22"),
+            _fact("2021-01-04", "2021-01-31", 1.01, k, 2020, "FY", "10-K", "2021-02-22"),
             _fact("2021-01-04", "2021-04-04", 1.01, k, 2020, "FY", "10-K", "2021-02-22")]}},     # SPG files the next quarter's so
     }}}
     _, rows = ingest.parse_company({"cik": "5"}, facts, ingest.load_tag_map(), "five")

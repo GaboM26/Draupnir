@@ -83,14 +83,39 @@ def test_typed_exit_pe_is_the_only_scenario():
     assert calls == [date(2025, 12, 31)]                   # no past P/E looked up
 
 
-def test_negative_equity_at_the_start_of_a_year_is_refused():
-    with pytest.raises(AnalysisError, match="FY2021 was zero or negative"):
-        _value(_company(overrides={(2020, "Total Stockholders' Equity"): -5 * M}))
+def test_the_record_starts_after_the_last_negative_equity():
+    # Sirius XM: negative equity until its 2024 merger
+    result = _value(_company(overrides={(y, "Total Stockholders' Equity"): -5 * M for y in range(2015, 2024)}), years=2)
+    steps = _steps(result)
+    assert steps["Years used"].formula == "FY2025" and steps["Return on equity"].value == 0.2
+    assert "FY2016 P/E" in steps                           # a P/E does not need equity
+    assert any("start of FY2024 and earlier years" in w for w in result.warnings)
+    assert any("rests on 1 fiscal year (FY2025)" in w for w in result.warnings)
 
 
-def test_short_record_is_refused():
-    with pytest.raises(AnalysisError, match="Fewer than 3"):
-        _value(_company(first=2024))
+@pytest.mark.parametrize("now, why", [(-9 * M, "while equity is negative"), (50 * M, "once a full fiscal year")])
+def test_negative_equity_at_the_start_of_the_last_year_is_refused(now, why):
+    with pytest.raises(AnalysisError, match=f"start of FY2025.*{why}.*same answer until a new 10-K"):
+        _value(_company(overrides={(2024, "Total Stockholders' Equity"): -5 * M, (2025, "Total Stockholders' Equity"): now}))
+
+
+def test_a_start_over_twice_last_year_s_eps_is_not_used():
+    # Home Depot: equity barely above zero, then rebuilt
+    rows = _company(equity=10 * M, overrides={(2025, "Total Stockholders' Equity"): 60 * M})
+    result = _value(rows, years=2)
+    step = _steps(result)["EPS, year 1"]
+    assert step.value == 2.0 and step.formula.endswith("= 12.0 is over 2 times it")          # 200% x 60m / 10m
+    assert any("starts at FY2025's EPS instead" in w for w in result.warnings)
+
+
+def test_short_record_is_warned():
+    result = _value(_company(first=2024), years=2)
+    assert any("rests on 2 fiscal years (FY2024, FY2025)" in w for w in result.warnings)
+
+
+def test_ordinary_dividends_paid_count():
+    rows = _with_paid(_company(dps=None), 5 * M, range(2016, 2026)).replace("Dividends Paid", "Ordinary Dividends Paid")
+    assert _steps(_value(rows, years=2))["Payout"].value == 0.25
 
 
 def test_loss_years_have_no_pe():

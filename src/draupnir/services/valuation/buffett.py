@@ -3,9 +3,9 @@ coupon is its return on equity. The earnings it keeps earn that return again, so
 dividends along the way and sells at a past P/E at the end. The method, step by step (names match the code below):
 
   1. Fiscal-year (10-K) figures up to the period end, the last fiscal year t with net income and up to nine before
-     it: every year with net income and an equity at its start (the year before's year-end equity). At least 3 years;
-     refused when an equity at the start of a year is zero or negative (buybacks or losses left little or no equity,
-     and a return on it means nothing).
+     it: every year with net income and an equity at its start (the year before's year-end equity). A year that
+     starts with zero or negative equity (buybacks or losses) has no return on it: the record starts after the last
+     such year (warned), and the company is refused when that is year t. Under 3 years left is warned, not refused.
 
   2. Return on equity, pooled over those years, so one odd year cannot swing it:
          roe = sum(net_income[y]) / sum(equity[y - 1])
@@ -26,11 +26,12 @@ dividends along the way and sells at a past P/E at the end. The method, step by 
      equity and diluted shares are the period end's (its 10-Q or 10-K). Dividends at the payout:
          eps[1] = roe x equity / shares
          eps[y] = eps[y - 1] x (1 + growth)   for y = 2 .. years,     dividend[y] = eps[y] x payout
-     Warned when eps[1] is far from the last fiscal year's EPS: a one-off year, or a company in decline that the
+     When that is over twice last year's EPS (a profit), eps[1] is last year's EPS instead: a return measured on
+     equity that was barely above zero means nothing on today's (HD: 477%). Warned when eps[1] is far from the last fiscal year's EPS: a one-off year, or a company in decline that the
      record flatters.
 
   6. The sale at the end: eps[years] x a P/E. Past P/Es are each fiscal year's end price / that year's EPS over the
-     years of step 1 (loss years skipped); the low, median and high are three scenarios. A typed `exit_pe` (your
+     last ten years, whatever their equity (loss years skipped); the low, median and high are three scenarios. A typed `exit_pe` (your
      fair multiple) is the only scenario instead.
          exit_price = eps[years] x pe
 
@@ -47,7 +48,7 @@ measured rate (return on equity, payout, growth, P/E to cents) to 0.01%, at the 
 reproduced by hand from the step table; typed rates are used as given.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from statistics import median
 
 import pandas as pd
@@ -64,10 +65,11 @@ from draupnir.services.valuation.base import DISCOUNT_LABEL, ValuationModel, gro
 from draupnir.utils.helpers import cents, parse_data_date
 
 HISTORY_YEARS = 10          # fiscal years looked back on, the last included
-FEWEST_YEARS = 3
+FEW_YEARS = 3               # a shorter record than this says little (warned)
 FEW_PE_YEARS = 5            # fewer past P/Es than this: the range is thin (warned)
 HIGH_ROE = 0.40             # above this, buybacks or write-downs have likely shrunk equity (warned)
 EPS_OFF_LAST_YEAR = 0.25    # the starting EPS this far from last year's EPS (warned)
+MOST_OVER_LAST_YEAR = 2     # a starting EPS over this many times last year's is not used
 PAYOUT_OFF_RECORD = 0.20    # last year's payout this many points from the record's (warned)
 QUARTERLY_DIVIDEND = (0.2, 0.3)     # a per-share payout this part of the dividends-paid one: a quarter's dividend
 COMMON_OFF_EPS = 0.10       # net income for common this far from diluted EPS x shares: not the same filing's
@@ -132,15 +134,31 @@ class BuffettModel(ValuationModel):
         if not net_income:
             raise AnalysisError(f"No annual net income reported up to {found_period}. Try the DCF.")
         t = max(net_income)     # not the latest year filed: SEC marks some 10-Qs "FY", with a balance sheet only (BXP)
-        used = [y for y in range(t - HISTORY_YEARS + 1, t + 1) if y in net_income and y - 1 in equity]
-        if len(used) < FEWEST_YEARS:
-            raise AnalysisError(f"Fewer than {FEWEST_YEARS} fiscal years to FY{t} have both net income and the equity "
-                                "at the start of the year; Buffettology needs a record. Try the DCF.")
+        window = range(t - HISTORY_YEARS + 1, t + 1)
+        used = [y for y in window if y in net_income and y - 1 in equity]
+        if not used:
+            raise AnalysisError(f"No fiscal year to FY{t} has both net income and the equity at the start of the year, so "
+                                "there is no return on equity to project.")
         negative = [y for y in used if equity[y - 1] <= 0]
         if negative:
-            raise AnalysisError(f"Equity at the start of FY{', FY'.join(map(str, negative))} was zero or negative "
-                                "(buybacks or losses), so a return on equity means nothing. Try the DCF.")
-        span = f"FY{used[0]}-FY{used[-1]}" + (f", {len(used)} years" if len(used) != used[-1] - used[0] + 1 else "")
+            used = [y for y in used if y > negative[-1]]
+            if not used:
+                now, _ = _equity_at(financials, end, annual, t)
+                raise AnalysisError(
+                    f"Buffettology projects from the return on equity, and equity was {_m(equity[negative[-1] - 1])} million "
+                    f"at the start of FY{negative[-1]}, its last fiscal year (buybacks or losses). It is "
+                    f"{_m(now)} million at this period's end. "
+                    + ("It can be valued once a full fiscal year has started from positive equity." if now > 0 else
+                       "It cannot be valued this way while equity is negative.")
+                    + " Asking again gives the same answer until a new 10-K; the other models do not use equity, but read "
+                      "their warnings.")
+            warnings.append(f"Equity was zero or negative at the start of FY{negative[-1]}"
+                            f"{' and earlier years' if len(negative) > 1 else ''} (buybacks or losses), so the return on "
+                            f"equity is measured only from FY{used[0]} on. The past P/Es still include those years.")
+        if len(used) < FEW_YEARS:
+            warnings.append(f"The return on equity rests on {len(used)} fiscal year{'s' if len(used) > 1 else ''} "
+                            f"(FY{', FY'.join(map(str, used))}), not a record: treat this value as a rough guess.")
+        span = _span(used) if len(used) == 1 else f"FY{used[0]}-FY{used[-1]}" + (f", {len(used)} years" if len(used) != used[-1] - used[0] + 1 else "")
         steps = [Step("Years used", len(used), span)]
 
         # Step 2: return on equity.
@@ -180,8 +198,9 @@ class BuffettModel(ValuationModel):
         # Step 5: EPS and dividends.
         equity_now, equity_from = _equity_at(financials, end, annual, t)
         if equity_now <= 0:
-            raise AnalysisError(f"Equity ({equity_from}) is zero or negative (buybacks or losses), so it earns nothing "
-                                "to project. Try the DCF.")
+            raise AnalysisError(f"Equity is {_m(equity_now)} million ({equity_from}; buybacks or losses), and Buffettology "
+                                "projects what equity earns: it cannot value a company while that is zero or negative. The "
+                                "other models do not use equity, but read their warnings.")
         shares, shares_from = _diluted_shares(financials, end)
         steps += [Step("Equity", equity_now, equity_from, USD_MILLIONS),
                   Step("Shares", shares, shares_from, SHARES_MILLIONS)]
@@ -190,13 +209,21 @@ class BuffettModel(ValuationModel):
         projected, dividends = cents(roe * equity_now / shares), []
         if projected <= 0:
             raise AnalysisError("The equity per share is too small to project earnings from. Try the DCF.")
-        if t in eps and (eps[t] <= 0 or abs(projected / eps[t] - 1) > EPS_OFF_LAST_YEAR):
+        first_formula = (f"{roe} (return on equity) x {_m(equity_now)} (equity) / {_m(shares)} (shares), millions")
+        if eps.get(t, 0) > 0 and projected > MOST_OVER_LAST_YEAR * eps[t]:
+            warnings.append(f"The record's return on today's equity would give an EPS of {projected}, over "
+                            f"{MOST_OVER_LAST_YEAR} times FY{t}'s {cents(eps[t])}: either past equity was too small for its return to "
+                            f"mean much, or earnings have fallen. The projection starts at FY{t}'s EPS instead; its growth "
+                            "still rests on that return, so type a growth rate you believe.")
+            first_formula = f"FY{t} EPS: {first_formula} = {projected} is over {MOST_OVER_LAST_YEAR} times it"
+            projected = cents(eps[t])
+        elif t in eps and (eps[t] <= 0 or abs(projected / eps[t] - 1) > EPS_OFF_LAST_YEAR):
             warnings.append(f"The projection starts at an EPS of {projected} (the record's return on today's equity); "
                             f"FY{t}'s was {cents(eps[t])}. Either that year was a one-off, or the business has changed and "
                             f"the record {'flatters' if projected > eps[t] else 'understates'} it.")
         for y in range(1, years + 1):
             if y == 1:
-                formula = f"{roe} (return on equity) x {_m(equity_now)} (equity) / {_m(shares)} (shares), millions"
+                formula = first_formula
             else:
                 previous, projected = projected, cents(projected * (1 + growth))
                 formula = f"{previous} x (1 + {growth})"
@@ -212,7 +239,7 @@ class BuffettModel(ValuationModel):
         if exit_pe is not None:
             multiples = [("Your exit P/E", round(exit_pe, 2))]
         else:
-            past = _past_pes(ticker, annual, used, eps, price, steps)
+            past = _past_pes(ticker, annual, window, eps, price, steps)
             if not past:
                 raise AnalysisError("No past P/E: every year in the record is a loss or has no price. "
                                     "Type an exit P/E (your fair multiple).")
@@ -344,11 +371,11 @@ def _span(years: list[int]) -> str:
     return f"FY{', FY'.join(map(str, years))}"
 
 
-def _past_pes(ticker: str, annual: AnnualFigures, used: list[int], eps: dict[int, float], price: PriceLookup,
+def _past_pes(ticker: str, annual: AnnualFigures, years: Sequence[int], eps: dict[int, float], price: PriceLookup,
               steps: list[Step]) -> list[float]:
-    """Each used year's P/E at its fiscal year end (a step each), loss years and years without a price skipped."""
+    """Each year's P/E at its fiscal year end (a step each), loss years and years without a price skipped."""
     ends, pes = annual.year_ends("IS"), []
-    for y in used:
+    for y in years:
         if eps.get(y, 0) <= 0 or y not in ends:
             continue
         try:

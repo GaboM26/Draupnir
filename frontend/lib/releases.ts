@@ -13,7 +13,8 @@ export const RELEASES: Release[] = [
     notes: [
       "Buffettology now starts from what the latest balance sheet's equity earns at the company's average return on equity, instead of last year's EPS: one odd year no longer sets the whole projection, and a company with a single loss year gets a value.",
       "The payout is the last fiscal year's instead of a ten-year average, and can be typed. The page warns when it is far from the record, or when the starting EPS is far from last year's.",
-      "Fixed: Johnson & Johnson's fiscal year 2020 was missing from every page.",
+      "Companies whose equity was negative in the past (Sirius XM) are valued on the years since, with a warning when there are few; when that is not possible, the message says why.",
+      "Fixed: some annual reports were missing from every page (Johnson & Johnson's fiscal year 2020), and so were dividends filed as ordinary dividends (Sirius XM).",
     ],
   },
   {

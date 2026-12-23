@@ -100,4 +100,5 @@ CF,PaymentsForCapitalImprovements,Payments For Capital Improvements,no
 CF,CapitalExpendituresIncurredButNotYetPaid,Capital Expenditures Incurred But Not Yet Paid,no
 CF,PaymentsForProceedsFromProductiveAssets,Payments For Proceeds From Productive Assets,no
 CF,PaymentsOfDividendsCommonStock,Payments Of Dividends Common Stock,no
+CF,PaymentsOfOrdinaryDividends,Ordinary Dividends Paid,no
 CF,CashAndCashEquivalentsAtCarryingValue,Cash And Cash Equivalents (End Of Period),yes

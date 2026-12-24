@@ -8,12 +8,23 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    date: "2026-12-24",
+    title: "What today's price assumes",
+    notes: [
+      "The Valuation page now says how fast earnings (or free cash flow) would have to grow for today's price to be fair, beside the steady growth the model's own value stands for and the company's own past. It works in all three models, and in Discord's `!buffett`, `!dcf` and `!pe`.",
+      "Buffettology no longer lets a company grow at its full rate for 15 years: the rate holds for 5 years, then slides to 4%. Both can be changed in the settings.",
+      "Buffettology and the price / earnings model sell at no more than a highest P/E for the company's industry (software 35, large banks 14), however high its past P/Es. Type your own Max P/E in the settings, or `max_pe=30` in Discord. Values of fast growers with high past P/Es are much lower.",
+    ],
+  },
+  {
     date: "2026-12-23",
     title: "Buffettology starts from today's equity",
     notes: [
       "Buffettology now starts from what the latest balance sheet's equity earns at the company's average return on equity, instead of last year's EPS: one odd year no longer sets the whole projection, and a company with a single loss year gets a value.",
       "The payout is the last fiscal year's instead of a ten-year average, and can be typed. After a one-off low year the longer record's is used. The page warns when it is far from the record, or when the first dividend or the starting EPS is far from last year's.",
-      "Fixed: Johnson & Johnson's fiscal year 2020 was missing from every page.",
+      "Companies whose equity was negative in the past (Sirius XM) are valued on the years since, with a warning when there are few; when that is not possible, the message says why.",
+      "Fixed: some annual reports were missing from every page (Johnson & Johnson's fiscal year 2020), and so were dividends filed as ordinary dividends (Sirius XM).",
+      "The discounted cash flow model now values Verizon and Eli Lilly, whose capital spending is filed under other names, and airlines and oil producers that file it in parts (Delta, EOG).",
     ],
   },
   {

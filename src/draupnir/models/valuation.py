@@ -75,6 +75,25 @@ class Scenario:
 
 
 @dataclass(frozen=True)
+class Projection:
+    """What a model projects, per share, reduced to the one shape all three share: an amount that grows, is paid out in
+    part along the way and is worth a multiple at the end. From it services/returns.growth_needed works out the growth
+    a price assumes."""
+
+    what: str                   # "EPS" or "free cash flow"
+    start: float                # the amount per share before any growth, more than zero
+    start_from: str             # that amount in words, beside the latest actual one when it differs
+    years: int                  # how many years are projected
+    growth_years: int           # how many of them grow it (one fewer when the first year is the start itself)
+    discount: float
+    paid_out: float             # the share of each year's amount that counts as cash
+    exit_multiple: float        # the end's worth / the last year's amount
+    after: str                  # the end, in words: "a sale at 14.5 times earnings"
+    extra: float = 0.0          # worth beside the projection (the DCF's cash less debt)
+    past_eps_growth: float | None = None    # yearly, from 10-K EPS over ten fiscal years (services/eps.py)
+
+
+@dataclass(frozen=True)
 class ValuationResult:
     model: str
     ticker: str
@@ -90,6 +109,8 @@ class ValuationResult:
     """Projected dividends per share, year 1 first (models that end on a sale; with `scenarios`)."""
     scenarios: tuple[Scenario, ...] = ()
     """The sale at each exit multiple; `intrinsic_value` is the headline one's value."""
+    projection: Projection | None = None
+    """None when nothing positive is projected, or nothing grows (a one-year horizon)."""
 
     @property
     def upside(self) -> float | None:

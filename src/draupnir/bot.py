@@ -35,7 +35,7 @@ from draupnir.models.graham import (Criterion, GrahamCategory, GrahamRating, Gro
 from draupnir.models.valuation import PERCENT, CapmInputs, EpsConsensus, Step, ValuationResult, verdict
 from draupnir.services import bonds, financial_summary, fund, graham, peers, ratios, storage
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup, QuoteLookup
-from draupnir.services.returns import return_with_sale
+from draupnir.services.returns import price_assumes, return_with_sale
 from draupnir.services.valuation import MODELS, ValuationModel
 
 log = logging.getLogger(__name__)
@@ -118,7 +118,7 @@ def _valuation(model: ValuationModel, sources: Sources, args: list[str]) -> tupl
     params = model.parse_params(given)
     data = _company(sources, ticker)
     result = model.calculate(ticker, period or data.latest_period, data.financials, sources.price, params,
-                             sources.consensus, sources.capm)
+                             sources.consensus, sources.capm, data.company.get("sic"))
     return result, data.company
 
 
@@ -138,8 +138,10 @@ def _valuation_embed(model: ValuationModel) -> Callable[[Sources, list[str]], di
         if result.warnings:   # before the calculation table, so size trims drop the table first
             embed.add_field(name="⚠️ Read this value with care", inline=False,
                             value=_clip("\n".join(f"• {w}" for w in result.warnings), FIELD_LIMIT))
+        at_price = "today's price" if quote.price else "the period-end price"
+        if assumes := price_assumes(price, result.intrinsic_value, result.projection):
+            embed.add_field(name=f"What {at_price} assumes", inline=False, value=assumes)
         if result.scenarios:
-            at_price = "today's price" if quote.price else "the period-end price"
             embed.add_field(name="At each exit P/E", inline=False, value="\n".join(
                 f"{s.label}: value **${s.value:,.2f}** · return at {at_price} "
                 f"{_return_text(return_with_sale(price, result.dividends, s.exit_price))}" for s in result.scenarios))

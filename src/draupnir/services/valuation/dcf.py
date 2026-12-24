@@ -69,12 +69,12 @@ import pandas as pd
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
-from draupnir.models.valuation import PERCENT, SHARES_MILLIONS, USD_MILLIONS, Step, ValuationResult
+from draupnir.models.valuation import PERCENT, SHARES_MILLIONS, USD_MILLIONS, Projection, Step, ValuationResult
 from draupnir.services import market
-from draupnir.services.figures import period_end, total_debt
+from draupnir.services.figures import period_end, total_debt, trailing_capex
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
 from draupnir.services.valuation.base import (EQUITY_RISK_PREMIUM, DISCOUNT_LABEL, ValuationModel, consensus_growth, equity_cost,
-                                             growth_step, millions as m, whole_years)
+                                             growth_step, past_eps_growth, millions as m, whole_years)
 from draupnir.utils.helpers import cents, parse_data_date
 
 EXIT_MULTIPLE = 12
@@ -88,7 +88,7 @@ QUARTERS_PER_YEAR = 4
 MAX_YEAR_SPAN_DAYS = 300   # first to last end date of four consecutive quarters is ~273 days
 
 # --- Which statement lines feed the model -------------------------------------------------------
-# Lines are matched by display name: our curated name from services/tag_map.csv when there is one,
+# Lines are matched by display name: our curated name from data/tag_map.csv when there is one,
 # otherwise the SEC tag split into words. Where several names are listed, the first row found wins.
 
 CASH = "Cash And Cash Equivalents"                                  # balance sheet
@@ -162,6 +162,7 @@ class DcfModel(ValuationModel):
         params: Mapping[str, float | None],
         consensus: ConsensusLookup | None = None,
         capm: CapmLookup | None = None,
+        sic: int | None = None,
     ) -> ValuationResult:
         years = whole_years(params, "years")
         growth_decline = params["decline"]
@@ -223,7 +224,7 @@ class DcfModel(ValuationModel):
                             "not fit a company spending more than it brings in (heavy build-outs, early growth).")
 
         # Steps 2 and 3: grow, then discount, each projected year.
-        present_values = []
+        present_values, starting_fcf = [], fcf
         growth_in_year = growth_rate
         for year in range(1, years + 1):
             growth_in_year = growth_rate * (1 - growth_decline) ** (year - 1)
@@ -301,9 +302,16 @@ class DcfModel(ValuationModel):
             f"{m(exit_company_value)} / {m(inputs.shares_outstanding)} (USD m / shares m)",
         ))
 
+        # What a price assumes: steady growth over the projected years in place of steps 2 and 3b, all else the same.
+        projection = None if starting_fcf <= 0 else Projection(
+            "free cash flow", starting_fcf / inputs.shares_outstanding,
+            f"${starting_fcf / inputs.shares_outstanding:,.2f} a share over the last 12 months", last, last, discount_rate, 1.0,
+            (1 + terminal_growth) / (discount_rate - terminal_growth), f"{terminal_growth * 100:g}% a year forever",
+            extra=(inputs.cash - inputs.debt) / inputs.shares_outstanding,
+            past_eps_growth=past_eps_growth(financials, inputs.period_end))
         return ValuationResult(
             self.name, ticker, inputs.fiscal_period, price_date, current_price, value_per_share, tuple(steps),
-            tuple(warnings),
+            tuple(warnings), projection=projection,
         )
 
 
@@ -377,7 +385,12 @@ def read_inputs(financials: pd.DataFrame, fiscal_period: str) -> DcfInputs:
 
     to_date = single_quarter[single_quarter["data_date"] <= end]
     operating_cash_flow, ocf_formula = _trailing_sum(to_date, OPERATING_CASH_FLOW, end, "operating cash flow", found_period)
-    capital_expenditures, capex_formula = _trailing_sum(to_date, CAPITAL_EXPENDITURES, end, "capital expenditures", found_period)
+    capex, main_part_filed = trailing_capex(to_date, end)
+    if capex is not None:
+        capital_expenditures, capex_formula = cents(sum(capex)), " + ".join(m(v) for v in capex)
+    else:       # the wider list (KNOWN-BUG CAPEX-TAGS), but not against a filed main part it would leave out
+        capital_expenditures, capex_formula = _trailing_sum(to_date.iloc[:0] if main_part_filed else to_date,
+                                                            CAPITAL_EXPENDITURES, end, "capital expenditures", found_period)
     interest = _trailing(to_date, "IS", INTEREST_EXPENSE, end)
     return DcfInputs(
         fiscal_period=found_period,
@@ -404,7 +417,8 @@ def _trailing_sum(rows: pd.DataFrame, names: tuple[str, ...], end: str, descript
     if found is None:
         raise AnalysisError(
             f"No {description} reported for each of the four quarters to {fiscal_period}; the DCF model needs "
-            "a full year (trailing twelve months)."
+            "a full year (trailing twelve months). The company may file it under a line Draupnir does not read, or not "
+            "for every quarter, so asking again before its next filing will not help."
         )
     return found
 

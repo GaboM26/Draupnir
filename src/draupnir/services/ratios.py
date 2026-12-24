@@ -71,7 +71,7 @@ from draupnir.services.eps import annual_eps, average, measured_growth, read_eps
 from draupnir.services.figures import period_end, total_debt
 from draupnir.utils.helpers import parse_data_date
 
-# --- Which statement lines are used (display names, services/tag_map.csv); first found wins -------
+# --- Which statement lines are used (display names, data/tag_map.csv); first found wins -------
 REVENUE = figures.SALES                                                                  # IS
 GROSS_PROFIT = ("Gross Profit",)                                                        # IS
 OPERATING_INCOME = ("Operating Income",)                                                # IS
@@ -83,8 +83,6 @@ DEPRECIATION = ("Depreciation And Amortization", "Depreciation And Amortization 
                 "Depreciation Amortization And Accretion")  # CF; some file the second as a part of the first
 OPERATING_CASH_FLOW = ("Cash From Operating Activities",
                        "Net Cash Provided By Used In Operating Activities Continuing Operations")  # CF
-CAPITAL_EXPENDITURES = ("Capital Expenditures", "Payments To Acquire Productive Assets",
-                        "Payments To Acquire Machinery And Equipment")                  # CF, cash paid only
 DIVIDENDS_PAID = figures.DIVIDENDS_PAID                                                  # CF
 CASH = ("Cash And Cash Equivalents",)                                                   # BS
 CURRENT_ASSETS = figures.CURRENT_ASSETS                                                  # BS
@@ -287,7 +285,8 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
     depreciation = flows.value(DEPRECIATION, "CF")
     ebitda = _add(operating_income, depreciation)
     operating_cash_flow = flows.value(OPERATING_CASH_FLOW, "CF")
-    capex = flows.value(CAPITAL_EXPENDITURES, "CF")
+    capex_quarters, _ = figures.trailing_capex(single_quarter, end)
+    capex = None if capex_quarters is None else sum(capex_quarters)
     free_cash_flow = None if operating_cash_flow is None or capex is None else operating_cash_flow - capex
     dividends_per_share = flows.value(DIVIDENDS_PER_SHARE, "IS")
     if dividends_per_share is None:

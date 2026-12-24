@@ -193,7 +193,7 @@ export interface ValuationPage {
     dividends: number[];
     scenarios: Scenario[]; // Buffettology: the sale at each exit P/E
   };
-  quote: (Quote & { verdict: string; returns: (number | null)[] }) | Reason; // returns: one per scenario
+  quote: (Quote & { verdict: string; returns: (number | null)[]; assumes: string | null }) | Reason; // returns: one per scenario; assumes: the growth the price needs, in words
 }
 
 export type Outcome = "Pass" | "Fail" | "Not enough data" | "Not applicable";

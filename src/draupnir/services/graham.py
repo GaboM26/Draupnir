@@ -106,7 +106,7 @@ PAST_10, PAST_5 = "past10", "past5"     # margin-of-safety bases (earning power)
 EARNING_POWER_WINDOWS = {PAST_10: (10, 7), PAST_5: (5, 5)}       # basis: (years back, fewest reported)
 
 # --- Which statement lines are used ---------------------------------------------------------------
-# By display name (services/tag_map.csv, else the SEC tag split into words). For each year the first
+# By display name (data/tag_map.csv, else the SEC tag split into words). For each year the first
 # name in a list that has a value is used.
 
 # Non-current debt first; the last three include the current portion and are used only as a fallback.

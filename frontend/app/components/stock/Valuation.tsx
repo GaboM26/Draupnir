@@ -94,6 +94,12 @@ function Valued({ model }: { model: ValuationModel }) {
                 {dollars(result.current_price)}
               </Fact>
             </Facts>
+            {!("error" in quote) && quote.assumes && (
+              <section className="message">
+                <h2>What today&apos;s price assumes</h2>
+                <p>{quote.assumes}</p>
+              </section>
+            )}
             {result.scenarios.length > 0 && (
               <div className="scroll">
                 <table>
@@ -192,6 +198,15 @@ function Valued({ model }: { model: ValuationModel }) {
   );
 }
 
+function MaxPe() {
+  return (
+    <>
+      Max P/E left blank is the limit for the company&apos;s industry (software 35, large banks 14, soft drinks 26), from US
+      market figures of January 2026 held to 10-35, or 25 where there is none; type your own to replace it.
+    </>
+  );
+}
+
 function Hints({ model }: { model: string }) {
   if (model === "buffett") {
     return (
@@ -199,17 +214,19 @@ function Hints({ model }: { model: string }) {
         <summary>What the assumptions mean</summary>
         <p>
           Buffettology treats the company&apos;s equity like a bond whose interest is its return on equity: the earnings it
-          keeps earn that return again, so they grow by return on equity x the share kept (held to 0-20%). You collect the
+          keeps earn that return again, so they grow by return on equity x the share kept (held to 0-20%). That rate holds
+          through Growth years (5), then slides to Final growth (4%) by the last year. You collect the
           dividends and sell at the end of the holding period. The first year&apos;s earnings are what the latest balance
-          sheet&apos;s equity earns at the record&apos;s return, not last year&apos;s EPS.
+          sheet&apos;s equity earns at the record&apos;s return, not last year&apos;s EPS (used only when a very high return
+          on a small past equity would more than double it). Years that started with negative equity are left out.
         </p>
         <p>
-          Years is the holding period (15 by default; 10 is the classic spreadsheet). Discount is the return you require, 12%
+          Years is the holding period (15 by default; 10, with Growth years also 10, projects like the classic spreadsheet). Discount is the return you require, 12%
           by default: the value is the most you can pay and still earn it. Rates are fractions (0.12 = 12%).
         </p>
         <p>
           Exit P/E left blank sells at the company&apos;s past low, median and high P/E (each fiscal year&apos;s end price /
-          that year&apos;s EPS, up to ten years); type your own fair multiple to use it instead. Growth left blank is return
+          that year&apos;s EPS, up to ten years), none over Max P/E; type your own fair multiple to use it instead, whatever Max P/E says. <MaxPe /> Growth left blank is return
           on equity x share kept; type a rate to override it. Payout left blank is the last fiscal year&apos;s dividends /
           earnings. No taxes are taken off.
         </p>
@@ -226,6 +243,12 @@ function Hints({ model }: { model: string }) {
         latest period; for a past period, or a company analysts do not cover, it comes from the company&apos;s own history
         (P/E) or is 9% (DCF). It is the only forward-looking input.
       </p>
+      {!dcf && (
+        <p>
+          The sale is at the company&apos;s median P/E of the last five years, but not over Max P/E. <MaxPe /> It is applied to
+          average earnings of three years, so for a fast grower it is stricter than it looks.
+        </p>
+      )}
       <p>
         Discount left blank is the CAPM cost of equity at the period end: the 10-year Treasury yield + beta (five years of
         monthly returns against the S&amp;P 500, adjusted toward 1) x the equity risk premium (5% by default, Kroll&apos;s

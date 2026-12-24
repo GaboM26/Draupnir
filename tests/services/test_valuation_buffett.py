@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from draupnir.models.errors import AnalysisError
-from draupnir.services.returns import annual_return, present_value
+from draupnir.services.returns import annual_return, growth_needed, present_value, price_assumes, projected_value
 from draupnir.services.valuation import MODELS
 
 M = 1_000_000
@@ -41,8 +41,9 @@ def _price(day: date) -> float:
     return 2.0 * (10 + day.year - 2016)
 
 
-def _value(financials, period="2025Q4", price=lambda t, d: _price(d), **params):
-    return MODEL.calculate("abc", period, financials, price, MODEL.parse_params({k: str(v) for k, v in params.items()}))
+def _value(financials, period="2025Q4", price=lambda t, d: _price(d), sic=None, **params):
+    return MODEL.calculate("abc", period, financials, price, MODEL.parse_params({k: str(v) for k, v in params.items()}),
+                           sic=sic)
 
 
 def _steps(result):
@@ -83,14 +84,51 @@ def test_typed_exit_pe_is_the_only_scenario():
     assert calls == [date(2025, 12, 31)]                   # no past P/E looked up
 
 
-def test_negative_equity_at_the_start_of_a_year_is_refused():
-    with pytest.raises(AnalysisError, match="FY2021 was zero or negative"):
-        _value(_company(overrides={(2020, "Total Stockholders' Equity"): -5 * M}))
+def test_the_record_starts_after_the_last_negative_equity():
+    # Sirius XM: negative equity until its 2024 merger
+    result = _value(_company(overrides={(y, "Total Stockholders' Equity"): -5 * M for y in range(2015, 2024)}), years=2)
+    steps = _steps(result)
+    assert steps["Years used"].formula == "FY2025" and steps["Return on equity"].value == 0.2
+    assert "FY2016 P/E" in steps                           # a P/E does not need equity
+    assert any("start of FY2024 and earlier years" in w for w in result.warnings)
+    assert any("rests on 1 fiscal year (FY2025)" in w for w in result.warnings)
 
 
-def test_short_record_is_refused():
-    with pytest.raises(AnalysisError, match="Fewer than 3"):
-        _value(_company(first=2024))
+@pytest.mark.parametrize("now, why", [(-9 * M, "while equity is negative"), (50 * M, "once a full fiscal year")])
+def test_negative_equity_at_the_start_of_the_last_year_is_refused(now, why):
+    with pytest.raises(AnalysisError, match=f"start of FY2025.*{why}.*same answer until a new 10-K"):
+        _value(_company(overrides={(2024, "Total Stockholders' Equity"): -5 * M, (2025, "Total Stockholders' Equity"): now}))
+
+
+def test_a_start_over_twice_last_year_s_eps_is_not_used():
+    # Home Depot: equity barely above zero, then rebuilt
+    rows = _company(equity=10 * M, overrides={(2025, "Total Stockholders' Equity"): 60 * M})
+    result = _value(rows, years=2)
+    step = _steps(result)["EPS, year 1"]
+    assert step.value == 2.0 and step.formula.endswith("= 12.0 is over 2 times it")          # 200% x 60m / 10m
+    assert any("starts at FY2025's EPS instead" in w for w in result.warnings)
+
+
+def test_a_one_off_low_last_year_still_starts_from_the_record():
+    result = _value(_company(overrides={(2025, "EPS (Diluted)"): 0.3}), years=2)      # CVS FY2025, KO FY2017
+    assert _steps(result)["EPS, year 1"].value == 2.2
+    assert any("FY2025's was 0.3" in w for w in result.warnings)
+
+
+def test_refusal_when_the_last_year_s_starting_equity_is_missing():
+    eq = "Total Stockholders' Equity"
+    with pytest.raises(AnalysisError, match=r"was -\$5.0 million at the start of FY2024 \(.*start of FY2025 is not reported"):
+        _value(_company(overrides={(2023, eq): -5 * M, (2024, eq): None}))
+
+
+def test_short_record_is_warned():
+    result = _value(_company(first=2024), years=2)
+    assert any("rests on 2 fiscal years (FY2024, FY2025)" in w for w in result.warnings)
+
+
+def test_ordinary_dividends_paid_count():
+    rows = _with_paid(_company(dps=None), 5 * M, range(2016, 2026)).replace("Dividends Paid", "Ordinary Dividends Paid")
+    assert _steps(_value(rows, years=2))["Payout"].value == 0.25
 
 
 def test_loss_years_have_no_pe():
@@ -284,8 +322,83 @@ def test_high_return_on_equity_and_one_off_year_are_warned():
 
 def test_a_one_off_year_s_pe_is_warned():
     result = _value(_company(overrides={(2017, "EPS (Diluted)"): 0.29}), years=2)     # KO's 2017 tax charge
-    assert result.scenarios[2].label == "High past P/E (75.86)"                         # 22 / 0.29
-    assert any("high past P/E (75.86) is over 2 times the median" in w for w in result.warnings)
+    assert result.scenarios[2].label == "High past P/E (25, limited from 75.86)"        # 22 / 0.29
+    assert not any("times the median" in w for w in result.warnings)                    # the limit took care of it
+    low = _value(_company(eps=4.0, overrides={(2017, "EPS (Diluted)"): 1.0}), years=2)     # P/Es 5 to 9.5, and 22
+    assert low.scenarios[2].label == "High past P/E (22.0)"
+    assert any("high past P/E (22.0) is over 2 times the median" in w for w in low.warnings)
+    both = _value(_company(eps=4.0, overrides={(2017, "EPS (Diluted)"): 0.29}), years=2)   # 25 is still high
+    assert any("high past P/E (75.86) is over 2 times the median" in w for w in both.warnings)
+
+
+def test_the_sale_is_at_no_more_than_the_default_limit_without_an_industry():
+    result = _value(_company(), price=lambda t, d: _price(d) + 26, years=2, discount=0.1)     # P/E 23..32
+    assert [s.label for s in result.scenarios] == ["Low past P/E (23.0)", "Median past P/E (25, limited from 27.5)"]
+    assert result.scenarios[1].exit_price == 60.5 and result.intrinsic_value == 52.0         # 2.42 x 25; 2 + 60.5 / 1.21
+    assert any("median past P/E is 27.5; the sale is limited to 25" in w for w in result.warnings)
+    all_high = _value(_company(), price=lambda t, d: 100.0, years=2)                         # NVDA: one scenario left
+    assert [s.label for s in all_high.scenarios] == ["Median past P/E (25, limited from 50.0)"]
+    assert _value(_company(), years=2, exit_pe=40).scenarios[0].label == "Your exit P/E (40.0)"    # typed: no limit
+
+
+def test_the_sale_is_at_no_more_than_the_industrys_limit():
+    def high(sic, **given):
+        return _value(_company(), price=lambda t, d: 100.0, years=2, discount=0.1, sic=sic, **given)    # past P/Es 50
+    bank, chips = high(6021), high(3674)
+    assert bank.scenarios[0].label == "Median past P/E (14, limited from 50.0)"
+    assert chips.projection.exit_multiple == 35 and chips.intrinsic_value > bank.intrinsic_value
+    assert _steps(bank)["Highest P/E for the sale"].formula == "the limit for Bank (Money Center), SEC code 6021"
+    assert any("limited to 14 times earnings (the limit for Bank (Money Center)" in w for w in bank.warnings)
+    typed = high(6021, max_pe=30.5)
+    assert typed.scenarios[0].label == "Median past P/E (30.5, limited from 50.0)"
+    assert high(6021, max_pe=60).scenarios[1].label == "Median past P/E (50.0)"
+    at_median = _value(_company(), years=2, max_pe=14.5)                                    # past P/Es 10..19
+    assert at_median.scenarios[-1].label == "Median past P/E (14.5)" and not any("limited" in w for w in at_median.warnings)
+    with pytest.raises(AnalysisError, match="max_pe must be positive"):
+        high(6021, max_pe=-1)
+
+
+def test_growth_slides_to_the_final_rate():
+    steps = _steps(_value(_company(), years=5, growth_years=2, growth=0.1))
+    assert [steps[f"EPS, year {y}"].formula.split("+ ")[1] for y in range(2, 6)] == ["0.1)", "0.08)", "0.06)", "0.04)"]
+    assert steps["EPS, year 5"].value == 2.88              # 2.2, 2.42, 2.61, 2.77, 2.88
+    assert steps["Growth rate, year 5"].value == 0.04
+    flat = _steps(_value(_company(), years=10, growth_years=10))                              # the classic spreadsheet
+    assert flat["EPS, year 10"].formula.endswith("(1 + 0.1)") and "Growth rate, year 10" not in flat
+    slow = _steps(_value(_company(), growth=0.03))         # already at or under the final rate: never raised to it
+    assert slow["EPS, year 15"].formula.endswith("(1 + 0.03)")
+    for bad in ({"growth_years": -1}, {"final_growth": -1}, {"growth_years": 2.5}):
+        with pytest.raises(AnalysisError, match=next(iter(bad))):
+            _value(_company(), **bad)
+
+
+def test_growth_needed_is_the_growth_that_gives_the_price():
+    result = _value(_company(), growth_years=15)           # steady 10% growth
+    assert result.projection.growth_years == 14
+    assert growth_needed(result.intrinsic_value, result.projection) == pytest.approx(0.1, abs=2e-4)
+    needed = growth_needed(80.0, result.projection)        # a dearer price needs more; typed back in, it gives that price
+    assert _value(_company(), growth_years=15, growth=needed).intrinsic_value == pytest.approx(80.0, rel=5e-3)     # EPS in cents
+    loss = _value(_company(overrides={(y, "EPS (Diluted)"): -1.0 for y in (2024, 2025)}))
+    assert result.projection.past_eps_growth == 0.0 and loss.projection.past_eps_growth is None      # INTC
+    assert _value(_company(), years=1).projection is None  # nothing grows
+    assert growth_needed(80.0, None) is None and growth_needed(0, result.projection) is None
+    assert growth_needed(1e9, result.projection) is None   # over 100% a year
+
+
+def test_the_growth_a_price_assumes_agrees_with_the_verdict():
+    result = _value(_company(net_income=40 * M, eps=4.0, dps=2.0))      # 20% sliding to 4%, dividends on the way
+    p, value = result.projection, result.intrinsic_value
+    own = growth_needed(value, p)
+    assert growth_needed(value * 0.97, p) < own < growth_needed(value * 1.03, p)
+    text = price_assumes(value * 1.03, value, p)
+    assert "from $4.40 in year 1, against $4.00 in FY2025" in text and f"steady growth of {own:.2%}" in text
+    loss = _value(_company(overrides={(2025, "EPS (Diluted)"): -2.06}))
+    assert "against -$2.06 in FY2025" in loss.projection.start_from
+    flat = _value(_company(), growth=0.0)
+    assert "steady growth of 0.00%" in price_assumes(30.0, projected_value(flat.projection, -1e-6), flat.projection)
+    assert "could shrink" in price_assumes(20.0, value, p)
+    assert price_assumes(0.5, value, p).startswith("Even with EPS shrinking 50% every year")
+    assert price_assumes(1e9, value, p).startswith("Even with EPS doubling every year")
 
 
 def test_past_period_ignores_later_filings():

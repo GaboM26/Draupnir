@@ -5,6 +5,7 @@ import pytest
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.valuation import Beta, CapmInputs
+from draupnir.services.returns import growth_needed
 from draupnir.services.valuation import MODELS
 
 
@@ -50,6 +51,52 @@ def test_worked_example():
     assert prices == [("abc", pd.Timestamp("2010-06-30").date())]
     assert result.fiscal_period == "2010Q2"
     assert result.verdict == "Undervalued by 88.00%."
+
+
+@pytest.mark.parametrize("name", ["Payments To Acquire Other Productive Assets",                  # Verizon
+                                  "Payments To Acquire Other Property Plant And Equipment"])     # Eli Lilly
+def test_capital_expenditures_filed_under_another_name(name):
+    rows = FINANCIALS.replace("Capital Expenditures", name)
+    result = MODELS["dcf"].calculate("abc", "2010Q2", rows, lambda t, d: 50.0, PARAMS)
+    assert {s.label: s.value for s in result.steps}["Capital expenditures, last 12 months"] == 20.0
+
+
+def _capex_as(parts):
+    """FINANCIALS with the capital expenditures filed as `parts`: {line: its value in each quarter, None = not filed}."""
+    dates = [("20090930", "2009", "Q3"), ("20091231", "2009", "Q4"), ("20100331", "2010", "Q1"), ("20100630", "2010", "Q2")]
+    rows = [_row("CF", name, v, *when) for name, values in parts.items() for v, when in zip(values, dates) if v is not None]
+    return pd.concat([FINANCIALS[FINANCIALS["tag_renamed"] != "Capital Expenditures"], pd.DataFrame(rows)], ignore_index=True)
+
+
+OTHER, DRILLING = "Payments To Acquire Other Property Plant And Equipment", "Payments To Explore And Develop Oil And Gas Properties"
+
+
+@pytest.mark.parametrize("parts, expected", [
+    ({DRILLING: [4.0] * 4, OTHER: [1.0] * 4}, 20.0),                                        # Antero: not 4.0
+    ({DRILLING: [5.0] * 4, OTHER: [0.01, None, None, None]}, 20.01),                        # Northern Oil: too small to matter
+    ({"Payments For Flight Equipment": [4.0] * 4, OTHER: [1.0] * 4,
+      "Payments To Acquire Productive Assets": [5.0, None, None, None]}, 20.0),            # Delta: the total stopped
+    ({DRILLING: [5.0] * 4, "Payments To Acquire Oil And Gas Property And Equipment": [3.0] * 4}, 20.0),   # GRNT: acquisitions
+    ({"Payments For Flight Equipment": [4.0] * 4, "Capital Expenditures": [1.0] * 4}, 20.0),              # SkyWest: ground only
+    ({"Payments For Flight Equipment": [4.0] * 4, "Capital Expenditures": [5.0] * 4}, 20.0),              # the whole, and a part
+    ({OTHER: [5.0] * 4, "Payments To Develop Real Estate Assets": [0.0] * 4}, 20.0),
+])
+def test_capital_expenditures_filed_in_parts_are_added_up(parts, expected):
+    result = MODELS["dcf"].calculate("abc", "2010Q2", _capex_as(parts), lambda t, d: 50.0, PARAMS)
+    assert {s.label: s.value for s in result.steps}["Capital expenditures, last 12 months"] == expected
+
+
+@pytest.mark.parametrize("parts", [
+    {DRILLING: [4.0, 4.0, 4.0, None], OTHER: [1.0] * 4},                                    # a main part is missing
+    {OTHER: [1.0] * 4, "Payments To Develop Real Estate Assets": [4.0] * 4},                # the main spending is elsewhere
+    {DRILLING: [4.0] * 4, OTHER: [None, None, 3.0, 0.1],
+     "Capital Expenditures Incurred But Not Yet Paid": [1.0] * 4},                           # Magnolia: not the unpaid bills
+    {OTHER: [1.0] * 4, "Capital Expenditures": [5.0, None, 5.0, 5.0]},                      # Alliant: "other" is not the whole
+    {DRILLING: [4.0] * 4, "Payments To Acquire Productive Assets": [6.0, 6.0, None, None]},  # Matador: pipelines missing
+])
+def test_capital_expenditures_with_a_part_missing_are_refused(parts):
+    with pytest.raises(AnalysisError, match="No capital expenditures"):
+        MODELS["dcf"].calculate("abc", "2010Q2", _capex_as(parts), lambda t, d: 50.0, PARAMS)
 
 
 def test_needs_four_consecutive_quarters_of_cash_flow():
@@ -116,6 +163,26 @@ def test_fade_slides_growth_to_the_terminal_rate():
     assert steps["Value per share, exit multiple"].value == 110.14  # (71.16 x 12 + 227.52 + 20) / 10
     with pytest.raises(AnalysisError, match="Fade years cannot be negative"):
         MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, {**PARAMS, "fade": -1})
+
+
+def test_growth_needed_is_the_steady_growth_that_gives_the_price():
+    params = {**PARAMS, "decline": 0.0}                    # 10% both years
+    result = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, params)
+    # per share: 8 grows, 2 of cash less debt; 8 + 8 + 88 / 1.1 (terminal 9.68 x 10 / 1.21) + 2 = 98
+    assert result.intrinsic_value == pytest.approx(98.0)
+    assert growth_needed(98.0, result.projection) == 0.1
+    for fade in (0, 2):
+        p = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, {**PARAMS, "fade": fade}).projection
+        assert p.years == 2 + fade
+    needed = growth_needed(50.0, result.projection)
+    assert MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0,
+                                   {**params, "growth": needed}).intrinsic_value == pytest.approx(50.0, abs=0.05)
+
+
+def test_no_growth_makes_a_negative_cash_flow_worth_a_price():
+    rows = FINANCIALS.copy()
+    rows.loc[rows["tag_renamed"] == "Capital Expenditures", "value"] = 50.0
+    assert MODELS["dcf"].calculate("abc", "2010Q2", rows, lambda t, d: 50.0, PARAMS).projection is None
 
 
 @pytest.mark.parametrize("given, message", [

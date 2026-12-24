@@ -17,7 +17,7 @@ const page = {
     fiscal_period: "2025Q4", price_date: "2025-12-31", current_price: 38, intrinsic_value: 31, verdict: "Overvalued by 22.58%.",
     steps: [{ label: "Return on equity", shown_value: 20, in_millions: false, formula: "", unit: "%" }],
     warnings: [{ title: "Growth held to 20%", text: "Return on equity x share kept gives 30.00% a year; held to 20%." }],
-    projection: { what: "EPS", start_from: "$2.20 in year 1", growth_years: 14, discount: 0.12, after: "a sale at 14.5 times earnings" },
+    projection: { what: "EPS", start_from: "$2.20 in year 1", growth_years: 14, discount: 0.12, paid_out: 0.5, after: "a sale at 14.5 times earnings" },
     dividends: [1.1, 1.21],
     scenarios: [scenario("Low past P/E (10.0)", 24.2, 22, -0.1), scenario("Median past P/E (14.5)", 35.09, 31, -0.008),
                 scenario("High past P/E (19.0)", 45.98, 40, 0.0631)],
@@ -46,8 +46,16 @@ describe("Valuation", () => {
     show("period=2025Q4");
     const box = (await screen.findByRole("heading", { name: "What today's price assumes" })).parentElement!;
     expect(box.textContent).toContain("Yearly EPS growth needed to earn 12.00% a year9.12%");
-    expect(box.textContent).toContain("Buy at $31.00 and you earn 12.00% a year (the Discount setting) if EPS grows this fast for 14 years from $2.20 in year 1, then a sale at 14.5 times earnings.");
+    expect(box.textContent).toContain("Buy at $31.00 and you earn 12.00% a year (the discount rate) if EPS grows 9.12% a year for 14 years from $2.20 in year 1, then a sale at 14.5 times earnings.");
     expect(box.textContent).not.toContain("Past EPS growth");
+  });
+
+  it("says when dividends are left out, and when EPS may shrink", async () => {
+    const result = { ...page.result, projection: { ...page.result.projection, paid_out: 0 } };
+    show("", { ...page, result, quote: { ...page.quote, growth: { needed: -0.03, own: 0.02, past: null } } });
+    const box = (await screen.findByRole("heading", { name: "What today's price assumes" })).parentElement!;
+    expect(box.textContent).toContain("needed to earn 12.00% a year before dividends");
+    expect(box.textContent).toContain("if EPS shrinks 3.00% a year for 14 years");
   });
 
   it("says it in words when no growth gives today's price", async () => {

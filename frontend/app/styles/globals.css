@@ -145,6 +145,7 @@
   .scale .line { position: relative; height: 6px; border-radius: 3px; background: var(--line); }
   .scale .line span { position: absolute; }
   .scale .band { top: 0; bottom: 0; border-radius: 3px; background: color-mix(in srgb, var(--accent) 45%, transparent); }
+  .scale .zero { top: -3px; bottom: -3px; width: 1px; background: var(--muted); }
   .scale .tick { top: -5px; bottom: -5px; width: 2px; margin-left: -1px; background: var(--ink); }
   .scale .tick.pass { background: var(--pass); }
   .scale .tick.fail { background: var(--fail); }
@@ -166,7 +167,7 @@
   .cautions [open] > summary::after, .workings[open] > summary::after { content: "−"; }
   .cautions summary:hover::after { color: var(--ink); }
   .cautions details p { margin: 0 0 12px; font-size: 0.9rem; max-width: 65ch; }
-  .workings { margin-top: 24px; border-top: 1px solid var(--line); }
+  .workings { border-top: 1px solid var(--line); }
   .workings > summary { padding: 16px 0; font-size: 1.1rem; font-weight: 600; letter-spacing: -0.01em; }
 
   /* Figures side by side */

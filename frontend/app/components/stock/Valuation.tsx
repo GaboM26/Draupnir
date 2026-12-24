@@ -68,7 +68,7 @@ function Valued({ model }: { model: ValuationModel }) {
   const query = useSearchParams();
   const typed = Object.fromEntries(["period", ...Object.keys(model.params)].map((key) => [key, query.get(key) ?? ""]));
   const [state, retry] = useApi<ValuationPage>(`valuation/${model.name}`, { ticker, ...typed });
-  // open when a setting in the address differs from its default (a Recalculate writes them all)
+  // open when the address has a setting that differs from its default (a Recalculate writes them all)
   const [open, setOpen] = useState(() =>
     Object.entries(model.params).some(([key, value]) => typed[key] !== "" && typed[key] !== String(value ?? "")),
   );
@@ -133,6 +133,7 @@ function Result({ page: { result, quote }, label }: { page: ValuationPage; label
           {today && <ValueScale tone={verdictTone(today.verdict)} price={today.price} value={result.intrinsic_value} range={result.scenarios.map((s) => s.value)} />}
           <p className="muted basis">
             {today && result.scenarios.length > 1 && "The shaded part spans the values at the sale P/Es below. "}
+            {today && Math.min(result.intrinsic_value, ...result.scenarios.map((s) => s.value)) < 0 && "The thin mark is zero. "}
             On figures to {result.fiscal_period}. At that period&apos;s end, {longDate(result.price_date)}, the price was{" "}
             {dollars(result.current_price)}: {verdict(result.verdict).replace(/^[A-Z]/, (first) => first.toLowerCase())}.
           </p>
@@ -233,7 +234,8 @@ function Assumes({ quote, projection }: {
   }
   // a DCF discounts at the cost of all capital, so its rate is not what a shareholder earns
   const earns = projection.what === "EPS";
-  const rate = percent(projection.discount);
+  const rate = `${percent(projection.discount)} a year${projection.paid_out ? "" : " before dividends"}`;
+  const pace = `${projection.what} ${growth.needed < 0 ? "shrinks" : "grows"} ${percent(Math.abs(growth.needed))} a year`;
   const signed = (rate: number) => amount(rate, percent);
   return (
     <section>
@@ -241,7 +243,7 @@ function Assumes({ quote, projection }: {
       <dl className="growth">
         <div className="needed">
           <dt>
-            Yearly {projection.what} growth needed {earns ? `to earn ${rate} a year` : "for a fair price"}
+            Yearly {projection.what} growth needed {earns ? `to earn ${rate}` : "for a fair price"}
           </dt>
           <dd className={verdictTone(quote.verdict)}>{signed(growth.needed)}</dd>
         </div>
@@ -252,7 +254,7 @@ function Assumes({ quote, projection }: {
           </div>
         )}
         {growth.past !== null && (
-          <div title="10-K three-year medians, seven years apart">
+          <div>
             <dt>Past EPS growth</dt>
             <dd>{signed(growth.past)}</dd>
           </div>
@@ -260,10 +262,11 @@ function Assumes({ quote, projection }: {
       </dl>
       <p className="hint">
         {earns
-          ? `Buy at ${dollars(quote.price)} and you earn ${rate} a year (the Discount setting) if EPS grows this fast`
-          : `${dollars(quote.price)} is a fair price at a ${rate} discount rate if ${projection.what} grows this fast`}{" "}
+          ? `Buy at ${dollars(quote.price)} and you earn ${rate} (the discount rate) if ${pace}`
+          : `${dollars(quote.price)} is a fair price at a ${percent(projection.discount)} discount rate if ${pace}`}{" "}
         for {projection.growth_years} year{projection.growth_years > 1 && "s"} from {projection.start_from}, then{" "}
-        {projection.after}. Faster growth {earns ? "earns you more, slower less" : "makes it cheap, slower expensive"}.
+        {projection.after}. {earns ? "Anything better earns you more, anything worse less." : "Anything better makes it cheap, anything worse expensive."}
+        {growth.past !== null && " Past growth compares three-year medians of 10-K EPS, seven years apart."}
       </p>
     </section>
   );

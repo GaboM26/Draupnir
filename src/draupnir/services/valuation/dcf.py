@@ -276,7 +276,7 @@ class DcfModel(ValuationModel):
         terminal_share = terminal_present_value / sum_present_values if sum_present_values else None
         if fcf > 0 and terminal_share is not None and terminal_share > MAX_TERMINAL_SHARE:
             warnings.append(Caution(
-                f"{terminal_share:.0%} of the value lies beyond year {last}",
+                f"{terminal_share:.0%} of the present values lie beyond year {last}",
                 f"The terminal value is {terminal_share:.1%} of the present values "
                 f"(typically 60-80%): the result rests mostly on growth after year {last}. With the discount rate "
                 f"({discount_rate:.2%}) only {(discount_rate - terminal_growth) * 100:.2f} points above terminal growth "

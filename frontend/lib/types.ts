@@ -190,6 +190,7 @@ export interface Projection {
   start_from: string;
   growth_years: number;
   discount: number;
+  paid_out: number; // the part of it paid to holders each year; 0 when the model leaves dividends out
   after: string;
 }
 

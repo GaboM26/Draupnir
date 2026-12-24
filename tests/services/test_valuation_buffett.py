@@ -90,8 +90,8 @@ def test_the_record_starts_after_the_last_negative_equity():
     steps = _steps(result)
     assert steps["Years used"].formula == "FY2025" and steps["Return on equity"].value == 0.2
     assert "FY2016 P/E" in steps                           # a P/E does not need equity
-    assert any("start of FY2024 and earlier years" in w for w in result.warnings)
-    assert any("rests on 1 fiscal year (FY2025)" in w for w in result.warnings)
+    assert any("start of FY2024 and earlier years" in w.text for w in result.warnings)
+    assert any("rests on 1 fiscal year (FY2025)" in w.text for w in result.warnings)
 
 
 @pytest.mark.parametrize("now, why", [(-9 * M, "while equity is negative"), (50 * M, "once a full fiscal year")])
@@ -106,13 +106,13 @@ def test_a_start_over_twice_last_year_s_eps_is_not_used():
     result = _value(rows, years=2)
     step = _steps(result)["EPS, year 1"]
     assert step.value == 2.0 and step.formula.endswith("= 12.0 is over 2 times it")          # 200% x 60m / 10m
-    assert any("starts at FY2025's EPS instead" in w for w in result.warnings)
+    assert any("starts at FY2025's EPS instead" in w.text for w in result.warnings)
 
 
 def test_a_one_off_low_last_year_still_starts_from_the_record():
     result = _value(_company(overrides={(2025, "EPS (Diluted)"): 0.3}), years=2)      # CVS FY2025, KO FY2017
     assert _steps(result)["EPS, year 1"].value == 2.2
-    assert any("FY2025's was 0.3" in w for w in result.warnings)
+    assert any("FY2025's was 0.3" in w.text for w in result.warnings)
 
 
 def test_refusal_when_the_last_year_s_starting_equity_is_missing():
@@ -123,7 +123,7 @@ def test_refusal_when_the_last_year_s_starting_equity_is_missing():
 
 def test_short_record_is_warned():
     result = _value(_company(first=2024), years=2)
-    assert any("rests on 2 fiscal years (FY2024, FY2025)" in w for w in result.warnings)
+    assert any("rests on 2 fiscal years (FY2024, FY2025)" in w.text for w in result.warnings)
 
 
 def test_ordinary_dividends_paid_count():
@@ -140,8 +140,8 @@ def test_payout_over_everything_earned_keeps_nothing_to_grow():
     result = _value(_company(dps=2.5), years=2)
     assert _steps(result)["Payout"].value == 1.25
     assert _steps(result)["Growth rate"].value == 0.0
-    assert any("pays out 125%" in w for w in result.warnings)
-    assert any("held to 0%" in w for w in result.warnings)
+    assert any("pays out 125%" in w.text for w in result.warnings)
+    assert any("held to 0%" in w.text for w in result.warnings)
 
 
 def test_no_dividends_means_growth_is_the_return_on_equity_held_to_twenty_percent():
@@ -149,7 +149,7 @@ def test_no_dividends_means_growth_is_the_return_on_equity_held_to_twenty_percen
     steps = _steps(result)
     assert steps["Payout"].value == 0.0 and steps["Payout"].formula == "no dividends paid"
     assert steps["Growth rate"].value == 0.2
-    assert any("gives 30.00% a year; held to 20%" in w for w in result.warnings)
+    assert any("gives 30.00% a year; held to 20%" in w.text for w in result.warnings)
     assert result.dividends == (0.0, 0.0)
 
 
@@ -170,7 +170,7 @@ def test_payout_is_the_last_year_s_and_warned_when_far_from_the_record():
     result = _value(_company(overrides={(2025, "Dividends Per Share"): 1.6}), years=2)      # Nike FY2026
     assert _steps(result)["Payout"].value == 0.8
     assert _steps(result)["Growth rate"].value == 0.04     # 0.2 x (1 - 0.8)
-    assert any("payout is 80%, against 53% over the record" in w for w in result.warnings)
+    assert any("payout is 80%, against 53% over the record" in w.text for w in result.warnings)
 
 
 def test_a_payout_on_a_one_off_low_eps_is_the_record_s():
@@ -178,13 +178,13 @@ def test_a_payout_on_a_one_off_low_eps_is_the_record_s():
     result = _value(_company(overrides={(2025, "EPS (Diluted)"): 0.5}), years=2)
     step = _steps(result)["Payout"]
     assert step.value == 0.5405 and "unusually low EPS" in step.formula                     # 10.0 / 18.5
-    assert any("payout is 200% because its EPS (0.5)" in w for w in result.warnings)
-    assert not any("first year's dividend" in w for w in result.warnings)                  # $1.19 against $1.00
+    assert any("payout is 200% because its EPS (0.5)" in w.text for w in result.warnings)
+    assert not any("first year's dividend" in w.text for w in result.warnings)                  # $1.19 against $1.00
 
 
 def test_a_projected_dividend_far_from_the_one_paid_is_warned():
     result = _value(_company(overrides={(2025, "EPS (Diluted)"): 1.5}), years=2)            # Nike FY2026
-    assert any("projected at $1.47 a share; the company paid $1.00 in FY2025" in w for w in result.warnings)
+    assert any("projected at $1.47 a share; the company paid $1.00 in FY2025" in w.text for w in result.warnings)
 
 
 def test_a_quarter_s_dividend_filed_as_the_year_s_is_not_used():
@@ -198,7 +198,7 @@ def test_payout_after_a_loss_is_the_record_s():
     result = _value(rows, years=2)
     step = _steps(result)["Payout"]
     assert step.value == 0.5882 and "FY2025 has no profit" in step.formula                  # 10.0 / 17.0
-    assert any("FY2025's was -1.0" in w and "flatters" in w for w in result.warnings)
+    assert any("FY2025's was -1.0" in w.text and "flatters" in w.text for w in result.warnings)
 
 
 def test_record_payout_when_the_dividend_lines_change():
@@ -316,26 +316,26 @@ def test_a_year_without_a_price_has_no_pe():
 
 def test_high_return_on_equity_and_one_off_year_are_warned():
     result = _value(_company(net_income=50 * M, overrides={(2025, "EPS (Diluted)"): 4.0}), years=2)
-    assert any("Return on equity is 50%" in w for w in result.warnings)
-    assert any("starts at an EPS of 5.5" in w and "FY2025's was 4.0" in w for w in result.warnings)
+    assert any("Return on equity is 50%" in w.text for w in result.warnings)
+    assert any("starts at an EPS of 5.5" in w.text and "FY2025's was 4.0" in w.text for w in result.warnings)
 
 
 def test_a_one_off_year_s_pe_is_warned():
     result = _value(_company(overrides={(2017, "EPS (Diluted)"): 0.29}), years=2)     # KO's 2017 tax charge
     assert result.scenarios[2].label == "High past P/E (25, limited from 75.86)"        # 22 / 0.29
-    assert not any("times the median" in w for w in result.warnings)                    # the limit took care of it
+    assert not any("times the median" in w.text for w in result.warnings)                    # the limit took care of it
     low = _value(_company(eps=4.0, overrides={(2017, "EPS (Diluted)"): 1.0}), years=2)     # P/Es 5 to 9.5, and 22
     assert low.scenarios[2].label == "High past P/E (22.0)"
-    assert any("high past P/E (22.0) is over 2 times the median" in w for w in low.warnings)
+    assert any("high past P/E (22.0) is over 2 times the median" in w.text for w in low.warnings)
     both = _value(_company(eps=4.0, overrides={(2017, "EPS (Diluted)"): 0.29}), years=2)   # 25 is still high
-    assert any("high past P/E (75.86) is over 2 times the median" in w for w in both.warnings)
+    assert any("high past P/E (75.86) is over 2 times the median" in w.text for w in both.warnings)
 
 
 def test_the_sale_is_at_no_more_than_the_default_limit_without_an_industry():
     result = _value(_company(), price=lambda t, d: _price(d) + 26, years=2, discount=0.1)     # P/E 23..32
     assert [s.label for s in result.scenarios] == ["Low past P/E (23.0)", "Median past P/E (25, limited from 27.5)"]
     assert result.scenarios[1].exit_price == 60.5 and result.intrinsic_value == 52.0         # 2.42 x 25; 2 + 60.5 / 1.21
-    assert any("median past P/E is 27.5; the sale is limited to 25" in w for w in result.warnings)
+    assert any("median past P/E is 27.5; the sale is limited to 25" in w.text for w in result.warnings)
     all_high = _value(_company(), price=lambda t, d: 100.0, years=2)                         # NVDA: one scenario left
     assert [s.label for s in all_high.scenarios] == ["Median past P/E (25, limited from 50.0)"]
     assert _value(_company(), years=2, exit_pe=40).scenarios[0].label == "Your exit P/E (40.0)"    # typed: no limit
@@ -348,12 +348,12 @@ def test_the_sale_is_at_no_more_than_the_industrys_limit():
     assert bank.scenarios[0].label == "Median past P/E (14, limited from 50.0)"
     assert chips.projection.exit_multiple == 35 and chips.intrinsic_value > bank.intrinsic_value
     assert _steps(bank)["Highest P/E for the sale"].formula == "the limit for Bank (Money Center), SEC code 6021"
-    assert any("limited to 14 times earnings (the limit for Bank (Money Center)" in w for w in bank.warnings)
+    assert any("limited to 14 times earnings (the limit for Bank (Money Center)" in w.text for w in bank.warnings)
     typed = high(6021, max_pe=30.5)
     assert typed.scenarios[0].label == "Median past P/E (30.5, limited from 50.0)"
     assert high(6021, max_pe=60).scenarios[1].label == "Median past P/E (50.0)"
     at_median = _value(_company(), years=2, max_pe=14.5)                                    # past P/Es 10..19
-    assert at_median.scenarios[-1].label == "Median past P/E (14.5)" and not any("limited" in w for w in at_median.warnings)
+    assert at_median.scenarios[-1].label == "Median past P/E (14.5)" and not any("limited" in w.text for w in at_median.warnings)
     with pytest.raises(AnalysisError, match="max_pe must be positive"):
         high(6021, max_pe=-1)
 

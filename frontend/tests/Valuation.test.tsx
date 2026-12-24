@@ -15,43 +15,69 @@ const page = {
   model, company: {},
   result: {
     fiscal_period: "2025Q4", price_date: "2025-12-31", current_price: 38, intrinsic_value: 31, verdict: "Overvalued by 22.58%.",
-    steps: [{ label: "Return on equity", shown_value: 20, in_millions: false, formula: "", unit: "%" }], warnings: [],
+    steps: [{ label: "Return on equity", shown_value: 20, in_millions: false, formula: "", unit: "%" }],
+    warnings: [{ title: "Growth held to 20%", text: "Return on equity x share kept gives 30.00% a year; held to 20%." }],
+    projection: { what: "EPS", start_from: "$2.20 in year 1", growth_years: 14, discount: 0.12, after: "a sale at 14.5 times earnings" },
     dividends: [1.1, 1.21],
     scenarios: [scenario("Low past P/E (10.0)", 24.2, 22, -0.1), scenario("Median past P/E (14.5)", 35.09, 31, -0.008),
                 scenario("High past P/E (19.0)", 45.98, 40, 0.0631)],
   },
   quote: { price: 31, date: "2026-12-21", verdict: "Priced at its estimated intrinsic value.", returns: [0.0154, 0.1, 0.17],
-           assumes: "For $31.00 to be fair, EPS has to grow 9.12% a year." },
+           assumes: "For $31.00 to be fair, EPS has to grow 9.12% a year.", growth: { needed: 0.0912, own: 0.0912, past: null } },
 };
 
-function show(query: string) {
+function show(query: string, valued: unknown = page) {
   Object.assign(navigation, { path: "/stock/ko/valuation", query });
-  answers({ company: company("ko", "Consumer Staples"), "valuation/buffett": { model }, "valuation/buffett?ticker": page });
+  answers({ company: company("ko", "Consumer Staples"), "valuation/buffett": { model }, "valuation/buffett?ticker": valued });
   render(<StockShell ticker="ko"><Valuation /></StockShell>);
 }
 
 describe("Valuation", () => {
   it("values with Buffettology by default, at each exit P/E", async () => {
     show("period=2025Q4");
-    expect(await screen.findByRole("cell", { name: "10.00% a year" })).toBeTruthy();   // median P/E, today's price
+    expect(await screen.findByRole("cell", { name: "10.00%" })).toBeTruthy();   // median P/E, today's price
     expect(screen.getByRole("rowheader", { name: "High past P/E (19.0)" })).toBeTruthy();
-    expect((screen.getByRole("combobox", { name: "Model" }) as HTMLSelectElement).value).toBe("buffett");
+    expect(screen.getByRole("link", { name: "Buffettology" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("img", { name: "Value $31.00 against a price of $31.00" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Valuation" }).getAttribute("aria-current")).toBe("page");
   });
 
   it("says what growth today's price assumes", async () => {
     show("period=2025Q4");
     const box = (await screen.findByRole("heading", { name: "What today's price assumes" })).parentElement!;
-    expect(box.textContent).toContain("EPS has to grow 9.12% a year");
+    expect(box.textContent).toContain("Yearly EPS growth needed for $31.009.12%");
+    expect(box.textContent).toContain("Over 14 years from $2.20 in year 1, then a sale at 14.5 times earnings, at a 12.00% discount rate.");
+    expect(box.textContent).not.toContain("Past EPS growth");
+  });
+
+  it("says it in words when no growth gives today's price", async () => {
+    const quote = { ...page.quote, assumes: "Even with EPS doubling every year…", growth: { needed: null, own: 0.09, past: null } };
+    show("", { ...page, quote });
+    expect(await screen.findByText("Even with EPS doubling every year…")).toBeTruthy();
+  });
+
+  it("lists each caution by its title, with the whole of it one click away", async () => {
+    show("");
+    const title = await screen.findByText("Growth held to 20%");
+    const details = title.closest("details")!;
+    expect(details.open).toBe(false);
+    expect(details.textContent).toContain("gives 30.00% a year; held to 20%");
+  });
+
+  it("still shows the value when there is no price today", async () => {
+    show("", { ...page, quote: { error: "Yahoo is down" } });
+    expect(await screen.findByText("No price today: Yahoo is down")).toBeTruthy();
+    expect(screen.getAllByText("$31.00").length).toBe(2);                         // the value, and the median scenario's
+    expect(screen.queryByRole("img")).toBeNull();
   });
 
   it("keeps the settings behind the gear until they are typed", async () => {
     show("period=2025Q4");
     const gear = await screen.findByRole("button", { name: /Settings/ });
     expect(gear.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("textbox", { name: "Exit pe" })).toBeNull();          // hidden
+    expect(screen.queryByRole("textbox", { name: "Exit P/E" })).toBeNull();          // hidden
     fireEvent.click(gear);
-    expect((screen.getByRole("textbox", { name: "Exit pe" }) as HTMLInputElement).placeholder).toBe("past P/E range");
+    expect((screen.getByRole("textbox", { name: "Exit P/E" }) as HTMLInputElement).placeholder).toBe("past P/E range");
   });
 
   it("keeps the gear closed when the address holds only the defaults (as after a Recalculate)", async () => {
@@ -67,7 +93,7 @@ describe("Valuation", () => {
 
   it("switches model keeping only the period", async () => {
     show("period=2025Q4&years=10");
-    fireEvent.change(await screen.findByRole("combobox", { name: "Model" }), { target: { value: "dcf" } });
-    expect(navigation.push).toHaveBeenCalledWith("/stock/ko/valuation?model=dcf&period=2025Q4");
+    const dcf = await screen.findByRole("link", { name: "Discounted cash flow" });
+    expect(dcf.getAttribute("href")).toBe("/stock/ko/valuation?model=dcf&period=2025Q4");
   });
 });

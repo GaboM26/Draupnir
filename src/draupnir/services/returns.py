@@ -66,12 +66,22 @@ def growth_needed(price: float, projection: Projection | None) -> float | None:
     return round((low + high) / 2, 4) + 0.0     # never -0.0, which prints as "-0.00%"
 
 
+def assumed_growth(price: float, value: float, projection: Projection | None) -> dict[str, float | None] | None:
+    """The yearly growth `price` needs, the steady growth that gives the model's own `value` and past EPS growth, each
+    None when there is none; None without a projection. `price_assumes` says the same in words."""
+    if projection is None or price <= 0:
+        return None
+    return {"needed": growth_needed(price, projection), "own": growth_needed(value, projection),
+            "past": projection.past_eps_growth}
+
+
 def price_assumes(price: float, value: float, projection: Projection | None) -> str | None:
     """What growth `price` assumes, in words, beside the steady growth that gives the model's own `value` (so the two
     always compare the way price and value do) and past EPS growth. None without a projection."""
-    if projection is None or price <= 0:
+    growth = assumed_growth(price, value, projection)
+    if growth is None:
         return None
-    needed, own, past = growth_needed(price, projection), growth_needed(value, projection), projection.past_eps_growth
+    needed, own, past = growth["needed"], growth["own"], growth["past"]
     path = f"for {projection.growth_years} year{'s' if projection.growth_years > 1 else ''} from {projection.start_from}, then {projection.after}"
     if needed is None:
         cheap = projected_value(projection, LOWEST_GROWTH) > price

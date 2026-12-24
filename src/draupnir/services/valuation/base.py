@@ -16,7 +16,7 @@ from typing import ClassVar
 import pandas as pd
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.valuation import PERCENT, CapmInputs, Step, ValuationResult
+from draupnir.models.valuation import PERCENT, CapmInputs, Caution, Step, ValuationResult
 from draupnir.services import industry, market
 from draupnir.services.eps import measured_growth
 from draupnir.services.growth import expected_eps_growth, held
@@ -116,7 +116,7 @@ DISCOUNT_LABEL = "Discount rate"
 
 
 def capm_discount(ticker: str, day, params: Mapping[str, float | None],
-                  capm: CapmLookup | None) -> tuple[float, list[Step], list[str]]:
+                  capm: CapmLookup | None) -> tuple[float, list[Step], list[Caution]]:
     """A model's discount rate, the steps that show where it came from and warnings: params["discount"]
     when given, else the CAPM cost of equity as of `day` (see `equity_cost`)."""
     if params["discount"] is not None:
@@ -126,7 +126,7 @@ def capm_discount(ticker: str, day, params: Mapping[str, float | None],
 
 
 def equity_cost(ticker: str, day, premium: float, capm: CapmLookup | None,
-                label: str) -> tuple[float, list[Step], CapmInputs | None, str | None]:
+                label: str) -> tuple[float, list[Step], CapmInputs | None, Caution | None]:
     """The CAPM cost of equity as of `day`, the steps that show it (the last one named `label`), the
     CAPM inputs and a warning; FALLBACK_DISCOUNT, no inputs and a warning saying why when CAPM has no prices."""
     if capm is None:
@@ -149,7 +149,8 @@ def equity_cost(ticker: str, day, premium: float, capm: CapmLookup | None,
                 Step(label, rate, f"{formula}; CAPM cost of equity", PERCENT),
             ], inputs, None
     return (FALLBACK_DISCOUNT, [Step(label, FALLBACK_DISCOUNT, f"{FALLBACK_DISCOUNT} (default): {reason}", PERCENT)], None,
-            f"Cost of equity assumed at {FALLBACK_DISCOUNT:.0%}, not measured from the market: {reason}.")
+            Caution(f"Cost of equity assumed at {FALLBACK_DISCOUNT:.0%}",
+                    f"Cost of equity assumed at {FALLBACK_DISCOUNT:.0%}, not measured from the market: {reason}."))
 
 
 def sale_pe_limit(params: Mapping[str, float | None], sic: int | None) -> tuple[float, Step]:

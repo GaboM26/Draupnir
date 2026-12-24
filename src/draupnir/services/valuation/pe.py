@@ -55,7 +55,7 @@ from statistics import median
 import pandas as pd
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.valuation import Projection, Step, ValuationResult
+from draupnir.models.valuation import Caution, Projection, Step, ValuationResult
 from draupnir.services.eps import QUARTERS_PER_YEAR, annual_eps, average, measured_growth, read_eps_history
 from draupnir.services.growth import held
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
@@ -137,8 +137,10 @@ class PeModel(ValuationModel):
         steps.append(max_pe_step)
         sale_pe, limited = min(typical_pe, max_pe), limited_from(typical_pe, max_pe)
         if limited:
-            warnings.append(f"The median past P/E is {typical_pe}; the sale is limited to {max_pe} times earnings "
-                            f"({max_pe_step.formula}). Type a max P/E to use your own.")
+            warnings.append(Caution(
+                f"Sale limited to {max_pe} times earnings",
+                f"The median past P/E is {typical_pe}; the sale is limited to {max_pe} times earnings "
+                f"({max_pe_step.formula}). Type a max P/E to use your own."))
 
         # Step 3: growth rate.
         if params["growth"] is None:

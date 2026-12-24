@@ -9,6 +9,16 @@ export interface Release {
 export const RELEASES: Release[] = [
   {
     date: "2026-12-24",
+    title: "A clearer Valuation page and a new look",
+    notes: [
+      "The Valuation page starts with the value, beside today's price on one line. What the price assumes is now three figures instead of a paragraph.",
+      "Warnings are short titles under \"Read with care\"; click one for the full explanation.",
+      "Settings open at the top of the page, and the step by step calculation is folded under \"How it was calculated\".",
+      "Every page has a new typeface, calmer colors and lighter tables.",
+    ],
+  },
+  {
+    date: "2026-12-24",
     title: "What today's price assumes",
     notes: [
       "The Valuation page now says how fast earnings (or free cash flow) would have to grow for today's price to be fair, beside the steady growth the model's own value stands for and the company's own past. It works in all three models, and in Discord's `!buffett`, `!dcf` and `!pe`.",

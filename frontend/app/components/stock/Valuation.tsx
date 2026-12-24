@@ -1,15 +1,16 @@
 "use client";
 import Form from "next/form";
-import { useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { dollars, number, percent } from "@/lib/format";
+import { amount, dollars, longDate, number, percent } from "@/lib/format";
 import { securityHref } from "@/lib/tools";
-import type { ValuationModel, ValuationPage } from "@/lib/types";
+import type { Step, ValuationModel, ValuationPage } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 import Answer from "../Answer";
-import { Verdict } from "../Badge";
-import Facts, { Fact } from "../Facts";
+import { verdictTone } from "../Badge";
 import { useStock } from "./StockShell";
+import ValueScale from "./ValueScale";
 
 /** The valuation models, the first the default (owner: Buffettology first, the DCF and P/E as overrides). */
 export const MODELS = [
@@ -18,42 +19,47 @@ export const MODELS = [
   { name: "pe", label: "Price / earnings" },
 ];
 
-const label = (key: string) => (key[0].toUpperCase() + key.slice(1)).replaceAll("_", " ");
-const returnText = (rate: number | null | undefined) => (rate == null ? "n/a" : `${percent(rate)} a year`);
+const LABELS: Record<string, string> = { exit_pe: "Exit P/E", max_pe: "Max P/E" };
+const label = (key: string) => LABELS[key] ?? (key[0].toUpperCase() + key.slice(1)).replaceAll("_", " ");
+const returnText = (rate: number | null | undefined) => (rate == null ? "n/a" : percent(rate));
 
-/** The Valuation page: a model picked from the dropdown (`?model=`), its settings, the value and how it was worked out. */
+/** A step's value with its unit: "111.29%", "$266,666.0 m", "24,186.0 m". */
+function stepValue({ shown_value, unit, in_millions }: Step): string {
+  if (unit === "%") return `${number(shown_value)}%`;
+  if (in_millions) return unit.startsWith("USD") ? `${amount(shown_value, (v) => `$${number(v, 1)}`)} m` : `${number(shown_value, 1)} m`;
+  return number(shown_value);
+}
+
+/** The Valuation page: a model (`?model=`), what it says the company is worth, and, on demand, its settings and how
+ * the value was worked out. */
 export default function Valuation() {
   const { ticker } = useStock();
-  const router = useRouter();
   const query = useSearchParams();
   const requested = query.get("model");
   const name = MODELS.some((model) => model.name === requested) ? requested! : MODELS[0].name;
   const [state, retry] = useApi<{ model: ValuationModel }>(`valuation/${name}`);
 
   // another model keeps only the period: one model's settings mean nothing to another
-  function pick(next: string) {
-    const kept = new URLSearchParams({ model: next });
+  function href(model: string) {
+    const kept = new URLSearchParams({ model });
     const period = query.get("period");
     if (period) kept.set("period", period);
-    router.push(`${securityHref("stock", ticker, "valuation")}?${kept}`);
+    return `${securityHref("stock", ticker, "valuation")}?${kept}`;
   }
 
   return (
-    <>
-      <label className="model-picker">
-        Model
-        <select value={name} onChange={(event) => pick(event.target.value)}>
-          {MODELS.map((model) => (
-            <option key={model.name} value={model.name}>
-              {model.label}
-            </option>
-          ))}
-        </select>
-      </label>
+    <div className="valuation">
+      <nav className="switch" aria-label="Valuation model">
+        {MODELS.map((model) => (
+          <Link key={model.name} href={href(model.name)} aria-current={model.name === name ? "page" : undefined}>
+            {model.label}
+          </Link>
+        ))}
+      </nav>
       <Answer state={state} retry={retry} loading="Loading the model…">
         {(page) => <Valued key={page.model.name} model={page.model} />}
       </Answer>
-    </>
+    </div>
   );
 }
 
@@ -68,86 +74,23 @@ function Valued({ model }: { model: ValuationModel }) {
   );
   return (
     <>
-      <Answer state={state} retry={retry} loading="Valuing…">
-        {({ result, quote }) => (
-          <>
-            {result.warnings.length > 0 && (
-              <div className="message" role="note">
-                <strong>Read this value with care</strong>
-                <ul>
-                  {result.warnings.map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            <Facts>
-              <Fact label={`${model.label} value per share`} note={`on figures to ${result.fiscal_period}`}>
-                {dollars(result.intrinsic_value)}
-              </Fact>
-              {"error" in quote ? (
-                <Fact label="Price today" note={quote.error}>n/a</Fact>
-              ) : (
-                <Fact label="Price today" note={<Verdict text={quote.verdict} />}>{dollars(quote.price)}</Fact>
-              )}
-              <Fact label={`Price on ${result.price_date}`} note={<Verdict text={result.verdict} />}>
-                {dollars(result.current_price)}
-              </Fact>
-            </Facts>
-            {!("error" in quote) && quote.assumes && (
-              <section className="message">
-                <h2>What today&apos;s price assumes</h2>
-                <p>{quote.assumes}</p>
-              </section>
-            )}
-            {result.scenarios.length > 0 && (
-              <div className="scroll">
-                <table>
-                  <caption>At each exit P/E</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Sale at</th>
-                      <th scope="col" className="num">Sale price</th>
-                      <th scope="col" className="num">Value today</th>
-                      <th scope="col" className="num">Return at today&apos;s price</th>
-                      <th scope="col" className="num">Return at {result.price_date} price</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {result.scenarios.map((scenario, i) => (
-                      <tr key={scenario.label}>
-                        <th scope="row">{scenario.label}</th>
-                        <td className="num">{dollars(scenario.exit_price)}</td>
-                        <td className="num">{dollars(scenario.value)}</td>
-                        <td className="num">{"error" in quote ? "n/a" : returnText(quote.returns[i])}</td>
-                        <td className="num">{returnText(scenario.period_return)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </>
-        )}
-      </Answer>
-      <h2>Assumptions</h2>
-      {/* keyed so the inputs follow the address */}
-      <Form key={query.toString()} action={securityHref("stock", ticker, "valuation")} className="params">
-        <input type="hidden" name="model" value={model.name} />
-        <label>
-          Fiscal period
-          <input name="period" defaultValue={typed.period} pattern="\d{4}[Qq][1-4]" placeholder="latest" />
-        </label>
-        <button
-          type="button"
-          className="settings-toggle"
-          aria-expanded={open}
-          aria-controls="valuation-settings"
-          onClick={() => setOpen(!open)}
-        >
-          <span aria-hidden="true">⚙</span> Settings
-        </button>
-        <div id="valuation-settings" className="settings" hidden={!open}>
+      <button
+        type="button"
+        className="quiet settings-toggle"
+        aria-expanded={open}
+        aria-controls="valuation-settings"
+        onClick={() => setOpen(!open)}
+      >
+        <span aria-hidden="true">⚙</span> Settings
+      </button>
+      <section id="valuation-settings" className="settings" aria-label="Settings" hidden={!open}>
+        {/* keyed so the inputs follow the address */}
+        <Form key={query.toString()} action={securityHref("stock", ticker, "valuation")} className="params">
+          <input type="hidden" name="model" value={model.name} />
+          <label>
+            Fiscal period
+            <input name="period" defaultValue={typed.period} pattern="\d{4}[Qq][1-4]" placeholder="latest" />
+          </label>
           {Object.entries(model.params).map(([key, value]) => (
             <label key={key}>
               {label(key)}
@@ -155,46 +98,166 @@ function Valued({ model }: { model: ValuationModel }) {
                 name={key}
                 defaultValue={typed[key] || (value ?? "")}
                 inputMode="decimal"
-                required={open && value !== null} // a hidden input cannot show why it is invalid
+                required={value !== null}
                 placeholder={value === null ? (model.blank[key] ?? "from history") : undefined}
               />
             </label>
           ))}
+          <button type="submit">Recalculate</button>
+        </Form>
+        <Hints model={model.name} />
+      </section>
+      <Answer state={state} retry={retry} loading="Valuing…">
+        {(page) => <Result page={page} label={model.label} />}
+      </Answer>
+    </>
+  );
+}
+
+function Result({ page: { result, quote }, label }: { page: ValuationPage; label: string }) {
+  const today = "error" in quote ? null : quote;
+  const verdict = (text: string) => text.replace(/\.$/, "");
+  return (
+    <>
+      <section className="worth" aria-label="Value per share">
+        <div>
+          <p className="muted">{label} value per share</p>
+          <p className="value">{amount(result.intrinsic_value, dollars)}</p>
+          {today ? (
+            <p className={`verdict ${verdictTone(today.verdict)}`}>{verdict(today.verdict)}</p>
+          ) : (
+            <p className="muted">No price today: {"error" in quote && quote.error}</p>
+          )}
         </div>
-        <button type="submit">Recalculate</button>
-      </Form>
-      <Hints model={model.name} />
-      {state.status === "done" && (
-        <>
-          <h2>Calculation</h2>
-          <p className="hint">
-            Company-wide amounts are in millions (USD m, shares m); per-share values, prices and ratios in plain USD.
+        <div>
+          {today && <ValueScale price={today.price} value={result.intrinsic_value} range={result.scenarios.map((s) => s.value)} />}
+          <p className="muted basis">
+            {today && result.scenarios.length > 1 && "The shaded part spans the values at the sale P/Es below. "}
+            On figures to {result.fiscal_period}. At that period&apos;s end, {longDate(result.price_date)}, the price was{" "}
+            {dollars(result.current_price)}: {verdict(result.verdict).replace(/^[A-Z]/, (first) => first.toLowerCase())}.
           </p>
+        </div>
+      </section>
+
+      <div className="reading">
+        {today?.assumes && <Assumes quote={{ ...today, assumes: today.assumes }} projection={result.projection} />}
+        {result.warnings.length > 0 && (
+          <section>
+            <h2>Read with care</h2>
+            <ul className="cautions">
+              {result.warnings.map((caution) => (
+                <li key={caution.title}>
+                  <details>
+                    <summary>{caution.title}</summary>
+                    <p>{caution.text}</p>
+                  </details>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+
+      {result.scenarios.length > 0 && (
+        <section>
+          <h2 id="exits">What you would earn</h2>
+          <p className="hint">The yearly return of buying now, collecting the dividends and selling at each P/E.</p>
           <div className="scroll">
-            <table>
+            <table aria-labelledby="exits">
               <thead>
                 <tr>
-                  <th scope="col">Step</th>
-                  <th scope="col" className="num">Value</th>
-                  <th scope="col">Unit</th>
-                  <th scope="col">Calculation</th>
+                  <th scope="col">Sale at</th>
+                  <th scope="col" className="num">Sale price</th>
+                  <th scope="col" className="num">Value today</th>
+                  <th scope="col" className="num">Yearly return at today&apos;s price</th>
+                  <th scope="col" className="num">At the {result.price_date} price</th>
                 </tr>
               </thead>
               <tbody>
-                {state.data.result.steps.map((step, i) => (
-                  <tr key={i}>
-                    <th scope="row">{step.label}</th>
-                    <td className="num">{number(step.shown_value, step.in_millions ? 1 : 2)}</td>
-                    <td className="unit">{step.unit}</td>
-                    <td className="formula">{step.formula}</td>
+                {result.scenarios.map((scenario, i) => (
+                  <tr key={scenario.label}>
+                    <th scope="row">{scenario.label}</th>
+                    <td className="num">{dollars(scenario.exit_price)}</td>
+                    <td className="num">{dollars(scenario.value)}</td>
+                    <td className="num strong">{returnText(today?.returns[i])}</td>
+                    <td className="num muted">{returnText(scenario.period_return)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        </>
+        </section>
       )}
+
+      <details className="workings">
+        <summary>How it was calculated</summary>
+        <p className="hint">{result.steps.length} steps. Amounts marked m are in millions; the rest are per share or plain numbers.</p>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Step</th>
+                <th scope="col" className="num">Value</th>
+                <th scope="col">Calculation</th>
+              </tr>
+            </thead>
+            <tbody>
+              {result.steps.map((step, i) => (
+                <tr key={i}>
+                  <th scope="row">{step.label}</th>
+                  <td className="num">{stepValue(step)}</td>
+                  <td className="formula">{step.formula}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
     </>
+  );
+}
+
+/** The yearly growth today's price needs, beside the model's own and the past; in words when no rate gives the price. */
+function Assumes({ quote, projection }: {
+  quote: { price: number; assumes: string; growth: Record<"needed" | "own" | "past", number | null> | null };
+  projection: ValuationPage["result"]["projection"];
+}) {
+  const growth = quote.growth;
+  if (!projection || !growth || growth.needed === null) {
+    return (
+      <section>
+        <h2>What today&apos;s price assumes</h2>
+        <p>{quote.assumes}</p>
+      </section>
+    );
+  }
+  const signed = (rate: number) => amount(rate, percent);
+  return (
+    <section>
+      <h2>What today&apos;s price assumes</h2>
+      <dl className="growth">
+        <div className="needed">
+          <dt>Yearly {projection.what} growth needed for {dollars(quote.price)}</dt>
+          <dd>{signed(growth.needed)}</dd>
+        </div>
+        {growth.own !== null && (
+          <div>
+            <dt>Growth behind the model&apos;s value</dt>
+            <dd>{signed(growth.own)}</dd>
+          </div>
+        )}
+        {growth.past !== null && (
+          <div title="10-K three-year medians, seven years apart">
+            <dt>Past EPS growth</dt>
+            <dd>{signed(growth.past)}</dd>
+          </div>
+        )}
+      </dl>
+      <p className="hint">
+        Over {projection.growth_years} year{projection.growth_years > 1 && "s"} from {projection.start_from}, then{" "}
+        {projection.after}, at a {percent(projection.discount)} discount rate.
+      </p>
+    </section>
   );
 }
 

@@ -179,6 +179,16 @@ export interface Scenario {
   period_return: number | null;
 }
 
+/** What the model projects, for the growth a price assumes. */
+export interface Projection {
+  what: string; // "Earnings per share" or "Free cash flow"
+  years: number;
+  growth: number; // the model's own yearly average
+  discount: number;
+  after: string; // the end in words: "a sale at 14.5 times earnings"
+  past_eps_growth: number | null;
+}
+
 export interface ValuationPage {
   model: ValuationModel;
   company: Company;
@@ -192,8 +202,9 @@ export interface ValuationPage {
     warnings: string[];
     dividends: number[];
     scenarios: Scenario[]; // Buffettology: the sale at each exit P/E
+    projection: Projection | null;
   };
-  quote: (Quote & { verdict: string; returns: (number | null)[] }) | Reason; // returns: one per scenario
+  quote: (Quote & { verdict: string; returns: (number | null)[]; growth_needed: number | null }) | Reason; // returns: one per scenario
 }
 
 export type Outcome = "Pass" | "Fail" | "Not enough data" | "Not applicable";

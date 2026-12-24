@@ -52,12 +52,12 @@ from statistics import median
 import pandas as pd
 
 from draupnir.models.errors import AnalysisError
-from draupnir.models.valuation import Step, ValuationResult
+from draupnir.models.valuation import Projection, Step, ValuationResult
 from draupnir.services.eps import QUARTERS_PER_YEAR, annual_eps, average, measured_growth, read_eps_history
 from draupnir.services.growth import held
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
 from draupnir.services.valuation.base import (EQUITY_RISK_PREMIUM, ValuationModel, capm_discount, consensus_growth, growth_step,
-                                             whole_years)
+                                             past_eps_growth, whole_years)
 from draupnir.utils.helpers import cents, parse_data_date
 
 AVERAGE_YEARS = 3               # Graham's average earnings
@@ -159,8 +159,12 @@ class PeModel(ValuationModel):
         steps.append(Step(f"Value in {years} years", future_value, f"{eps} (EPS) * {typical_pe} (median P/E)"))
         steps.append(Step("Present value", value_per_share, f"{future_value} / (1 + {discount_rate})^{years}"))
 
+        # What a price assumes: the growth in step 4 at which step 5's value equals it.
+        projection = None if growth_rate <= -1 else Projection(
+            "Earnings per share", average_eps, years, years, growth_rate, discount_rate, 0.0, typical_pe,
+            f"a sale at {typical_pe} times earnings", past_eps_growth=past_eps_growth(financials, end))
         return ValuationResult(self.name, ticker, found_period, price_date, current_price, value_per_share, tuple(steps),
-                               tuple(warnings))
+                               tuple(warnings), projection=projection)
 
 
 def historical_growth(financials: pd.DataFrame, end: str) -> tuple[float, Step]:

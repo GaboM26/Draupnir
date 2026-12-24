@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from draupnir.models.errors import AnalysisError
-from draupnir.services.returns import annual_return, present_value
+from draupnir.services.returns import annual_return, average_growth, growth_needed, present_value
 from draupnir.services.valuation import MODELS
 
 M = 1_000_000
@@ -321,8 +321,53 @@ def test_high_return_on_equity_and_one_off_year_are_warned():
 
 def test_a_one_off_year_s_pe_is_warned():
     result = _value(_company(overrides={(2017, "EPS (Diluted)"): 0.29}), years=2)     # KO's 2017 tax charge
-    assert result.scenarios[2].label == "High past P/E (75.86)"                         # 22 / 0.29
-    assert any("high past P/E (75.86) is over 2 times the median" in w for w in result.warnings)
+    assert result.scenarios[2].label == "High past P/E (25, limited from 75.86)"        # 22 / 0.29
+    assert not any("times the median" in w for w in result.warnings)                    # the limit took care of it
+    low = _value(_company(eps=4.0, overrides={(2017, "EPS (Diluted)"): 1.0}), years=2)     # P/Es 5 to 9.5, and 22
+    assert low.scenarios[2].label == "High past P/E (22.0)"
+    assert any("high past P/E (22.0) is over 2 times the median" in w for w in low.warnings)
+
+
+def test_the_sale_is_at_no_more_than_25_times_earnings():
+    result = _value(_company(), price=lambda t, d: _price(d) + 26, years=2, discount=0.1)     # P/E 23..32
+    assert [s.label for s in result.scenarios] == ["Low past P/E (23.0)", "Median past P/E (25, limited from 27.5)"]
+    assert result.scenarios[1].exit_price == 60.5 and result.intrinsic_value == 52.0         # 2.42 x 25; 2 + 60.5 / 1.21
+    assert any("median past P/E is 27.5; the sale is limited to 25" in w for w in result.warnings)
+    all_high = _value(_company(), price=lambda t, d: 100.0, years=2)                         # NVDA: one scenario left
+    assert [s.label for s in all_high.scenarios] == ["Median past P/E (25, limited from 50.0)"]
+    assert _value(_company(), years=2, exit_pe=40).scenarios[0].label == "Your exit P/E (40.0)"    # typed: no limit
+
+
+def test_growth_slides_to_the_final_rate():
+    steps = _steps(_value(_company(), years=5, growth_years=2, growth=0.1))
+    assert [steps[f"EPS, year {y}"].formula.split("+ ")[1] for y in range(2, 6)] == ["0.1)", "0.08)", "0.06)", "0.04)"]
+    assert steps["EPS, year 5"].value == 2.88              # 2.2, 2.42, 2.61, 2.77, 2.88
+    assert steps["Growth rate, year 5"].value == 0.04
+    flat = _steps(_value(_company(), years=10, growth_years=10))                              # the classic spreadsheet
+    assert flat["EPS, year 10"].formula.endswith("(1 + 0.1)") and "Growth rate, year 10" not in flat
+    slow = _steps(_value(_company(), growth=0.03))         # already at or under the final rate: never raised to it
+    assert slow["EPS, year 15"].formula.endswith("(1 + 0.03)")
+    for bad in ({"growth_years": -1}, {"final_growth": -1}, {"growth_years": 2.5}):
+        with pytest.raises(AnalysisError, match=next(iter(bad))):
+            _value(_company(), **bad)
+
+
+def test_growth_needed_is_the_growth_that_gives_the_price():
+    result = _value(_company(), growth_years=15)           # steady 10% growth
+    assert result.projection.growth == 0.1 and result.projection.growth_years == 14
+    assert growth_needed(result.intrinsic_value, result.projection) == pytest.approx(0.1, abs=2e-4)
+    needed = growth_needed(80.0, result.projection)        # a dearer price needs more; typed back in, it gives that price
+    assert _value(_company(), growth_years=15, growth=needed).intrinsic_value == pytest.approx(80.0, rel=5e-3)     # EPS in cents
+    loss = _value(_company(overrides={(y, "EPS (Diluted)"): -1.0 for y in (2024, 2025)}))
+    assert result.projection.past_eps_growth == 0.0 and loss.projection.past_eps_growth is None      # INTC
+    assert _value(_company(), years=1).projection is None  # nothing grows
+    assert growth_needed(80.0, None) is None and growth_needed(0, result.projection) is None
+    assert growth_needed(1e9, result.projection) is None   # over 100% a year
+
+
+def test_average_growth():
+    assert average_growth([0.21, 0.0]) == 0.1
+    assert average_growth([]) is None and average_growth([0.1, -1.0]) is None
 
 
 def test_past_period_ignores_later_filings():

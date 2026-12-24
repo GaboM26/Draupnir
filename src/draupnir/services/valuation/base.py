@@ -18,6 +18,7 @@ import pandas as pd
 from draupnir.models.errors import AnalysisError
 from draupnir.models.valuation import PERCENT, CapmInputs, Step, ValuationResult
 from draupnir.services import market
+from draupnir.services.eps import measured_growth
 from draupnir.services.growth import expected_eps_growth, held
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
 
@@ -146,6 +147,13 @@ def equity_cost(ticker: str, day, premium: float, capm: CapmLookup | None,
             ], inputs, None
     return (FALLBACK_DISCOUNT, [Step(label, FALLBACK_DISCOUNT, f"{FALLBACK_DISCOUNT} (default): {reason}", PERCENT)], None,
             f"Cost of equity assumed at {FALLBACK_DISCOUNT:.0%}, not measured from the market: {reason}.")
+
+
+def past_eps_growth(financials: pd.DataFrame, end: str) -> float | None:
+    """The company's own yearly EPS growth over ten fiscal years, beside what a price assumes; None when it cannot be
+    measured or ends in a loss, which is no growth rate."""
+    rate, _ = measured_growth(financials, end)
+    return None if rate is None or rate <= -1 else rate
 
 
 def growth_step(rate: float, how: str) -> Step:

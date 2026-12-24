@@ -69,12 +69,13 @@ import pandas as pd
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
-from draupnir.models.valuation import PERCENT, SHARES_MILLIONS, USD_MILLIONS, Step, ValuationResult
+from draupnir.models.valuation import PERCENT, SHARES_MILLIONS, USD_MILLIONS, Projection, Step, ValuationResult
 from draupnir.services import market
 from draupnir.services.figures import period_end, total_debt, trailing_capex
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
+from draupnir.services.returns import average_growth
 from draupnir.services.valuation.base import (EQUITY_RISK_PREMIUM, DISCOUNT_LABEL, ValuationModel, consensus_growth, equity_cost,
-                                             growth_step, millions as m, whole_years)
+                                             growth_step, past_eps_growth, millions as m, whole_years)
 from draupnir.utils.helpers import cents, parse_data_date
 
 EXIT_MULTIPLE = 12
@@ -223,10 +224,11 @@ class DcfModel(ValuationModel):
                             "not fit a company spending more than it brings in (heavy build-outs, early growth).")
 
         # Steps 2 and 3: grow, then discount, each projected year.
-        present_values = []
+        present_values, rates, starting_fcf = [], [], fcf
         growth_in_year = growth_rate
         for year in range(1, years + 1):
             growth_in_year = growth_rate * (1 - growth_decline) ** (year - 1)
+            rates.append(growth_in_year)
             previous_fcf = fcf
             fcf = cents(previous_fcf * (1 + growth_in_year))
             present_value = cents(fcf / (1 + discount_rate) ** year)
@@ -301,9 +303,16 @@ class DcfModel(ValuationModel):
             f"{m(exit_company_value)} / {m(inputs.shares_outstanding)} (USD m / shares m)",
         ))
 
+        # What a price assumes: steady growth over the projected years in place of steps 2 and 3b, all else the same.
+        average = average_growth(rates + fade_rates)
+        projection = None if starting_fcf <= 0 or average is None else Projection(
+            "Free cash flow", starting_fcf / inputs.shares_outstanding, last, last, average, discount_rate, 1.0,
+            (1 + terminal_growth) / (discount_rate - terminal_growth), f"{terminal_growth:.1%} a year forever",
+            extra=(inputs.cash - inputs.debt) / inputs.shares_outstanding,
+            past_eps_growth=past_eps_growth(financials, inputs.period_end))
         return ValuationResult(
             self.name, ticker, inputs.fiscal_period, price_date, current_price, value_per_share, tuple(steps),
-            tuple(warnings),
+            tuple(warnings), projection=projection,
         )
 
 

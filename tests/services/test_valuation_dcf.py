@@ -5,6 +5,7 @@ import pytest
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.valuation import Beta, CapmInputs
+from draupnir.services.returns import growth_needed
 from draupnir.services.valuation import MODELS
 
 
@@ -162,6 +163,26 @@ def test_fade_slides_growth_to_the_terminal_rate():
     assert steps["Value per share, exit multiple"].value == 110.14  # (71.16 x 12 + 227.52 + 20) / 10
     with pytest.raises(AnalysisError, match="Fade years cannot be negative"):
         MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, {**PARAMS, "fade": -1})
+
+
+def test_growth_needed_is_the_steady_growth_that_gives_the_price():
+    params = {**PARAMS, "decline": 0.0}                    # 10% both years
+    result = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, params)
+    # per share: 8 grows, 2 of cash less debt; 8 + 8 + 88 / 1.1 (terminal 9.68 x 10 / 1.21) + 2 = 98
+    assert result.intrinsic_value == pytest.approx(98.0) and result.projection.growth == 0.1
+    assert growth_needed(98.0, result.projection) == 0.1
+    for fade in (0, 2):
+        p = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, {**PARAMS, "fade": fade}).projection
+        assert p.years == 2 + fade
+    needed = growth_needed(50.0, result.projection)
+    assert MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0,
+                                   {**params, "growth": needed}).intrinsic_value == pytest.approx(50.0, abs=0.05)
+
+
+def test_no_growth_makes_a_negative_cash_flow_worth_a_price():
+    rows = FINANCIALS.copy()
+    rows.loc[rows["tag_renamed"] == "Capital Expenditures", "value"] = 50.0
+    assert MODELS["dcf"].calculate("abc", "2010Q2", rows, lambda t, d: 50.0, PARAMS).projection is None
 
 
 @pytest.mark.parametrize("given, message", [

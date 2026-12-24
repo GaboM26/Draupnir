@@ -61,6 +61,8 @@ def test_buffett_card_shows_each_exit_pe_and_the_return_today():
     assert "Buffettology · 2025Q4" in reply
     assert "Median past P/E (14.5): value **$31.00**" in reply
     assert "return at today's price 10.00% a year" in reply  # $31 today is the 10% value
+    assert "What today's price assumes" in reply and "has to grow **10.00%** a year for 2 years" in reply
+    assert "past EPS growth was 0.00% a year" in reply
     assert "Usage: `!buffett TICKER" in respond(buffett, "!buffett")[0].description
 
     def no_quote(ticker):
@@ -69,12 +71,13 @@ def test_buffett_card_shows_each_exit_pe_and_the_return_today():
     from dataclasses import replace
     reply = text(respond(replace(buffett, quote=no_quote), "!buffett abc 2025Q4 years=2 discount=0.1"))
     assert "return at the period-end price -0.80% a year" in reply
+    assert "What the period-end price assumes" in reply and "for $38.00 to be fair" in reply
 
 
 def test_help_lists_commands():
     reply = text(respond(sources(), "!help"))
     assert all(name in reply for name in ("!buffett", "!dcf", "!pe", "!graham", "!summary", "!ratios"))
-    assert "`exit_pe=past P/E range` `growth=ROE x share kept` `payout=last fiscal year's`" in reply
+    assert "`exit_pe=past P/E range` `growth=ROE x share kept` `growth_years=5` `final_growth=0.04` `payout=last fiscal year's`" in reply
 
 
 def test_ratios_show_values_and_why_others_are_missing():

@@ -32,10 +32,10 @@ from draupnir.models.ratios import LOADING, NUMBER, PERCENT, PERCENT_2, READY, U
 from draupnir.models import financial_summary as fs
 from draupnir.models.graham import (Criterion, GrahamCategory, GrahamRating, GrowthValue, MarginOfSafety, Outcome,
                                    WarrantAdjustment)
-from draupnir.models.valuation import PERCENT, CapmInputs, EpsConsensus, Step, ValuationResult, verdict
+from draupnir.models.valuation import PERCENT, CapmInputs, EpsConsensus, Projection, Step, ValuationResult, verdict
 from draupnir.services import bonds, financial_summary, fund, graham, peers, ratios, storage
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup, QuoteLookup
-from draupnir.services.returns import return_with_sale
+from draupnir.services.returns import growth_needed, return_with_sale
 from draupnir.services.valuation import MODELS, ValuationModel
 
 log = logging.getLogger(__name__)
@@ -138,8 +138,10 @@ def _valuation_embed(model: ValuationModel) -> Callable[[Sources, list[str]], di
         if result.warnings:   # before the calculation table, so size trims drop the table first
             embed.add_field(name="⚠️ Read this value with care", inline=False,
                             value=_clip("\n".join(f"• {w}" for w in result.warnings), FIELD_LIMIT))
+        at_price = "today's price" if quote.price else "the period-end price"
+        if result.projection:
+            embed.add_field(name=f"What {at_price} assumes", inline=False, value=_price_assumes(price, result.projection))
         if result.scenarios:
-            at_price = "today's price" if quote.price else "the period-end price"
             embed.add_field(name="At each exit P/E", inline=False, value="\n".join(
                 f"{s.label}: value **${s.value:,.2f}** · return at {at_price} "
                 f"{_return_text(return_with_sale(price, result.dividends, s.exit_price))}" for s in result.scenarios))
@@ -149,6 +151,16 @@ def _valuation_embed(model: ValuationModel) -> Callable[[Sources, list[str]], di
                               "· per-share figures on today's share basis")
         return _fit(embed)
     return build
+
+
+def _price_assumes(price: float, projection: Projection) -> str:
+    growth = growth_needed(price, projection)
+    needed = (f"has to grow **{growth:.2%}** a year" if growth is not None
+              else "would have to grow at a rate outside -50% to 100% a year")
+    past = projection.past_eps_growth
+    return (f"{projection.what} {needed} for {projection.years} years, then {projection.after}, for ${price:,.2f} to be "
+            f"fair at a {projection.discount:.2%} discount rate.\nThis model projects {projection.growth:.2%} a year on average"
+            + (f"; past EPS growth was {past:.2%} a year (ten fiscal years)." if past is not None else "."))
 
 
 def _return_text(rate: float | None) -> str:

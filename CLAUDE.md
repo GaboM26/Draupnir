@@ -48,15 +48,19 @@ current and next fiscal year, expected EPS growth (unheld) and forward P/E on ne
 Buffettology (owner, 2026-12-21; the default valuation): one stock page "Valuation" with a model dropdown (`?model=buffett|dcf|pe`;
 old /dcf and /pe addresses redirect) and each model's settings behind a gear. services/valuation/buffett.py: pooled ROE (net income for common /
 start-of-year equity) over up to ten 10-K years; payout (dividends per share / EPS, else dividends paid / net income) of the last
-fiscal year, the record's after a loss or when over 100% on an EPS over 25% below year 1's (owner, 2026-12-23), or typed (`payout`); growth = ROE x (1 - payout), held 0-20%; year-1 EPS = ROE x the period
+fiscal year, the record's after a loss or when over 100% on an EPS over 25% below year 1's (owner, 2026-12-23), or typed (`payout`); growth = ROE x (1 - payout), held 0-20%, through
+year `growth_years` (5), then sliding to `final_growth` (4%) in the last year (owner, 2026-12-24); year-1 EPS = ROE x the period
 end's equity / its diluted shares (since 2026-12-23, owner: the classic spreadsheet's way, in place of last year's EPS); EPS per share for `years` (15, owner; 10 = the classic spreadsheet), dividends at the payout, sale at
-the past low / median / high fiscal-year-end P/E (or a typed `exit_pe`); value = the price that earns `discount` (12%, owner); the
+the past low / median / high fiscal-year-end P/E, none over 25 (owner, 2026-12-24; or a typed `exit_pe`, unlimited); value = the price that earns `discount` (12%, owner); the
 yearly return at today's price per exit P/E (pages and bot, services/returns.py). No taxes (owner). The record starts after the last
 year with negative starting equity (warned; under 3 years also: SIRI has FY2025 only), refused when that is the last year (MO). With ROE over 40%, a year-1 EPS over twice
-last year's is not used: it starts at last year's (HD, whose equity was barely above zero; its growth still sits at the cap). Warned: ROE over 40% (buybacks: AAPL ~100%, NVDA, MSFT sit at the 20% cap, values 2-5x the price), payout over 100%,
+last year's is not used: it starts at last year's (HD, whose equity was barely above zero; its growth still sits at the cap). Warned: ROE over 40% (AAPL ~100% on buybacks, NVDA ~110% on a profit surge; both start at the 20% cap), payout over 100%,
 growth held, year-1 EPS over 25% from last year's, last year's payout over 20 points from the record's, or a high P/E over twice the median (KO FY2017: 157). `!buffett TICKER`; in `!email`, not in
-`!summary` yet (owner). Next (owner agreed in outline, 2026-12-23): Burry-style owner earnings in place of net income (/ equity x current equity) and growth
-that fades; IV15 is this model at 15%. A per-share dividend giving 20-30% of the dividends-paid payout is a quarter's filed as the year's (V).
+`!summary` yet (owner). Next (owner agreed in outline, 2026-12-23): Burry-style owner earnings in place of net income (/ equity x current equity); IV15 is this model at 15%. A per-share dividend giving 20-30% of the dividends-paid payout is a quarter's filed as the year's (V).
+
+What today's price assumes (owner, 2026-12-24; all three models, pages and cards): the steady yearly growth over the model's horizon at which
+its value equals today's price, beside the model's own average and past EPS growth. Each model reduces itself to a `Projection` (per share: a start
+that grows, the part paid out, an end multiple); services/returns.growth_needed solves it by bisection. Null outside -50%..100%.
 
 Beta and CAPM discount rate (since 2026-12-06, owner): beta = covariance / variance of five years of monthly
 total returns (Yahoo adjusted closes) against SPY, adjusted 2/3 raw + 1/3 (services/market.py). The ratios
@@ -303,7 +307,7 @@ src/draupnir/
     figures.py           #   reading statement rows: shared line names, fiscal-year (10-K) figures, period end, total debt (pure)
     eps.py               #   EPS history: quarterly diluted EPS, yearly sums, growth from 10-K EPS (pure)
     growth.py            #   growth limits (0-20%) and analysts' expected EPS growth (pure)
-    returns.py           #   yearly return of a price for a stream of cash (Excel's RATE, bisection; pure)
+    returns.py           #   yearly return of a price for a stream of cash (Excel's RATE) and the growth a price assumes (bisection; pure)
     storage.py           #   in-memory company and fund stores (fetch on demand, 12 h freshness, LRU); no disk
     graham.py            #   Graham defensive/enterprising criteria and grade (pure; page /stock/<t>/graham)
     industry.py          #   SIC code -> GICS-style sector name (pure)

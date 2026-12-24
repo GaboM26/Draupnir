@@ -8,6 +8,15 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    date: "2026-12-24",
+    title: "What today's price assumes",
+    notes: [
+      "The Valuation page now says how fast earnings (or free cash flow) would have to grow for today's price to be fair, beside the growth the model projects and the company's own past. It works in all three models, and in Discord's `!buffett`, `!dcf` and `!pe`.",
+      "Buffettology no longer lets a company grow at its full rate for 15 years: the rate holds for 5 years, then slides to 4%. Both can be changed in the settings.",
+      "Buffettology sells at no more than 25 times earnings, however high the past P/Es; type your own exit P/E to use another. Values of fast growers with high past P/Es are much lower.",
+    ],
+  },
+  {
     date: "2026-12-23",
     title: "Buffettology starts from today's equity",
     notes: [

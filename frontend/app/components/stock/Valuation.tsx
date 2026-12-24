@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { dollars, number, percent } from "@/lib/format";
 import { securityHref } from "@/lib/tools";
-import type { ValuationModel, ValuationPage } from "@/lib/types";
+import type { Projection, ValuationModel, ValuationPage } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 import Answer from "../Answer";
 import { Verdict } from "../Badge";
@@ -94,6 +94,9 @@ function Valued({ model }: { model: ValuationModel }) {
                 {dollars(result.current_price)}
               </Fact>
             </Facts>
+            {result.projection && !("error" in quote) && (
+              <PriceAssumes price={quote.price} growth={quote.growth_needed} projection={result.projection} />
+            )}
             {result.scenarios.length > 0 && (
               <div className="scroll">
                 <table>
@@ -192,6 +195,31 @@ function Valued({ model }: { model: ValuationModel }) {
   );
 }
 
+/** The growth at which the model's value equals today's price: a number to judge, whatever the model's own growth. */
+function PriceAssumes({ price, growth, projection }: { price: number; growth: number | null; projection: Projection }) {
+  const { what, years, after, discount, past_eps_growth: past } = projection;
+  return (
+    <section className="message">
+      <h2>What today&apos;s price assumes</h2>
+      <p>
+        {what}{" "}
+        {growth === null ? (
+          "would have to grow at a rate outside -50% to 100% a year"
+        ) : (
+          <>
+            has to grow <strong>{percent(growth)} a year</strong>
+          </>
+        )}{" "}
+        for {years} years, then {after}, for {dollars(price)} to be fair at a {percent(discount)} discount rate.
+      </p>
+      <p>
+        This model projects {percent(projection.growth)} a year on average
+        {past === null ? "." : `; past EPS growth was ${percent(past)} a year (ten fiscal years).`}
+      </p>
+    </section>
+  );
+}
+
 function Hints({ model }: { model: string }) {
   if (model === "buffett") {
     return (
@@ -199,18 +227,19 @@ function Hints({ model }: { model: string }) {
         <summary>What the assumptions mean</summary>
         <p>
           Buffettology treats the company&apos;s equity like a bond whose interest is its return on equity: the earnings it
-          keeps earn that return again, so they grow by return on equity x the share kept (held to 0-20%). You collect the
+          keeps earn that return again, so they grow by return on equity x the share kept (held to 0-20%). That rate holds
+          through Growth years (5), then slides to Final growth (4%) by the last year. You collect the
           dividends and sell at the end of the holding period. The first year&apos;s earnings are what the latest balance
           sheet&apos;s equity earns at the record&apos;s return, not last year&apos;s EPS (used only when a very high return
           on a small past equity would more than double it). Years that started with negative equity are left out.
         </p>
         <p>
-          Years is the holding period (15 by default; 10 is the classic spreadsheet). Discount is the return you require, 12%
+          Years is the holding period (15 by default; 10, with Growth years also 10, is the classic spreadsheet). Discount is the return you require, 12%
           by default: the value is the most you can pay and still earn it. Rates are fractions (0.12 = 12%).
         </p>
         <p>
           Exit P/E left blank sells at the company&apos;s past low, median and high P/E (each fiscal year&apos;s end price /
-          that year&apos;s EPS, up to ten years); type your own fair multiple to use it instead. Growth left blank is return
+          that year&apos;s EPS, up to ten years), at most 25; type your own fair multiple to use it instead. Growth left blank is return
           on equity x share kept; type a rate to override it. Payout left blank is the last fiscal year&apos;s dividends /
           earnings. No taxes are taken off.
         </p>

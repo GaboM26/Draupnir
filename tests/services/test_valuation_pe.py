@@ -7,6 +7,7 @@ from draupnir.models.errors import AnalysisError
 from draupnir.models.valuation import Beta, CapmInputs
 from draupnir.services.valuation import MODELS
 from draupnir.services.eps import measured_growth
+from draupnir.services.returns import growth_needed
 
 
 def _eps(data_date, fy, fq, value, stmt="IS", qtrs="0"):
@@ -170,3 +171,12 @@ def test_one_off_charge_does_not_move_a_growth_window():
            2018: 1.8, 2019: 2.0, 2020: 2.2}
     growth, how = measured_growth(_years_of_quarters(2011, 2020, eps), "20201231")
     assert growth == 0.1041 and how.startswith("(2.0 / 1.0)^(1/7) - 1 (median 10-K EPS")
+
+
+def test_growth_needed_is_the_growth_that_gives_the_price():
+    def value(growth):
+        return MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 20.0,
+                                      {"years": 2, "growth": growth, "discount": 0.1})
+    result = value(0.1)
+    assert growth_needed(result.intrinsic_value, result.projection) == pytest.approx(0.1, abs=3e-3)    # cents rounding
+    assert value(growth_needed(40.0, result.projection)).intrinsic_value == pytest.approx(40.0, abs=0.1)

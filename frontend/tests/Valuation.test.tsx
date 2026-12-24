@@ -6,7 +6,7 @@ import { answers, company } from "./answers";
 import { navigation } from "./navigation";
 
 const model = {
-  name: "buffett", label: "Buffettology", params: { years: 15, discount: 0.12, exit_pe: null, growth: null, payout: null },
+  name: "buffett", label: "Buffettology", params: { years: 15, discount: 0.12, exit_pe: null, growth: null, growth_years: 5, final_growth: 0.04, payout: null },
   blank: { exit_pe: "past P/E range", growth: "ROE x share kept", payout: "last fiscal year's" },
 };
 const scenario = (label: string, exit_price: number, value: number, period_return: number) =>
@@ -17,10 +17,13 @@ const page = {
     fiscal_period: "2025Q4", price_date: "2025-12-31", current_price: 38, intrinsic_value: 31, verdict: "Overvalued by 22.58%.",
     steps: [{ label: "Return on equity", shown_value: 20, in_millions: false, formula: "", unit: "%" }], warnings: [],
     dividends: [1.1, 1.21],
+    projection: { what: "Earnings per share", years: 15, growth: 0.0789, discount: 0.12, after: "a sale at 14.5 times earnings",
+                  past_eps_growth: null as number | null },
     scenarios: [scenario("Low past P/E (10.0)", 24.2, 22, -0.1), scenario("Median past P/E (14.5)", 35.09, 31, -0.008),
                 scenario("High past P/E (19.0)", 45.98, 40, 0.0631)],
   },
-  quote: { price: 31, date: "2026-12-21", verdict: "Priced at its estimated intrinsic value.", returns: [0.0154, 0.1, 0.17] },
+  quote: { price: 31, date: "2026-12-21", verdict: "Priced at its estimated intrinsic value.", returns: [0.0154, 0.1, 0.17],
+           growth_needed: 0.0912 as number | null },
 };
 
 function show(query: string) {
@@ -36,6 +39,13 @@ describe("Valuation", () => {
     expect(screen.getByRole("rowheader", { name: "High past P/E (19.0)" })).toBeTruthy();
     expect((screen.getByRole("combobox", { name: "Model" }) as HTMLSelectElement).value).toBe("buffett");
     expect(screen.getByRole("link", { name: "Valuation" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("says what growth today's price assumes, beside the model's", async () => {
+    show("period=2025Q4");
+    const box = (await screen.findByRole("heading", { name: "What today's price assumes" })).parentElement!;
+    expect(box.textContent).toContain("Earnings per share has to grow 9.12% a year for 15 years, then a sale at 14.5 times earnings");
+    expect(box.textContent).toContain("This model projects 7.89% a year on average.");
   });
 
   it("keeps the settings behind the gear until they are typed", async () => {

@@ -23,18 +23,24 @@ dividends along the way and sells at a past P/E at the end. The method, step by 
 
   4. Growth: what is kept, earning the return on equity, held between 0% and 20%; a typed `growth` as given:
          growth = roe x (1 - payout)
+     No company compounds at such a rate for long, so it holds through year `growth_years` (default 5), then slides in
+     equal steps to `final_growth` (default 4%) in the last year; a rate at or below that stays as it is. With
+     `growth_years` at or over `years` it never slides (the classic spreadsheet):
+         growth[y] = growth                                                                    for y = 2 .. growth_years
+         growth[y] = growth - (growth - final_growth) x (y - growth_years) / (years - growth_years)      after that
 
   5. Project EPS from what today's equity earns at that return, so one odd last year does not set the start;
      equity and diluted shares are the period end's (its 10-Q or 10-K). Dividends at the payout:
          eps[1] = roe x equity / shares
-         eps[y] = eps[y - 1] x (1 + growth)   for y = 2 .. years,     dividend[y] = eps[y] x payout
+         eps[y] = eps[y - 1] x (1 + growth[y])   for y = 2 .. years,     dividend[y] = eps[y] x payout
      When the return is over 40% and that gives over twice last year's EPS (a profit), eps[1] is last year's EPS
      instead: a return measured on equity barely above zero means nothing on today's (HD: 477%). Warned when eps[1]
      is far from the last fiscal year's EPS: a one-off year, or a company in decline that the record flatters.
 
   6. The sale at the end: eps[years] x a P/E. Past P/Es are each fiscal year's end price / that year's EPS over the
-     last ten years, whatever their equity (loss years skipped); the low, median and high are three scenarios. A
-     typed `exit_pe` (your fair multiple) is the only scenario instead.
+     last ten years, whatever their equity (loss years skipped); the low, median and high are three scenarios, none
+     over 25 (by then growth has slowed; a high past P/E paid for growth that is behind it). Scenarios the limit makes
+     the same are shown once. A typed `exit_pe` (your fair multiple) is the only scenario instead, and has no limit.
          exit_price = eps[years] x pe
 
   7. The most to pay for the required return `discount` (default 12% a year): dividends and sale discounted back,
@@ -44,6 +50,9 @@ dividends along the way and sells at a past P/E at the end. The method, step by 
   8. The yearly return at the period-end price: the rate at which the dividends and the sale are worth that price
      (Excel's RATE; services/returns.py). Pages and the bot compute it at today's price from `dividends` and
      each scenario's `exit_price`.
+
+  9. What a price assumes: the steady growth of EPS from year 1 on at which step 7's headline value equals it
+     (`projection`; services/returns.growth_needed), beside the average of step 4's rates.
 
 Per share throughout; later buybacks are not projected. No taxes. Every amount is rounded to cents and each
 measured rate (return on equity, payout, growth, P/E to cents) to 0.01%, at the points listed, so results can be
@@ -57,19 +66,20 @@ import pandas as pd
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
-from draupnir.models.valuation import PERCENT, SHARES_MILLIONS, USD_MILLIONS, Scenario, Step, ValuationResult
+from draupnir.models.valuation import (PERCENT, SHARES_MILLIONS, USD_MILLIONS, Projection, Scenario, Step,
+                                       ValuationResult)
 from draupnir.services.figures import (DILUTED_SHARES, DIVIDENDS_PAID, DIVIDENDS_PER_SHARE, EPS, EQUITY, NET_INCOME,
                                       NET_INCOME_COMMON, PREFERRED_DIVIDENDS, SHARES, AnnualFigures, period_end)
 from draupnir.services.growth import held
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
-from draupnir.services.returns import present_value, return_with_sale
-from draupnir.services.valuation.base import DISCOUNT_LABEL, ValuationModel, growth_step, millions as _m, whole_years
+from draupnir.services.returns import average_growth, present_value, return_with_sale
+from draupnir.services.valuation.base import DISCOUNT_LABEL, ValuationModel, growth_step, past_eps_growth, millions as _m, whole_years
 from draupnir.utils.helpers import cents, parse_data_date
 
 HISTORY_YEARS = 10          # fiscal years looked back on, the last included
 FEW_YEARS = 3               # a shorter record than this says little (warned)
 FEW_PE_YEARS = 5            # fewer past P/Es than this: the range is thin (warned)
-HIGH_ROE = 0.40             # above this, buybacks or write-downs have likely shrunk equity (warned)
+HIGH_ROE = 0.40             # above this, buybacks or write-downs have likely shrunk equity, or profits are unusual (warned)
 EPS_OFF_LAST_YEAR = 0.25    # the starting EPS this far from last year's EPS (warned)
 MOST_OVER_LAST_YEAR = 2     # with a high ROE, a starting EPS over this many times last year's is not used
 DIVIDEND_OFF_LAST_YEAR = 0.25   # the first projected dividend this far from last year's (warned)
@@ -79,6 +89,7 @@ COMMON_OFF_EPS = 0.10       # net income for common this far from diluted EPS x 
 SHARES_OFF_COVER = 0.25     # diluted shares this far from the shares outstanding count another share class
 PE_OFF_MEDIAN = 2           # a past P/E over twice the median: that year's earnings were a one-off (warned)
 REQUIRED_RETURN = 0.12
+MAX_EXIT_PE = 25            # the sale is at no higher past P/E (owner, 2026-12-24)
 
 
 class BuffettModel(ValuationModel):
@@ -92,6 +103,8 @@ class BuffettModel(ValuationModel):
             "discount": REQUIRED_RETURN,    # required annual return
             "exit_pe": None,                # P/E at the sale; None = the past low / median / high
             "growth": None,                 # annual EPS growth; None = ROE x (1 - payout)
+            "growth_years": 5,              # growth holds through this year, then slides to final_growth
+            "final_growth": 0.04,           # growth in the last year
             "payout": None,                 # share of EPS paid out; None = the last fiscal year's
         }
 
@@ -113,6 +126,12 @@ class BuffettModel(ValuationModel):
             raise AnalysisError(f"discount must be above -1 (-100%), got {discount}.")
         if params["growth"] is not None and params["growth"] <= -1:
             raise AnalysisError(f"growth must be above -1 (-100%), got {params['growth']}.")
+        growth_years = whole_years(params, "growth_years")
+        if growth_years < 0:
+            raise AnalysisError("growth_years cannot be negative.")
+        final_growth = params["final_growth"]
+        if final_growth <= -1:
+            raise AnalysisError(f"final_growth must be above -1 (-100%), got {final_growth}.")
         if params["payout"] is not None and params["payout"] < 0:
             raise AnalysisError(f"payout must be zero or more, got {params['payout']}.")
         exit_pe = params["exit_pe"]
@@ -179,8 +198,8 @@ class BuffettModel(ValuationModel):
             raise AnalysisError(f"Net income over {span} adds up to a loss; Buffettology projects from a profit. "
                                 "Try the DCF.")
         if roe > HIGH_ROE:
-            warnings.append(f"Return on equity is {roe:.0%}: buybacks or write-downs have likely shrunk equity, which "
-                            "inflates it and so the growth it implies.")
+            warnings.append(f"Return on equity is {roe:.0%}: buybacks or write-downs have shrunk equity, or profits "
+                            "have been unusually high. Either way it is unlikely to last, and so is the growth it implies.")
 
         # Step 3: payout (set against the earnings step 5 starts from).
         equity_now, equity_from = _equity_at(financials, end, annual, t)
@@ -221,7 +240,11 @@ class BuffettModel(ValuationModel):
             growth, how = held(implied, f"{roe} (return on equity) x (1 - {payout}) (payout)")
             if growth != implied:
                 warnings.append(f"Return on equity x share kept gives {implied:.2%} a year; held to {growth:.0%}.")
+        rates = _growth_by_year(growth, final_growth, growth_years, years)
         steps.append(growth_step(growth, how))
+        if rates and rates[-1] != growth:
+            steps.append(Step(f"Growth rate, year {years}", rates[-1],
+                              f"sliding from {growth} after year {growth_years} in equal steps", PERCENT))
 
         # Step 5: EPS and dividends.
         steps += [Step("Equity", equity_now, equity_from, USD_MILLIONS),
@@ -236,8 +259,8 @@ class BuffettModel(ValuationModel):
             if y == 1:
                 formula = start_formula
             else:
-                previous, projected = projected, cents(projected * (1 + growth))
-                formula = f"{previous} x (1 + {growth})"
+                previous, projected = projected, cents(projected * (1 + rates[y - 2]))
+                formula = f"{previous} x (1 + {rates[y - 2]})"
             dividends.append(cents(projected * payout))
             steps.append(Step(f"EPS, year {y}", projected, formula))
         steps.append(Step(f"Dividends, years 1-{years}", cents(sum(dividends)), f"each year's EPS x {payout}"))
@@ -248,7 +271,8 @@ class BuffettModel(ValuationModel):
 
         # Steps 6-8: the sale at each exit multiple.
         if exit_pe is not None:
-            multiples = [("Your exit P/E", round(exit_pe, 2))]
+            headline_pe = round(exit_pe, 2)
+            multiples = [("Your exit P/E", headline_pe, "")]
         else:
             past = _past_pes(ticker, annual, window, eps, price, steps)
             if not past:
@@ -256,24 +280,48 @@ class BuffettModel(ValuationModel):
                                     "Type an exit P/E (your fair multiple).")
             if len(past) < FEW_PE_YEARS:
                 warnings.append(f"Only {len(past)} past P/E{'s' if len(past) > 1 else ''}: a thin range for the sale.")
-            multiples = [("Low past P/E", min(past)), ("Median past P/E", cents(median(past))),
-                         ("High past P/E", max(past))]
-            if max(past) > PE_OFF_MEDIAN * multiples[1][1]:
+            typical = cents(median(past))
+            headline_pe = min(typical, MAX_EXIT_PE)
+            multiples = [("Median past P/E", headline_pe, _limited(typical))]
+            if min(past) < MAX_EXIT_PE:
+                multiples.insert(0, ("Low past P/E", min(past), ""))
+            if typical < MAX_EXIT_PE:
+                multiples.append(("High past P/E", min(max(past), MAX_EXIT_PE), _limited(max(past))))
+            else:
+                warnings.append(f"The median past P/E is {typical}; the sale is limited to {MAX_EXIT_PE} times earnings, as "
+                                "growth has slowed by then. Type an exit P/E to use your own.")
+            if PE_OFF_MEDIAN * typical < max(past) <= MAX_EXIT_PE:
                 warnings.append(f"The high past P/E ({max(past)}) is over {PE_OFF_MEDIAN} times the median: that year's "
                                 "earnings were likely a one-off low, so read the high scenario with care.")
         scenarios = []
-        for label, pe in multiples:
+        for label, pe, limited in multiples:
             exit_price = cents(projected * pe)
             value = cents(dividends_value + exit_price / (1 + discount) ** years)
             period_return = return_with_sale(current_price, dividends, exit_price)
-            scenarios.append(Scenario(f"{label} ({pe})", exit_price, value, period_return))
+            scenarios.append(Scenario(f"{label} ({pe}{limited})", exit_price, value, period_return))
             at = label[0].lower() + label[1:]
-            steps.append(Step(f"Sale in {years} years at {at}", exit_price, f"{projected} (EPS) x {pe}"))
+            steps.append(Step(f"Sale in {years} years at {at}", exit_price, f"{projected} (EPS) x {pe}{limited}"))
             steps.append(Step(f"Value at {at}", value,
                               f"{dividends_value} + {exit_price} / (1 + {discount})^{years}"))
-        headline = scenarios[0] if exit_pe is not None else scenarios[1]
+        headline = scenarios[[pe for _, pe, _ in multiples].index(headline_pe)]
+        average = average_growth(rates)
+        projection = None if average is None else Projection(
+            "Earnings per share", start, years, years - 1, average, discount, payout, headline_pe,
+            f"a sale at {headline_pe} times earnings", past_eps_growth=past_eps_growth(financials, end))
         return ValuationResult(self.name, ticker, found_period, price_date, current_price, headline.value,
-                               tuple(steps), tuple(warnings), tuple(dividends), tuple(scenarios))
+                               tuple(steps), tuple(warnings), tuple(dividends), tuple(scenarios), projection)
+
+
+def _growth_by_year(growth: float, final: float, flat_years: int, years: int) -> list[float]:
+    """Step 4's growth into each of years 2 .. `years`: `growth` through year `flat_years`, then down to `final`."""
+    if growth <= final or flat_years >= years:
+        return [growth] * (years - 1)
+    return [growth if y <= flat_years else round(growth - (growth - final) * (y - flat_years) / (years - flat_years), 4)
+            for y in range(2, years + 1)]
+
+
+def _limited(pe: float) -> str:
+    return f", limited from {pe}" if pe > MAX_EXIT_PE else ""
 
 
 def _usd(amount: float) -> str:

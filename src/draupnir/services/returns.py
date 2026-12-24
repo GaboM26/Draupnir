@@ -1,9 +1,14 @@
-"""The yearly return of buying at a price and receiving a stream of yearly cash: Excel's RATE, by bisection (pure)."""
+"""The yearly return of buying at a price and receiving a stream of yearly cash (Excel's RATE), and the growth a price
+assumes: both by bisection (pure)."""
 
 from collections.abc import Sequence
+from math import prod
+
+from draupnir.models.valuation import Projection
 
 LOWEST, HIGHEST = -0.99, 1.0      # rates searched: a loss of 99% a year to a gain of 100%
 TOLERANCE = 1e-7
+LOWEST_GROWTH, HIGHEST_GROWTH = -0.50, 1.0    # growth rates searched
 
 
 def present_value(cash: Sequence[float], rate: float) -> float:
@@ -34,3 +39,36 @@ def return_with_sale(price: float, dividends: Sequence[float], sale: float) -> f
     if not dividends:
         return None
     return annual_return(price, [*dividends[:-1], dividends[-1] + sale])
+
+
+def average_growth(rates: Sequence[float]) -> float | None:
+    """The one yearly rate that compounds to the same as `rates`; None without rates, or when one loses everything."""
+    if not rates or min(rates) <= -1:
+        return None
+    return round(prod(1 + rate for rate in rates) ** (1 / len(rates)) - 1, 4)
+
+
+def projected_value(projection: Projection, growth: float) -> float:
+    """What the projection is worth per share today when its amount grows `growth` every year instead."""
+    first = projection.years - projection.growth_years      # 1 when year 1 is the start itself, else 0
+    amounts = [projection.start * (1 + growth) ** (year - first) for year in range(1, projection.years + 1)]
+    cash = [amount * projection.paid_out for amount in amounts]
+    cash[-1] += amounts[-1] * projection.exit_multiple
+    return projection.extra + present_value(cash, projection.discount)
+
+
+def growth_needed(price: float, projection: Projection | None) -> float | None:
+    """The steady yearly growth at which the projection is worth `price`, to 0.01%: what the price assumes. None
+    without a projection, or when no rate from -50% to 100% gives it. A higher rate is always worth more."""
+    if projection is None or price <= 0:
+        return None
+    low, high = LOWEST_GROWTH, HIGHEST_GROWTH
+    if projected_value(projection, low) > price or projected_value(projection, high) < price:
+        return None
+    while high - low > TOLERANCE:
+        middle = (low + high) / 2
+        if projected_value(projection, middle) < price:
+            low = middle
+        else:
+            high = middle
+    return round((low + high) / 2, 4)

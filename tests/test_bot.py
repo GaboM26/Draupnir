@@ -61,8 +61,8 @@ def test_buffett_card_shows_each_exit_pe_and_the_return_today():
     assert "Buffettology · 2025Q4" in reply
     assert "Median past P/E (14.5): value **$31.00**" in reply
     assert "return at today's price 10.00% a year" in reply  # $31 today is the 10% value
-    assert "What today's price assumes" in reply and "has to grow **10.00%** a year for 2 years" in reply
-    assert "past EPS growth was 0.00% a year" in reply
+    assert "What today's price assumes" in reply and "EPS has to grow 10.00% a year for 1 year from $2.20 in year 1, against $2.00 in FY2025" in reply
+    assert "Past EPS growth was 0.00% a year" in reply
     assert "Usage: `!buffett TICKER" in respond(buffett, "!buffett")[0].description
 
     def no_quote(ticker):
@@ -71,7 +71,7 @@ def test_buffett_card_shows_each_exit_pe_and_the_return_today():
     from dataclasses import replace
     reply = text(respond(replace(buffett, quote=no_quote), "!buffett abc 2025Q4 years=2 discount=0.1"))
     assert "return at the period-end price -0.80% a year" in reply
-    assert "What the period-end price assumes" in reply and "for $38.00 to be fair" in reply
+    assert "What the period-end price assumes" in reply and "For $38.00 to be fair" in reply
 
 
 def test_help_lists_commands():

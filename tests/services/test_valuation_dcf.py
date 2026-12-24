@@ -169,7 +169,7 @@ def test_growth_needed_is_the_steady_growth_that_gives_the_price():
     params = {**PARAMS, "decline": 0.0}                    # 10% both years
     result = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, params)
     # per share: 8 grows, 2 of cash less debt; 8 + 8 + 88 / 1.1 (terminal 9.68 x 10 / 1.21) + 2 = 98
-    assert result.intrinsic_value == pytest.approx(98.0) and result.projection.growth == 0.1
+    assert result.intrinsic_value == pytest.approx(98.0)
     assert growth_needed(98.0, result.projection) == 0.1
     for fade in (0, 2):
         p = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, {**PARAMS, "fade": fade}).projection

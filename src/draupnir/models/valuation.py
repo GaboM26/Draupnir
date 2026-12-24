@@ -80,11 +80,11 @@ class Projection:
     part along the way and is worth a multiple at the end. From it services/returns.growth_needed works out the growth
     a price assumes."""
 
-    what: str                   # "Earnings per share" or "Free cash flow"
+    what: str                   # "EPS" or "free cash flow"
     start: float                # the amount per share before any growth, more than zero
+    start_from: str             # that amount in words, beside the latest actual one when it differs
     years: int                  # how many years are projected
     growth_years: int           # how many of them grow it (one fewer when the first year is the start itself)
-    growth: float               # the model's own average yearly growth over them
     discount: float
     paid_out: float             # the share of each year's amount that counts as cash
     exit_multiple: float        # the end's worth / the last year's amount

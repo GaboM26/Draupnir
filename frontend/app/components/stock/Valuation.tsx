@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { dollars, number, percent } from "@/lib/format";
 import { securityHref } from "@/lib/tools";
-import type { Projection, ValuationModel, ValuationPage } from "@/lib/types";
+import type { ValuationModel, ValuationPage } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 import Answer from "../Answer";
 import { Verdict } from "../Badge";
@@ -94,8 +94,11 @@ function Valued({ model }: { model: ValuationModel }) {
                 {dollars(result.current_price)}
               </Fact>
             </Facts>
-            {result.projection && !("error" in quote) && (
-              <PriceAssumes price={quote.price} growth={quote.growth_needed} projection={result.projection} />
+            {!("error" in quote) && quote.assumes && (
+              <section className="message">
+                <h2>What today&apos;s price assumes</h2>
+                <p>{quote.assumes}</p>
+              </section>
             )}
             {result.scenarios.length > 0 && (
               <div className="scroll">
@@ -195,31 +198,6 @@ function Valued({ model }: { model: ValuationModel }) {
   );
 }
 
-/** The growth at which the model's value equals today's price: a number to judge, whatever the model's own growth. */
-function PriceAssumes({ price, growth, projection }: { price: number; growth: number | null; projection: Projection }) {
-  const { what, years, after, discount, past_eps_growth: past } = projection;
-  return (
-    <section className="message">
-      <h2>What today&apos;s price assumes</h2>
-      <p>
-        {what}{" "}
-        {growth === null ? (
-          "would have to grow at a rate outside -50% to 100% a year"
-        ) : (
-          <>
-            has to grow <strong>{percent(growth)} a year</strong>
-          </>
-        )}{" "}
-        for {years} years, then {after}, for {dollars(price)} to be fair at a {percent(discount)} discount rate.
-      </p>
-      <p>
-        This model projects {percent(projection.growth)} a year on average
-        {past === null ? "." : `; past EPS growth was ${percent(past)} a year (ten fiscal years).`}
-      </p>
-    </section>
-  );
-}
-
 function Hints({ model }: { model: string }) {
   if (model === "buffett") {
     return (
@@ -234,7 +212,7 @@ function Hints({ model }: { model: string }) {
           on a small past equity would more than double it). Years that started with negative equity are left out.
         </p>
         <p>
-          Years is the holding period (15 by default; 10, with Growth years also 10, is the classic spreadsheet). Discount is the return you require, 12%
+          Years is the holding period (15 by default; 10, with Growth years also 10, projects like the classic spreadsheet). Discount is the return you require, 12%
           by default: the value is the most you can pay and still earn it. Rates are fractions (0.12 = 12%).
         </p>
         <p>

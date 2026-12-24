@@ -52,7 +52,7 @@ dividends along the way and sells at a past P/E at the end. The method, step by 
      each scenario's `exit_price`.
 
   9. What a price assumes: the steady growth of EPS from year 1 on at which step 7's headline value equals it
-     (`projection`; services/returns.growth_needed), beside the average of step 4's rates.
+     (`projection`; services/returns.growth_needed), beside the steady growth that gives that value.
 
 Per share throughout; later buybacks are not projected. No taxes. Every amount is rounded to cents and each
 measured rate (return on equity, payout, growth, P/E to cents) to 0.01%, at the points listed, so results can be
@@ -72,7 +72,7 @@ from draupnir.services.figures import (DILUTED_SHARES, DIVIDENDS_PAID, DIVIDENDS
                                       NET_INCOME_COMMON, PREFERRED_DIVIDENDS, SHARES, AnnualFigures, period_end)
 from draupnir.services.growth import held
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
-from draupnir.services.returns import average_growth, present_value, return_with_sale
+from draupnir.services.returns import present_value, return_with_sale
 from draupnir.services.valuation.base import DISCOUNT_LABEL, ValuationModel, growth_step, past_eps_growth, millions as _m, whole_years
 from draupnir.utils.helpers import cents, parse_data_date
 
@@ -290,7 +290,7 @@ class BuffettModel(ValuationModel):
             else:
                 warnings.append(f"The median past P/E is {typical}; the sale is limited to {MAX_EXIT_PE} times earnings, as "
                                 "growth has slowed by then. Type an exit P/E to use your own.")
-            if PE_OFF_MEDIAN * typical < max(past) <= MAX_EXIT_PE:
+            if min(max(past), MAX_EXIT_PE) > PE_OFF_MEDIAN * typical:
                 warnings.append(f"The high past P/E ({max(past)}) is over {PE_OFF_MEDIAN} times the median: that year's "
                                 "earnings were likely a one-off low, so read the high scenario with care.")
         scenarios = []
@@ -304,9 +304,9 @@ class BuffettModel(ValuationModel):
             steps.append(Step(f"Value at {at}", value,
                               f"{dividends_value} + {exit_price} / (1 + {discount})^{years}"))
         headline = scenarios[[pe for _, pe, _ in multiples].index(headline_pe)]
-        average = average_growth(rates)
-        projection = None if average is None else Projection(
-            "Earnings per share", start, years, years - 1, average, discount, payout, headline_pe,
+        actual = f", against ${eps[t]:,.2f} in FY{t}" if t in eps and cents(eps[t]) != start else ""
+        projection = None if years == 1 else Projection(
+            "EPS", start, f"${start:,.2f} in year 1{actual}", years, years - 1, discount, payout, headline_pe,
             f"a sale at {headline_pe} times earnings", past_eps_growth=past_eps_growth(financials, end))
         return ValuationResult(self.name, ticker, found_period, price_date, current_price, headline.value,
                                tuple(steps), tuple(warnings), tuple(dividends), tuple(scenarios), projection)

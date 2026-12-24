@@ -486,7 +486,7 @@ def test_buffettology_gives_the_return_at_todays_price_for_each_exit_pe():
     assert [s["value"] for s in data["result"]["scenarios"]] == [22.0, 31.0, 40.0]
     assert data["result"]["dividends"] == [1.1, 1.21]
     assert data["quote"]["returns"][1] == 0.1               # $31 today is the median P/E's 10% value
-    assert data["quote"]["growth_needed"] == 0.1 and data["result"]["projection"]["growth"] == 0.1
+    assert "has to grow 10.00% a year" in data["quote"]["assumes"]
     assert data["quote"]["returns"][0] < 0.1 < data["quote"]["returns"][2]
     bad = client.get("/api/valuation/buffett?ticker=abc&period=2025Q4&exit_pe=-3")
     assert bad.status_code == 422 and "exit_pe must be positive" in bad.get_json()["error"]

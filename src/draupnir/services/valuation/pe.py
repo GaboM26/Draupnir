@@ -160,8 +160,12 @@ class PeModel(ValuationModel):
         steps.append(Step("Present value", value_per_share, f"{future_value} / (1 + {discount_rate})^{years}"))
 
         # What a price assumes: the growth in step 4 at which step 5's value equals it.
-        projection = None if growth_rate <= -1 else Projection(
-            "Earnings per share", average_eps, years, years, growth_rate, discount_rate, 0.0, typical_pe,
+        last_year = annual_eps(quarters, 0, 1)
+        start_from = f"${average_eps:,.2f}, the average of the {_years(span)}" if span > 1 else f"${average_eps:,.2f} over the last year"
+        if span > 1 and last_year:
+            start_from += f" (${last_year[0]:,.2f} over the last four quarters)"
+        projection = Projection(
+            "EPS", average_eps, start_from, years, years, discount_rate, 0.0, typical_pe,
             f"a sale at {typical_pe} times earnings", past_eps_growth=past_eps_growth(financials, end))
         return ValuationResult(self.name, ticker, found_period, price_date, current_price, value_per_share, tuple(steps),
                                tuple(warnings), projection=projection)

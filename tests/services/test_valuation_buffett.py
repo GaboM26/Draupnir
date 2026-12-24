@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from draupnir.models.errors import AnalysisError
-from draupnir.services.returns import annual_return, average_growth, growth_needed, present_value
+from draupnir.services.returns import annual_return, growth_needed, present_value, price_assumes
 from draupnir.services.valuation import MODELS
 
 M = 1_000_000
@@ -326,6 +326,8 @@ def test_a_one_off_year_s_pe_is_warned():
     low = _value(_company(eps=4.0, overrides={(2017, "EPS (Diluted)"): 1.0}), years=2)     # P/Es 5 to 9.5, and 22
     assert low.scenarios[2].label == "High past P/E (22.0)"
     assert any("high past P/E (22.0) is over 2 times the median" in w for w in low.warnings)
+    both = _value(_company(eps=4.0, overrides={(2017, "EPS (Diluted)"): 0.29}), years=2)   # INTC: 25 is still high
+    assert any("high past P/E (75.86) is over 2 times the median" in w for w in both.warnings)
 
 
 def test_the_sale_is_at_no_more_than_25_times_earnings():
@@ -354,7 +356,7 @@ def test_growth_slides_to_the_final_rate():
 
 def test_growth_needed_is_the_growth_that_gives_the_price():
     result = _value(_company(), growth_years=15)           # steady 10% growth
-    assert result.projection.growth == 0.1 and result.projection.growth_years == 14
+    assert result.projection.growth_years == 14
     assert growth_needed(result.intrinsic_value, result.projection) == pytest.approx(0.1, abs=2e-4)
     needed = growth_needed(80.0, result.projection)        # a dearer price needs more; typed back in, it gives that price
     assert _value(_company(), growth_years=15, growth=needed).intrinsic_value == pytest.approx(80.0, rel=5e-3)     # EPS in cents
@@ -365,9 +367,16 @@ def test_growth_needed_is_the_growth_that_gives_the_price():
     assert growth_needed(1e9, result.projection) is None   # over 100% a year
 
 
-def test_average_growth():
-    assert average_growth([0.21, 0.0]) == 0.1
-    assert average_growth([]) is None and average_growth([0.1, -1.0]) is None
+def test_the_growth_a_price_assumes_agrees_with_the_verdict():
+    result = _value(_company(net_income=40 * M, eps=4.0, dps=2.0))      # 20% sliding to 4%, dividends on the way
+    p, value = result.projection, result.intrinsic_value
+    own = growth_needed(value, p)
+    assert growth_needed(value * 0.97, p) < own < growth_needed(value * 1.03, p)
+    text = price_assumes(value * 1.03, value, p)
+    assert "from $4.40 in year 1, against $4.00 in FY2025" in text and f"steady growth of {own:.2%}" in text
+    assert "could shrink" in price_assumes(20.0, value, p)
+    assert price_assumes(0.5, value, p).startswith("Even with EPS shrinking 50% every year")
+    assert price_assumes(1e9, value, p).startswith("Even with EPS doubling every year")
 
 
 def test_past_period_ignores_later_filings():

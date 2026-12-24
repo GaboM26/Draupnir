@@ -2,7 +2,6 @@
 assumes: both by bisection (pure)."""
 
 from collections.abc import Sequence
-from math import prod
 
 from draupnir.models.valuation import Projection
 
@@ -41,13 +40,6 @@ def return_with_sale(price: float, dividends: Sequence[float], sale: float) -> f
     return annual_return(price, [*dividends[:-1], dividends[-1] + sale])
 
 
-def average_growth(rates: Sequence[float]) -> float | None:
-    """The one yearly rate that compounds to the same as `rates`; None without rates, or when one loses everything."""
-    if not rates or min(rates) <= -1:
-        return None
-    return round(prod(1 + rate for rate in rates) ** (1 / len(rates)) - 1, 4)
-
-
 def projected_value(projection: Projection, growth: float) -> float:
     """What the projection is worth per share today when its amount grows `growth` every year instead."""
     first = projection.years - projection.growth_years      # 1 when year 1 is the start itself, else 0
@@ -72,3 +64,24 @@ def growth_needed(price: float, projection: Projection | None) -> float | None:
         else:
             high = middle
     return round((low + high) / 2, 4)
+
+
+def price_assumes(price: float, value: float, projection: Projection | None) -> str | None:
+    """What growth `price` assumes, in words, beside the steady growth that gives the model's own `value` (so the two
+    always compare the way price and value do) and past EPS growth. None without a projection."""
+    if projection is None or price <= 0:
+        return None
+    needed, own, past = growth_needed(price, projection), growth_needed(value, projection), projection.past_eps_growth
+    path = f"for {projection.growth_years} year{'s' if projection.growth_years > 1 else ''} from {projection.start_from}, then {projection.after}"
+    if needed is None:
+        cheap = projected_value(projection, LOWEST_GROWTH) > price
+        text = (f"Even with {projection.what} {'shrinking 50%' if cheap else 'doubling'} every year {path}, it would be worth "
+                f"{'more' if cheap else 'less'} than ${price:,.2f} at a discount rate of {projection.discount:.2%}.")
+    else:
+        text = (f"For ${price:,.2f} to be fair at a discount rate of {projection.discount:.2%}, {projection.what} "
+                f"{'has to grow' if needed >= 0 else 'could shrink'} {abs(needed):.2%} a year {path}.")
+    if own is not None:
+        text += f" This model's own value equals steady growth of {own:.2%} a year."
+    if past is not None:
+        text += f" Past EPS growth was {past:.2%} a year (10-K three-year medians, seven years apart)."
+    return text

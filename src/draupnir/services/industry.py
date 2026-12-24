@@ -17,7 +17,9 @@ is meant to be edited (owner, 2026-12-24). Its rows are SIC ranges, first match 
 industry's market value / the net income of its profitable companies (Aswath Damodaran, NYU Stern, US companies, January
 2026); `max_pe`, the one used, is that figure rounded and held to 10-35: a sale years away should rest neither on today's
 dearest industries (semiconductors: 49) nor on a depressed one (cable: 5). Choice: DEFAULT_MAX_PE where the source has no
-figure, and for car makers, whose 120 is mostly Tesla's own.
+figure, and for car makers, whose 120 is mostly Tesla's own. Where a code's best-known companies are in another business
+than its group, their business wins: 4700 (Booking, Expedia) and 4400 (cruise lines) are travel, 2670 (Kimberly-Clark)
+household products, 3826 (laboratory instruments) health care.
 """
 
 import csv
@@ -137,7 +139,7 @@ DEFAULT_MAX_PE = 25     # a company with no industry in the table
 
 @cache
 def _pe_limits() -> tuple[tuple[int, int, str, float], ...]:
-    with resources.files("draupnir.services").joinpath("industry_pe.csv").open(encoding="utf-8", newline="") as f:
+    with resources.files("draupnir.services").joinpath("industry_pe.csv").open(encoding="utf-8-sig", newline="") as f:   # -sig: Excel adds a mark
         return tuple((int(row["sic_low"]), int(row["sic_high"]), row["industry"], float(row["max_pe"]))
                      for row in csv.DictReader(f))
 

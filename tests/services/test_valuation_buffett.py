@@ -352,6 +352,8 @@ def test_the_sale_is_at_no_more_than_the_industrys_limit():
     typed = high(6021, max_pe=30.5)
     assert typed.scenarios[0].label == "Median past P/E (30.5, limited from 50.0)"
     assert high(6021, max_pe=60).scenarios[1].label == "Median past P/E (50.0)"
+    at_median = _value(_company(), years=2, max_pe=14.5)                                    # past P/Es 10..19
+    assert at_median.scenarios[-1].label == "Median past P/E (14.5)" and not any("limited" in w for w in at_median.warnings)
     with pytest.raises(AnalysisError, match="max_pe must be positive"):
         high(6021, max_pe=-1)
 

@@ -292,7 +292,7 @@ class BuffettModel(ValuationModel):
                 multiples.insert(0, ("Low past P/E", min(past), ""))
             if typical < max_pe:
                 multiples.append(("High past P/E", min(max(past), max_pe), limited_from(max(past), max_pe)))
-            else:
+            elif typical > max_pe:
                 warnings.append(f"The median past P/E is {typical}; the sale is limited to {max_pe} times earnings "
                                 f"({max_pe_step.formula}), as growth has slowed by then. Type a max P/E or an exit P/E to use your own.")
             if min(max(past), max_pe) > PE_OFF_MEDIAN * typical:

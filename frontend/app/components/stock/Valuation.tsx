@@ -226,7 +226,7 @@ function Hints({ model }: { model: string }) {
         </p>
         <p>
           Exit P/E left blank sells at the company&apos;s past low, median and high P/E (each fiscal year&apos;s end price /
-          that year&apos;s EPS, up to ten years), none over Max P/E; type your own fair multiple to use it instead. <MaxPe /> Growth left blank is return
+          that year&apos;s EPS, up to ten years), none over Max P/E; type your own fair multiple to use it instead, whatever Max P/E says. <MaxPe /> Growth left blank is return
           on equity x share kept; type a rate to override it. Payout left blank is the last fiscal year&apos;s dividends /
           earnings. No taxes are taken off.
         </p>
@@ -245,7 +245,8 @@ function Hints({ model }: { model: string }) {
       </p>
       {!dcf && (
         <p>
-          The sale is at the company&apos;s median P/E of the last five years, but not over Max P/E. <MaxPe />
+          The sale is at the company&apos;s median P/E of the last five years, but not over Max P/E. <MaxPe /> It is applied to
+          average earnings of three years, so for a fast grower it is stricter than it looks.
         </p>
       )}
       <p>

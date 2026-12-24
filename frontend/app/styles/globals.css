@@ -138,12 +138,16 @@
   .worth .basis { margin-top: 18px; font-size: 0.85rem; }
   .scale { display: grid; gap: 8px; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
   .scale > span { position: relative; justify-self: start; white-space: nowrap; }
-  .scale .price { color: var(--muted); }
+  .scale .price { font-weight: 500; }
+  .scale .price.pass, .growth dd.pass { color: var(--pass); }
+  .scale .price.fail, .growth dd.fail { color: var(--fail); }
   .scale .worth-label { font-weight: 500; }
   .scale .line { position: relative; height: 6px; border-radius: 3px; background: var(--line); }
   .scale .line span { position: absolute; }
   .scale .band { top: 0; bottom: 0; border-radius: 3px; background: color-mix(in srgb, var(--accent) 45%, transparent); }
   .scale .tick { top: -5px; bottom: -5px; width: 2px; margin-left: -1px; background: var(--ink); }
+  .scale .tick.pass { background: var(--pass); }
+  .scale .tick.fail { background: var(--fail); }
   .scale .dot { top: -4px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--accent); border: 3px solid var(--page); }
   .reading { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 0 72px; }
   .reading h2 { margin-top: 24px; }

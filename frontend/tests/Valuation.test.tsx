@@ -45,8 +45,8 @@ describe("Valuation", () => {
   it("says what growth today's price assumes", async () => {
     show("period=2025Q4");
     const box = (await screen.findByRole("heading", { name: "What today's price assumes" })).parentElement!;
-    expect(box.textContent).toContain("Yearly EPS growth needed for $31.009.12%");
-    expect(box.textContent).toContain("Over 14 years from $2.20 in year 1, then a sale at 14.5 times earnings, at a 12.00% discount rate.");
+    expect(box.textContent).toContain("Yearly EPS growth needed to earn 12.00% a year9.12%");
+    expect(box.textContent).toContain("Buy at $31.00 and you earn 12.00% a year (the Discount setting) if EPS grows this fast for 14 years from $2.20 in year 1, then a sale at 14.5 times earnings.");
     expect(box.textContent).not.toContain("Past EPS growth");
   });
 

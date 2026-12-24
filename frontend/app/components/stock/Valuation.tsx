@@ -130,7 +130,7 @@ function Result({ page: { result, quote }, label }: { page: ValuationPage; label
           )}
         </div>
         <div>
-          {today && <ValueScale price={today.price} value={result.intrinsic_value} range={result.scenarios.map((s) => s.value)} />}
+          {today && <ValueScale tone={verdictTone(today.verdict)} price={today.price} value={result.intrinsic_value} range={result.scenarios.map((s) => s.value)} />}
           <p className="muted basis">
             {today && result.scenarios.length > 1 && "The shaded part spans the values at the sale P/Es below. "}
             On figures to {result.fiscal_period}. At that period&apos;s end, {longDate(result.price_date)}, the price was{" "}
@@ -219,7 +219,7 @@ function Result({ page: { result, quote }, label }: { page: ValuationPage; label
 
 /** The yearly growth today's price needs, beside the model's own and the past; in words when no rate gives the price. */
 function Assumes({ quote, projection }: {
-  quote: { price: number; assumes: string; growth: Record<"needed" | "own" | "past", number | null> | null };
+  quote: { price: number; verdict: string; assumes: string; growth: Record<"needed" | "own" | "past", number | null> | null };
   projection: ValuationPage["result"]["projection"];
 }) {
   const growth = quote.growth;
@@ -231,14 +231,19 @@ function Assumes({ quote, projection }: {
       </section>
     );
   }
+  // a DCF discounts at the cost of all capital, so its rate is not what a shareholder earns
+  const earns = projection.what === "EPS";
+  const rate = percent(projection.discount);
   const signed = (rate: number) => amount(rate, percent);
   return (
     <section>
       <h2>What today&apos;s price assumes</h2>
       <dl className="growth">
         <div className="needed">
-          <dt>Yearly {projection.what} growth needed for {dollars(quote.price)}</dt>
-          <dd>{signed(growth.needed)}</dd>
+          <dt>
+            Yearly {projection.what} growth needed {earns ? `to earn ${rate} a year` : "for a fair price"}
+          </dt>
+          <dd className={verdictTone(quote.verdict)}>{signed(growth.needed)}</dd>
         </div>
         {growth.own !== null && (
           <div>
@@ -254,8 +259,11 @@ function Assumes({ quote, projection }: {
         )}
       </dl>
       <p className="hint">
-        Over {projection.growth_years} year{projection.growth_years > 1 && "s"} from {projection.start_from}, then{" "}
-        {projection.after}, at a {percent(projection.discount)} discount rate.
+        {earns
+          ? `Buy at ${dollars(quote.price)} and you earn ${rate} a year (the Discount setting) if EPS grows this fast`
+          : `${dollars(quote.price)} is a fair price at a ${rate} discount rate if ${projection.what} grows this fast`}{" "}
+        for {projection.growth_years} year{projection.growth_years > 1 && "s"} from {projection.start_from}, then{" "}
+        {projection.after}. Faster growth {earns ? "earns you more, slower less" : "makes it cheap, slower expensive"}.
       </p>
     </section>
   );

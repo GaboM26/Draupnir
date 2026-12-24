@@ -14,6 +14,9 @@ from draupnir.models.errors import AnalysisError
 SALES = ("Total Revenue", "Net Sales", "Revenue From Contract With Customer Excluding Assessed Tax",
          "Sales Revenue Goods Net", "Sales Revenue Services Net",
          "Real Estate Revenue", "Homebuilding Revenue")                                            # IS
+NET_INCOME_COMMON = ("Net Income Loss Available To Common Stockholders Basic",)                    # IS
+PREFERRED_DIVIDENDS = ("Preferred Dividends", "Preferred Dividends Declared",
+                       "Preferred Dividends And Other Adjustments")                               # IS
 # "Profit Loss" includes minority interests; used only when no net income line is reported.
 NET_INCOME = ("Net Income", "Net Income Loss Available To Common Stockholders Basic", "Profit Loss")  # IS
 EPS = ("EPS (Diluted)", "EPS (Basic)")                                                             # IS
@@ -26,6 +29,7 @@ EQUITY = ("Total Stockholders' Equity",
 GOODWILL = ("Goodwill",)                                                                           # BS
 INTANGIBLES = ("Intangible Assets, Net",)                                                          # BS
 SHARES = ("Shares Outstanding",)                                                                   # BS
+DILUTED_SHARES = ("Weighted Average Shares (Diluted)",)                                            # IS
 
 
 class AnnualFigures:

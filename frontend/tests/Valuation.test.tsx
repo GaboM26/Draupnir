@@ -6,8 +6,8 @@ import { answers, company } from "./answers";
 import { navigation } from "./navigation";
 
 const model = {
-  name: "buffett", label: "Buffettology", params: { years: 15, discount: 0.12, exit_pe: null, growth: null },
-  blank: { exit_pe: "past P/E range", growth: "ROE x share kept" },
+  name: "buffett", label: "Buffettology", params: { years: 15, discount: 0.12, exit_pe: null, growth: null, payout: null },
+  blank: { exit_pe: "past P/E range", growth: "ROE x share kept", payout: "last fiscal year's" },
 };
 const scenario = (label: string, exit_price: number, value: number, period_return: number) =>
   ({ label, exit_price, value, period_return });

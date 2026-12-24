@@ -200,7 +200,8 @@ function Hints({ model }: { model: string }) {
         <p>
           Buffettology treats the company&apos;s equity like a bond whose interest is its return on equity: the earnings it
           keeps earn that return again, so they grow by return on equity x the share kept (held to 0-20%). You collect the
-          dividends and sell at the end of the holding period.
+          dividends and sell at the end of the holding period. The first year&apos;s earnings are what the latest balance
+          sheet&apos;s equity earns at the record&apos;s return, not last year&apos;s EPS.
         </p>
         <p>
           Years is the holding period (15 by default; 10 is the classic spreadsheet). Discount is the return you require, 12%
@@ -209,7 +210,8 @@ function Hints({ model }: { model: string }) {
         <p>
           Exit P/E left blank sells at the company&apos;s past low, median and high P/E (each fiscal year&apos;s end price /
           that year&apos;s EPS, up to ten years); type your own fair multiple to use it instead. Growth left blank is return
-          on equity x share kept; type a rate to override it. No taxes are taken off.
+          on equity x share kept; type a rate to override it. Payout left blank is the last fiscal year&apos;s dividends /
+          earnings. No taxes are taken off.
         </p>
       </details>
     );

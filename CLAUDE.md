@@ -46,14 +46,16 @@ financial summary page, `!compare` (a section) and `!summary` / `!ratios` (a fie
 current and next fiscal year, expected EPS growth (unheld) and forward P/E on next year's estimate.
 
 Buffettology (owner, 2026-12-21; the default valuation): one stock page "Valuation" with a model dropdown (`?model=buffett|dcf|pe`;
-old /dcf and /pe addresses redirect) and each model's settings behind a gear. services/valuation/buffett.py: pooled ROE (net income /
-start-of-year equity) and payout (dividends per share / EPS, else dividends paid / net income) over up to ten 10-K years; growth =
-ROE x (1 - payout), held 0-20%; EPS per share for `years` (15, owner; 10 = the classic spreadsheet), dividends at the payout, sale at
+old /dcf and /pe addresses redirect) and each model's settings behind a gear. services/valuation/buffett.py: pooled ROE (net income for common /
+start-of-year equity) over up to ten 10-K years; payout (dividends per share / EPS, else dividends paid / net income) of the last
+fiscal year, the record's after a loss or when over 100% on an EPS over 25% below year 1's (owner, 2026-12-23), or typed (`payout`); growth = ROE x (1 - payout), held 0-20%; year-1 EPS = ROE x the period
+end's equity / its diluted shares (since 2026-12-23, owner: the classic spreadsheet's way, in place of last year's EPS); EPS per share for `years` (15, owner; 10 = the classic spreadsheet), dividends at the payout, sale at
 the past low / median / high fiscal-year-end P/E (or a typed `exit_pe`); value = the price that earns `discount` (12%, owner); the
 yearly return at today's price per exit P/E (pages and bot, services/returns.py). No taxes (owner). Refused with negative starting
 equity (MO). Warned: ROE over 40% (buybacks: AAPL ~100%, NVDA, MSFT sit at the 20% cap, values 2-5x the price), payout over 100%,
-growth held, a one-off last-year EPS or a high P/E over twice the median (KO FY2017: 157). `!buffett TICKER`; in `!email`, not in
-`!summary` yet (owner). Later (offered): Burry-style owner earnings in place of net income; IV15 is this model at 15%.
+growth held, year-1 EPS over 25% from last year's, last year's payout over 20 points from the record's, or a high P/E over twice the median (KO FY2017: 157). `!buffett TICKER`; in `!email`, not in
+`!summary` yet (owner). Next (owner agreed in outline, 2026-12-23): Burry-style owner earnings in place of net income (/ equity x current equity) and growth
+that fades; IV15 is this model at 15%. A per-share dividend giving 20-30% of the dividends-paid payout is a quarter's filed as the year's (V).
 
 Beta and CAPM discount rate (since 2026-12-06, owner): beta = covariance / variance of five years of monthly
 total returns (Yahoo adjusted closes) against SPY, adjusted 2/3 raw + 1/3 (services/market.py). The ratios
@@ -242,8 +244,9 @@ else no adjustment (said on the page). The modern view and industry medians keep
 
 - **Only tag_map.csv tags are loaded.** companyfacts has no statement layout, so statements show the
   mapped lines only, and a model input reported under an unmapped tag is "not reported". Add tags there.
-- **A filing's period = the latest date it reports.** A filing whose latest-dated mapped value is not
-  its period end would be misread. Not seen yet.
+- **A filing's period = the latest date with both a balance sheet and figures over a period running to it** (since
+  2026-12-23): dividends and buybacks after the period end (JNJ, SPG, CAT) no longer move it. Matches SEC's report
+  dates on 33 companies with no filing lost, CHRD's 2017Q2 aside. When changing it, compare the filings kept too.
 - **Quarterly derivation is filing to filing.** A missing 10-Q (e.g. no Q3) leaves Q4 flows underived,
   as before; `to_quarterly` is tested on synthetic rows plus one worked companyfacts example.
 - **Cash stated only per segment is still missing** (BRK: ratios page says "cash not reported", so

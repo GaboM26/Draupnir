@@ -129,7 +129,8 @@ def valuation(model: ValuationModel, form: dict) -> dict:
     form["period"] = form["period"] or data.latest_period
     config = current_app.config
     result = model.calculate(form["ticker"], form["period"], data.financials,
-                             config["DRAUPNIR_PRICE"], params, config["DRAUPNIR_CONSENSUS"], config["DRAUPNIR_CAPM"])
+                             config["DRAUPNIR_PRICE"], params, config["DRAUPNIR_CONSENSUS"], config["DRAUPNIR_CAPM"],
+                             data.company.get("sic"))
     today = quote(form["ticker"])
     if "price" in today:
         today["verdict"] = verdict(result.intrinsic_value, today["price"])

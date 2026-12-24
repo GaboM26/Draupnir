@@ -16,6 +16,9 @@ code below):
          typical_pe  = median of pe_ratio[q]
      on the same number of years as step 1. Quarters whose average EPS is zero or less, or without
      enough consecutive quarters behind them, are skipped.
+     No sale is assumed at over `max_pe` times earnings; left blank, the industry's limit
+     (services/industry.pe_limit: software 35, banks 13):
+         sale_pe     = min(typical_pe, max_pe)
 
   3. EPS growth. Given as a parameter, or, when left blank, analysts' expected EPS growth for the
      latest period (services/valuation/base.consensus_growth: their five-year rate, else next fiscal
@@ -33,8 +36,8 @@ code below):
          eps[0] = average_eps
          eps[y] = eps[y - 1] * (1 + growth_rate)                       for y = 1 .. years
 
-  5. Price in `years` years if the stock trades at its typical P/E, discounted back to today:
-         future_value    = eps[years] * typical_pe
+  5. Price in `years` years if the stock trades at its typical P/E, or the limit, discounted back to today:
+         future_value    = eps[years] * sale_pe
          value_per_share = future_value / (1 + discount_rate) ** years
      `discount_rate` left blank is the CAPM cost of equity as of the period end, as in the DCF
      (services/valuation/base.capm_discount); 9% when there are not enough prices.
@@ -57,7 +60,7 @@ from draupnir.services.eps import QUARTERS_PER_YEAR, annual_eps, average, measur
 from draupnir.services.growth import held
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
 from draupnir.services.valuation.base import (EQUITY_RISK_PREMIUM, ValuationModel, capm_discount, consensus_growth, dollars, growth_step,
-                                             past_eps_growth, whole_years)
+                                             limited_from, past_eps_growth, sale_pe_limit, whole_years)
 from draupnir.utils.helpers import cents, parse_data_date
 
 AVERAGE_YEARS = 3               # Graham's average earnings
@@ -68,11 +71,12 @@ FALLBACK_GROWTH = 0.09
 class PeModel(ValuationModel):
     name = "pe"
     label = "Price / Earnings"
-    blank = {"growth": "analysts' consensus", "discount": "CAPM"}
+    blank = {"max_pe": "industry's", "growth": "analysts' consensus", "discount": "CAPM"}
 
     def default_params(self) -> dict[str, float | None]:
         return {
             "years": 5,         # projection horizon
+            "max_pe": None,     # highest P/E to sell at; None = the industry's
             "growth": None,     # annual EPS growth; None = analysts' consensus, else history (step 3)
             "discount": None,   # required annual return; None = CAPM cost of equity, else 9%
             "premium": EQUITY_RISK_PREMIUM,  # equity risk premium for CAPM
@@ -87,10 +91,12 @@ class PeModel(ValuationModel):
         params: Mapping[str, float | None],
         consensus: ConsensusLookup | None = None,
         capm: CapmLookup | None = None,
+        sic: int | None = None,
     ) -> ValuationResult:
         years = whole_years(params, "years")
         if years < 1:
             raise AnalysisError("Project at least one year.")
+        max_pe, max_pe_step = sale_pe_limit(params, sic)
 
         quarters, found_period, end = read_eps_history(financials, fiscal_period)
         price_date = parse_data_date(end)
@@ -128,6 +134,11 @@ class PeModel(ValuationModel):
             raise AnalysisError(f"No quarter in the five years to {found_period} has positive average EPS; no P/E history.")
         typical_pe = cents(median(pe_ratios))
         steps.append(Step("Median P/E", typical_pe, f"median of {len(pe_ratios)} quarters"))
+        steps.append(max_pe_step)
+        sale_pe, limited = min(typical_pe, max_pe), limited_from(typical_pe, max_pe)
+        if limited:
+            warnings.append(f"The median past P/E is {typical_pe}; the sale is limited to {max_pe} times earnings "
+                            f"({max_pe_step.formula}). Type a max P/E to use your own.")
 
         # Step 3: growth rate.
         if params["growth"] is None:
@@ -152,11 +163,11 @@ class PeModel(ValuationModel):
             eps = cents(previous_eps * (1 + growth_rate))
             steps.append(Step(f"EPS, year {year}", eps, f"{previous_eps} * (1 + {growth_rate})"))
 
-        # Step 5: future price at the median P/E, discounted to today.
-        future_value = cents(eps * typical_pe)
+        # Step 5: future price at the median P/E (or the limit), discounted to today.
+        future_value = cents(eps * sale_pe)
         value_per_share = cents(future_value / (1 + discount_rate) ** years)
         steps.extend(discount_steps)
-        steps.append(Step(f"Value in {years} years", future_value, f"{eps} (EPS) * {typical_pe} (median P/E)"))
+        steps.append(Step(f"Value in {years} years", future_value, f"{eps} (EPS) * {sale_pe} (median P/E{limited})"))
         steps.append(Step("Present value", value_per_share, f"{future_value} / (1 + {discount_rate})^{years}"))
 
         # What a price assumes: the growth in step 4 at which step 5's value equals it.
@@ -165,8 +176,8 @@ class PeModel(ValuationModel):
         if span > 1 and last_year:
             start_from += f" ({dollars(last_year[0])} over the last four quarters)"
         projection = Projection(
-            "EPS", average_eps, start_from, years, years, discount_rate, 0.0, typical_pe,
-            f"a sale at {typical_pe} times earnings", past_eps_growth=past_eps_growth(financials, end))
+            "EPS", average_eps, start_from, years, years, discount_rate, 0.0, sale_pe,
+            f"a sale at {sale_pe} times earnings", past_eps_growth=past_eps_growth(financials, end))
         return ValuationResult(self.name, ticker, found_period, price_date, current_price, value_per_share, tuple(steps),
                                tuple(warnings), projection=projection)
 

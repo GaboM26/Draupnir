@@ -31,7 +31,7 @@ FINANCIALS = pd.DataFrame([
 def test_worked_example():
     calls = []
     result = MODELS["pe"].calculate(
-        "abc", "2010Q4", FINANCIALS, lambda t, d: calls.append(d) or 20.0, {"years": 2, "growth": 0.1, "discount": 0.1}
+        "abc", "2010Q4", FINANCIALS, lambda t, d: calls.append(d) or 20.0, {"years": 2, "max_pe": None, "growth": 0.1, "discount": 0.1}
     )
     steps = {s.label: s.value for s in result.steps}
     assert steps["Average EPS, last year (year 0)"] == 3.0  # 1.5 + 1.0 + 0.0 + 0.5; only one full year loaded
@@ -48,7 +48,7 @@ def test_worked_example():
 
 
 def test_loss_quarters_have_no_pe():
-    params = {"years": 1, "growth": 0, "discount": 0}
+    params = {"years": 1, "max_pe": None, "growth": 0, "discount": 0}
     q3_loss = FINANCIALS.assign(value=FINANCIALS["value"].where(FINANCIALS["data_date"] != "20100930", -1.5))
     result = MODELS["pe"].calculate("abc", "2010Q4", q3_loss, lambda t, d: 10.0, params)
     assert _pe_quarters(result) == ["2010Q4", "2010Q2"]   # EPS for the year to 2010Q3 (-0.25) is a loss
@@ -63,7 +63,7 @@ def _pe_quarters(result):
 
 def test_no_eps():
     with pytest.raises(AnalysisError, match="EPS"):
-        MODELS["pe"].calculate("abc", "2010Q2", FINANCIALS.iloc[[4]], lambda t, d: 1.0, {"years": 1, "growth": 0, "discount": 0})
+        MODELS["pe"].calculate("abc", "2010Q2", FINANCIALS.iloc[[4]], lambda t, d: 1.0, {"years": 1, "max_pe": None, "growth": 0, "discount": 0})
 
 
 def _years_of_quarters(first_year, last_year, eps_by_year):
@@ -90,7 +90,7 @@ def test_three_year_average_and_growth_from_history():
 
 
 def test_growth_from_history_is_held_to_limits_and_falls_back():
-    params = {"years": 1, "growth": None, "discount": 0.1}
+    params = {"years": 1, "max_pe": None, "growth": None, "discount": 0.1}
     tenfold = {y: (1.0 if y <= 2013 else 10.0) for y in range(2011, 2021)}
     steps = {s.label: s for s in MODELS["pe"].calculate(
         "abc", "2020Q4", _years_of_quarters(2011, 2020, tenfold), lambda t, d: 40.0, params).steps}
@@ -105,7 +105,7 @@ def test_growth_from_history_is_held_to_limits_and_falls_back():
 def test_one_loss_year_is_averaged_out():
     eps = {2018: 3.0, 2019: 3.0, 2020: -1.0}
     result = MODELS["pe"].calculate("abc", "2020Q4", _years_of_quarters(2018, 2020, eps), lambda t, d: 30.0,
-                                    {"years": 1, "growth": 0.0, "discount": 0.0})
+                                    {"years": 1, "max_pe": None, "growth": 0.0, "discount": 0.0})
     steps = {s.label: s.value for s in result.steps}
     assert steps["Average EPS, last 3 years (year 0)"] == 1.67              # (-1 + 3 + 3) / 3
     assert result.intrinsic_value == round(steps["Median P/E"] * 1.67, 2)   # positive despite the loss year
@@ -116,7 +116,7 @@ def test_growth_defaults_to_analysts_consensus_for_the_latest_period():
 
     eps = {y: 1.0 for y in range(2011, 2021)}
     rows = _years_of_quarters(2011, 2020, eps)
-    params = {"years": 1, "growth": None, "discount": 0.0}
+    params = {"years": 1, "max_pe": None, "growth": None, "discount": 0.0}
     consensus = lambda ticker: EpsConsensus(last_year_eps=4.0, next_year_eps=4.84, analysts=12)
 
     steps = {s.label: s for s in MODELS["pe"].calculate("abc", "2020Q4", rows, lambda t, d: 40.0, params, consensus).steps}
@@ -144,7 +144,7 @@ def test_blank_discount_is_the_capm_cost_of_equity():
     capm = CapmInputs(Beta(1.3, 1.2, 60, date(2005, 12, 31), date(2010, 12, 31), "SPY"), 0.04, date(2010, 12, 31))
     days = []
     result = MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 20.0,
-                                    {"years": 2, "growth": 0.1, "discount": None, "premium": 0.05},
+                                    {"years": 2, "max_pe": None, "growth": 0.1, "discount": None, "premium": 0.05},
                                     capm=lambda t, day: days.append(day) or capm)
     steps = {s.label: s for s in result.steps}
     assert days == [date(2010, 12, 31)]                     # as of the period end
@@ -158,9 +158,9 @@ def test_blank_discount_is_the_capm_cost_of_equity():
 
 def test_warning_when_cost_of_equity_is_assumed():
     result = MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 20.0,
-                                    {"years": 2, "growth": 0.1, "discount": None, "premium": 0.05})
+                                    {"years": 2, "max_pe": None, "growth": 0.1, "discount": None, "premium": 0.05})
     assert result.warnings == ("Cost of equity assumed at 9%, not measured from the market: no market prices on this server.",)
-    given = MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 20.0, {"years": 2, "growth": 0.1, "discount": 0.1})
+    given = MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 20.0, {"years": 2, "max_pe": None, "growth": 0.1, "discount": 0.1})
     assert given.warnings == ()
 
 
@@ -173,10 +173,24 @@ def test_one_off_charge_does_not_move_a_growth_window():
     assert growth == 0.1041 and how.startswith("(2.0 / 1.0)^(1/7) - 1 (median 10-K EPS")
 
 
+def test_the_sale_is_at_no_more_than_the_industrys_limit():
+    def value(sic=None, **given):
+        return MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 100.0,      # median P/E 44.44
+                                      {"years": 2, "max_pe": None, "growth": 0.1, "discount": 0.1, **given}, sic=sic)
+    software = value(7372)
+    assert software.intrinsic_value == 105.0 and software.projection.exit_multiple == 35    # 3.63 x 35 / 1.21
+    assert any("median past P/E is 44.44; the sale is limited to 35" in w and "SEC code 7372" in w for w in software.warnings)
+    assert value().projection.exit_multiple == 25                                           # no code: the default
+    unlimited = value(7372, max_pe=60)
+    assert unlimited.projection.exit_multiple == 44.44 and not any("limited" in w for w in unlimited.warnings)
+    with pytest.raises(AnalysisError, match="max_pe must be positive"):
+        value(max_pe=0)
+
+
 def test_growth_needed_is_the_growth_that_gives_the_price():
     def value(growth):
         return MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 20.0,
-                                      {"years": 2, "growth": growth, "discount": 0.1})
+                                      {"years": 2, "max_pe": None, "growth": growth, "discount": 0.1})
     result = value(0.1)
     assert growth_needed(result.intrinsic_value, result.projection) == pytest.approx(0.1, abs=3e-3)    # cents rounding
     assert value(growth_needed(40.0, result.projection)).intrinsic_value == pytest.approx(40.0, abs=0.1)

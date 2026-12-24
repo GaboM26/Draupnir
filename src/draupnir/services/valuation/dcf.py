@@ -162,6 +162,7 @@ class DcfModel(ValuationModel):
         params: Mapping[str, float | None],
         consensus: ConsensusLookup | None = None,
         capm: CapmLookup | None = None,
+        sic: int | None = None,
     ) -> ValuationResult:
         years = whole_years(params, "years")
         growth_decline = params["decline"]

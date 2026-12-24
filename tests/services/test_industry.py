@@ -41,3 +41,25 @@ def test_classification_from_sec_submissions():
     assert (found.sector, found.industry) == ("Information Technology", "ELECTRONIC COMPUTERS")
     assert industry.classification({"cik": "1", "sic": "", "sicDescription": ""}) == type(found)(None, None)
     assert industry.classification({"cik": "1403161", "sic": "7389"}).sector == "Financials"     # Visa, by CIK
+
+
+@pytest.mark.parametrize(("sic", "limit", "name"), [
+    (7372, 35, "Software (System & Application)"),      # MSFT, PLTR
+    (6021, 14, "Bank (Money Center)"),                  # the specific row, before the banks' own
+    (6022, 13, "Banks (Regional)"),
+    (3711, 25, "Auto & Truck"),                         # the source's 120 is Tesla's
+    (9995, industry.DEFAULT_MAX_PE, None),
+    (None, industry.DEFAULT_MAX_PE, None),
+])
+def test_pe_limit(sic, limit, name):
+    assert industry.pe_limit(sic) == (limit, name)
+
+
+def test_every_pe_limit_row_is_usable():
+    rows = industry._pe_limits()
+    reached = {next(i for i, (low, high, *_) in enumerate(rows) if low <= sic <= high)
+               for sic in range(100, 9000) if any(low <= sic <= high for low, high, *_ in rows)}
+    assert reached == set(range(len(rows)))             # no row hidden behind an earlier, wider one
+    assert all(limit > 0 for *_, limit in rows)
+    covered = {sic for low, high, _ in industry._RANGES for sic in (low, high)}
+    assert not [sic for sic in covered if industry.pe_limit(sic)[1] is None and sic not in (800, 899, 900, 999)]

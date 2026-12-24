@@ -118,7 +118,7 @@ def _valuation(model: ValuationModel, sources: Sources, args: list[str]) -> tupl
     params = model.parse_params(given)
     data = _company(sources, ticker)
     result = model.calculate(ticker, period or data.latest_period, data.financials, sources.price, params,
-                             sources.consensus, sources.capm)
+                             sources.consensus, sources.capm, data.company.get("sic"))
     return result, data.company
 
 

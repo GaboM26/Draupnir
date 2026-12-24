@@ -39,8 +39,9 @@ dividends along the way and sells at a past P/E at the end. The method, step by 
 
   6. The sale at the end: eps[years] x a P/E. Past P/Es are each fiscal year's end price / that year's EPS over the
      last ten years, whatever their equity (loss years skipped); the low, median and high are three scenarios, none
-     over 25 (by then growth has slowed; a high past P/E paid for growth that is behind it). Scenarios the limit makes
-     the same are shown once. A typed `exit_pe` (your fair multiple) is the only scenario instead, and has no limit.
+     over `max_pe`, left blank the industry's limit (services/industry.pe_limit: software 35, banks 13; by then growth
+     has slowed, and a high past P/E paid for growth that is behind it). Scenarios the limit makes the same are shown
+     once. A typed `exit_pe` (your fair multiple) is the only scenario instead, and has no limit.
          exit_price = eps[years] x pe
 
   7. The most to pay for the required return `discount` (default 12% a year): dividends and sale discounted back,
@@ -73,8 +74,8 @@ from draupnir.services.figures import (DILUTED_SHARES, DIVIDENDS_PAID, DIVIDENDS
 from draupnir.services.growth import held
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
 from draupnir.services.returns import present_value, return_with_sale
-from draupnir.services.valuation.base import (DISCOUNT_LABEL, ValuationModel, dollars, growth_step, past_eps_growth,
-                                             millions as _m, whole_years)
+from draupnir.services.valuation.base import (DISCOUNT_LABEL, ValuationModel, dollars, growth_step, limited_from,
+                                             millions as _m, past_eps_growth, sale_pe_limit, whole_years)
 from draupnir.utils.helpers import cents, parse_data_date
 
 HISTORY_YEARS = 10          # fiscal years looked back on, the last included
@@ -90,19 +91,19 @@ COMMON_OFF_EPS = 0.10       # net income for common this far from diluted EPS x 
 SHARES_OFF_COVER = 0.25     # diluted shares this far from the shares outstanding count another share class
 PE_OFF_MEDIAN = 2           # a past P/E over twice the median: that year's earnings were a one-off (warned)
 REQUIRED_RETURN = 0.12
-MAX_EXIT_PE = 25            # the sale is at no higher past P/E (owner, 2026-12-24)
 
 
 class BuffettModel(ValuationModel):
     name = "buffett"
     label = "Buffettology"
-    blank = {"exit_pe": "past P/E range", "growth": "ROE x share kept", "payout": "last fiscal year's"}
+    blank = {"exit_pe": "past P/E range", "max_pe": "industry's", "growth": "ROE x share kept", "payout": "last fiscal year's"}
 
     def default_params(self) -> dict[str, float | None]:
         return {
             "years": 15,                    # holding period
             "discount": REQUIRED_RETURN,    # required annual return
             "exit_pe": None,                # P/E at the sale; None = the past low / median / high
+            "max_pe": None,                 # highest past P/E to sell at; None = the industry's
             "growth": None,                 # annual EPS growth; None = ROE x (1 - payout)
             "growth_years": 5,              # growth holds through this year, then slides to final_growth
             "final_growth": 0.04,           # growth in the last year
@@ -118,6 +119,7 @@ class BuffettModel(ValuationModel):
         params: Mapping[str, float | None],
         consensus: ConsensusLookup | None = None,
         capm: CapmLookup | None = None,
+        sic: int | None = None,
     ) -> ValuationResult:
         years = whole_years(params, "years")
         if years < 1:
@@ -138,6 +140,7 @@ class BuffettModel(ValuationModel):
         exit_pe = params["exit_pe"]
         if exit_pe is not None and exit_pe <= 0:
             raise AnalysisError(f"exit_pe must be positive, got {exit_pe}.")
+        max_pe, max_pe_step = sale_pe_limit(params, sic)
 
         year, quarter = split_fiscal_period(fiscal_period)
         end = period_end(financials, year, quarter)
@@ -281,17 +284,18 @@ class BuffettModel(ValuationModel):
                                     "Type an exit P/E (your fair multiple).")
             if len(past) < FEW_PE_YEARS:
                 warnings.append(f"Only {len(past)} past P/E{'s' if len(past) > 1 else ''}: a thin range for the sale.")
+            steps.append(max_pe_step)
             typical = cents(median(past))
-            headline_pe = min(typical, MAX_EXIT_PE)
-            multiples = [("Median past P/E", headline_pe, _limited(typical))]
-            if min(past) < MAX_EXIT_PE:
+            headline_pe = min(typical, max_pe)
+            multiples = [("Median past P/E", headline_pe, limited_from(typical, max_pe))]
+            if min(past) < max_pe:
                 multiples.insert(0, ("Low past P/E", min(past), ""))
-            if typical < MAX_EXIT_PE:
-                multiples.append(("High past P/E", min(max(past), MAX_EXIT_PE), _limited(max(past))))
+            if typical < max_pe:
+                multiples.append(("High past P/E", min(max(past), max_pe), limited_from(max(past), max_pe)))
             else:
-                warnings.append(f"The median past P/E is {typical}; the sale is limited to {MAX_EXIT_PE} times earnings, as "
-                                "growth has slowed by then. Type an exit P/E to use your own.")
-            if min(max(past), MAX_EXIT_PE) > PE_OFF_MEDIAN * typical:
+                warnings.append(f"The median past P/E is {typical}; the sale is limited to {max_pe} times earnings "
+                                f"({max_pe_step.formula}), as growth has slowed by then. Type a max P/E or an exit P/E to use your own.")
+            if min(max(past), max_pe) > PE_OFF_MEDIAN * typical:
                 warnings.append(f"The high past P/E ({max(past)}) is over {PE_OFF_MEDIAN} times the median: that year's "
                                 "earnings were likely a one-off low, so read the high scenario with care.")
         scenarios = []
@@ -319,10 +323,6 @@ def _growth_by_year(growth: float, final: float, flat_years: int, years: int) ->
         return [growth] * (years - 1)
     return [growth if y <= flat_years else round(growth - (growth - final) * (y - flat_years) / (years - flat_years), 4)
             for y in range(2, years + 1)]
-
-
-def _limited(pe: float) -> str:
-    return f", limited from {pe}" if pe > MAX_EXIT_PE else ""
 
 
 def _usd(amount: float) -> str:

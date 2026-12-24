@@ -198,6 +198,15 @@ function Valued({ model }: { model: ValuationModel }) {
   );
 }
 
+function MaxPe() {
+  return (
+    <>
+      Max P/E left blank is the limit for the company&apos;s industry (software 35, large banks 14, soft drinks 26), from US
+      market figures of January 2026 held to 10-35, or 25 where there is none; type your own to replace it.
+    </>
+  );
+}
+
 function Hints({ model }: { model: string }) {
   if (model === "buffett") {
     return (
@@ -217,7 +226,7 @@ function Hints({ model }: { model: string }) {
         </p>
         <p>
           Exit P/E left blank sells at the company&apos;s past low, median and high P/E (each fiscal year&apos;s end price /
-          that year&apos;s EPS, up to ten years), at most 25; type your own fair multiple to use it instead. Growth left blank is return
+          that year&apos;s EPS, up to ten years), none over Max P/E; type your own fair multiple to use it instead. <MaxPe /> Growth left blank is return
           on equity x share kept; type a rate to override it. Payout left blank is the last fiscal year&apos;s dividends /
           earnings. No taxes are taken off.
         </p>
@@ -234,6 +243,11 @@ function Hints({ model }: { model: string }) {
         latest period; for a past period, or a company analysts do not cover, it comes from the company&apos;s own history
         (P/E) or is 9% (DCF). It is the only forward-looking input.
       </p>
+      {!dcf && (
+        <p>
+          The sale is at the company&apos;s median P/E of the last five years, but not over Max P/E. <MaxPe />
+        </p>
+      )}
       <p>
         Discount left blank is the CAPM cost of equity at the period end: the 10-year Treasury yield + beta (five years of
         monthly returns against the S&amp;P 500, adjusted toward 1) x the equity risk premium (5% by default, Kroll&apos;s

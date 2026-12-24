@@ -41,8 +41,9 @@ def _price(day: date) -> float:
     return 2.0 * (10 + day.year - 2016)
 
 
-def _value(financials, period="2025Q4", price=lambda t, d: _price(d), **params):
-    return MODEL.calculate("abc", period, financials, price, MODEL.parse_params({k: str(v) for k, v in params.items()}))
+def _value(financials, period="2025Q4", price=lambda t, d: _price(d), sic=None, **params):
+    return MODEL.calculate("abc", period, financials, price, MODEL.parse_params({k: str(v) for k, v in params.items()}),
+                           sic=sic)
 
 
 def _steps(result):
@@ -330,7 +331,7 @@ def test_a_one_off_year_s_pe_is_warned():
     assert any("high past P/E (75.86) is over 2 times the median" in w for w in both.warnings)
 
 
-def test_the_sale_is_at_no_more_than_25_times_earnings():
+def test_the_sale_is_at_no_more_than_the_default_limit_without_an_industry():
     result = _value(_company(), price=lambda t, d: _price(d) + 26, years=2, discount=0.1)     # P/E 23..32
     assert [s.label for s in result.scenarios] == ["Low past P/E (23.0)", "Median past P/E (25, limited from 27.5)"]
     assert result.scenarios[1].exit_price == 60.5 and result.intrinsic_value == 52.0         # 2.42 x 25; 2 + 60.5 / 1.21
@@ -338,6 +339,21 @@ def test_the_sale_is_at_no_more_than_25_times_earnings():
     all_high = _value(_company(), price=lambda t, d: 100.0, years=2)                         # NVDA: one scenario left
     assert [s.label for s in all_high.scenarios] == ["Median past P/E (25, limited from 50.0)"]
     assert _value(_company(), years=2, exit_pe=40).scenarios[0].label == "Your exit P/E (40.0)"    # typed: no limit
+
+
+def test_the_sale_is_at_no_more_than_the_industrys_limit():
+    def high(sic, **given):
+        return _value(_company(), price=lambda t, d: 100.0, years=2, discount=0.1, sic=sic, **given)    # past P/Es 50
+    bank, chips = high(6021), high(3674)
+    assert bank.scenarios[0].label == "Median past P/E (14, limited from 50.0)"
+    assert chips.projection.exit_multiple == 35 and chips.intrinsic_value > bank.intrinsic_value
+    assert _steps(bank)["Highest P/E for the sale"].formula == "the limit for Bank (Money Center), SEC code 6021"
+    assert any("limited to 14 times earnings (the limit for Bank (Money Center)" in w for w in bank.warnings)
+    typed = high(6021, max_pe=30.5)
+    assert typed.scenarios[0].label == "Median past P/E (30.5, limited from 50.0)"
+    assert high(6021, max_pe=60).scenarios[1].label == "Median past P/E (50.0)"
+    with pytest.raises(AnalysisError, match="max_pe must be positive"):
+        high(6021, max_pe=-1)
 
 
 def test_growth_slides_to_the_final_rate():

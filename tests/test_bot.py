@@ -77,7 +77,7 @@ def test_buffett_card_shows_each_exit_pe_and_the_return_today():
 def test_help_lists_commands():
     reply = text(respond(sources(), "!help"))
     assert all(name in reply for name in ("!buffett", "!dcf", "!pe", "!graham", "!summary", "!ratios"))
-    assert "`exit_pe=past P/E range` `growth=ROE x share kept` `growth_years=5` `final_growth=0.04` `payout=last fiscal year's`" in reply
+    assert "`exit_pe=past P/E range` `max_pe=industry's` `growth=ROE x share kept` `growth_years=5` `final_growth=0.04` `payout=last fiscal year's`" in reply
 
 
 def test_ratios_show_values_and_why_others_are_missing():

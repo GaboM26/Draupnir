@@ -55,7 +55,7 @@ the past low / median / high fiscal-year-end P/E, none over 25 (owner, 2026-12-2
 yearly return at today's price per exit P/E (pages and bot, services/returns.py). No taxes (owner). The record starts after the last
 year with negative starting equity (warned; under 3 years also: SIRI has FY2025 only), refused when that is the last year (MO). With ROE over 40%, a year-1 EPS over twice
 last year's is not used: it starts at last year's (HD, whose equity was barely above zero; its growth still sits at the cap). Warned: ROE over 40% (AAPL ~100% on buybacks, NVDA ~110% on a profit surge; both start at the 20% cap), payout over 100%,
-growth held, year-1 EPS over 25% from last year's, last year's payout over 20 points from the record's, or a high P/E over twice the median (INTC: 119.5; judged after the limit of 25). `!buffett TICKER`; in `!email`, not in
+growth held, year-1 EPS over 25% from last year's, last year's payout over 20 points from the record's, or a high P/E over twice the median (judged after the limit of 25). `!buffett TICKER`; in `!email`, not in
 `!summary` yet (owner). Next (owner agreed in outline, 2026-12-23): Burry-style owner earnings in place of net income (/ equity x current equity); IV15 is this model at 15%. A per-share dividend giving 20-30% of the dividends-paid payout is a quarter's filed as the year's (V).
 
 What today's price assumes (owner, 2026-12-24; all three models, pages and cards): the steady yearly growth over the model's horizon at which

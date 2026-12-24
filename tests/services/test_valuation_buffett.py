@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from draupnir.models.errors import AnalysisError
-from draupnir.services.returns import annual_return, growth_needed, present_value, price_assumes
+from draupnir.services.returns import annual_return, growth_needed, present_value, price_assumes, projected_value
 from draupnir.services.valuation import MODELS
 
 M = 1_000_000
@@ -326,7 +326,7 @@ def test_a_one_off_year_s_pe_is_warned():
     low = _value(_company(eps=4.0, overrides={(2017, "EPS (Diluted)"): 1.0}), years=2)     # P/Es 5 to 9.5, and 22
     assert low.scenarios[2].label == "High past P/E (22.0)"
     assert any("high past P/E (22.0) is over 2 times the median" in w for w in low.warnings)
-    both = _value(_company(eps=4.0, overrides={(2017, "EPS (Diluted)"): 0.29}), years=2)   # INTC: 25 is still high
+    both = _value(_company(eps=4.0, overrides={(2017, "EPS (Diluted)"): 0.29}), years=2)   # 25 is still high
     assert any("high past P/E (75.86) is over 2 times the median" in w for w in both.warnings)
 
 
@@ -374,6 +374,10 @@ def test_the_growth_a_price_assumes_agrees_with_the_verdict():
     assert growth_needed(value * 0.97, p) < own < growth_needed(value * 1.03, p)
     text = price_assumes(value * 1.03, value, p)
     assert "from $4.40 in year 1, against $4.00 in FY2025" in text and f"steady growth of {own:.2%}" in text
+    loss = _value(_company(overrides={(2025, "EPS (Diluted)"): -2.06}))
+    assert "against -$2.06 in FY2025" in loss.projection.start_from
+    flat = _value(_company(), growth=0.0)
+    assert "steady growth of 0.00%" in price_assumes(30.0, projected_value(flat.projection, -1e-6), flat.projection)
     assert "could shrink" in price_assumes(20.0, value, p)
     assert price_assumes(0.5, value, p).startswith("Even with EPS shrinking 50% every year")
     assert price_assumes(1e9, value, p).startswith("Even with EPS doubling every year")

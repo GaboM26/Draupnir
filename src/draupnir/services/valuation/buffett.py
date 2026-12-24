@@ -73,7 +73,8 @@ from draupnir.services.figures import (DILUTED_SHARES, DIVIDENDS_PAID, DIVIDENDS
 from draupnir.services.growth import held
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
 from draupnir.services.returns import present_value, return_with_sale
-from draupnir.services.valuation.base import DISCOUNT_LABEL, ValuationModel, growth_step, past_eps_growth, millions as _m, whole_years
+from draupnir.services.valuation.base import (DISCOUNT_LABEL, ValuationModel, dollars, growth_step, past_eps_growth,
+                                             millions as _m, whole_years)
 from draupnir.utils.helpers import cents, parse_data_date
 
 HISTORY_YEARS = 10          # fiscal years looked back on, the last included
@@ -304,7 +305,7 @@ class BuffettModel(ValuationModel):
             steps.append(Step(f"Value at {at}", value,
                               f"{dividends_value} + {exit_price} / (1 + {discount})^{years}"))
         headline = scenarios[[pe for _, pe, _ in multiples].index(headline_pe)]
-        actual = f", against ${eps[t]:,.2f} in FY{t}" if t in eps and cents(eps[t]) != start else ""
+        actual = f", against {dollars(eps[t])} in FY{t}" if t in eps and cents(eps[t]) != start else ""
         projection = None if years == 1 else Projection(
             "EPS", start, f"${start:,.2f} in year 1{actual}", years, years - 1, discount, payout, headline_pe,
             f"a sale at {headline_pe} times earnings", past_eps_growth=past_eps_growth(financials, end))

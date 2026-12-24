@@ -56,7 +56,7 @@ from draupnir.models.valuation import Projection, Step, ValuationResult
 from draupnir.services.eps import QUARTERS_PER_YEAR, annual_eps, average, measured_growth, read_eps_history
 from draupnir.services.growth import held
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
-from draupnir.services.valuation.base import (EQUITY_RISK_PREMIUM, ValuationModel, capm_discount, consensus_growth, growth_step,
+from draupnir.services.valuation.base import (EQUITY_RISK_PREMIUM, ValuationModel, capm_discount, consensus_growth, dollars, growth_step,
                                              past_eps_growth, whole_years)
 from draupnir.utils.helpers import cents, parse_data_date
 
@@ -163,7 +163,7 @@ class PeModel(ValuationModel):
         last_year = annual_eps(quarters, 0, 1)
         start_from = f"${average_eps:,.2f}, the average of the {_years(span)}" if span > 1 else f"${average_eps:,.2f} over the last year"
         if span > 1 and last_year:
-            start_from += f" (${last_year[0]:,.2f} over the last four quarters)"
+            start_from += f" ({dollars(last_year[0])} over the last four quarters)"
         projection = Projection(
             "EPS", average_eps, start_from, years, years, discount_rate, 0.0, typical_pe,
             f"a sale at {typical_pe} times earnings", past_eps_growth=past_eps_growth(financials, end))

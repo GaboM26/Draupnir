@@ -160,6 +160,11 @@ def growth_step(rate: float, how: str) -> Step:
     return Step(GROWTH_LABEL, rate, how, PERCENT)
 
 
+def dollars(amount: float) -> str:
+    """A per-share amount in a sentence: "$4.06", "-$2.06"."""
+    return f"{'-' if amount < 0 else ''}${abs(amount):,.2f}"
+
+
 def millions(amount: float) -> str:
     """Company-level amount for a step formula, in millions: 26195000000 -> '26,195.0'."""
     return f"{amount / 1_000_000:,.1f}"

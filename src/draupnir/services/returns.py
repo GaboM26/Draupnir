@@ -63,7 +63,7 @@ def growth_needed(price: float, projection: Projection | None) -> float | None:
             low = middle
         else:
             high = middle
-    return round((low + high) / 2, 4)
+    return round((low + high) / 2, 4) + 0.0     # never -0.0, which prints as "-0.00%"
 
 
 def price_assumes(price: float, value: float, projection: Projection | None) -> str | None:

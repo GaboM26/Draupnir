@@ -48,9 +48,9 @@ def test_classification_from_sec_submissions():
     (6021, 14, "Bank (Money Center)"),                  # the specific row, before the banks' own
     (6022, 13, "Banks (Regional)"),
     (3711, 25, "Auto & Truck"),                         # the source's 120 is Tesla's
-    (4700, 25, "Hotel/Gaming"),                         # BKNG, EXPE: not freight
-    (4400, 25, "Hotel/Gaming"),                         # RCL, CCL
-    (2670, 20, "Household Products"),                   # KMB
+    (4700, 25, "Travel and Freight Services"),          # BKNG, EXPE; XPO
+    (4400, 25, "Cruise and Shipping Lines"),            # RCL, CCL; KEX
+    (2670, 20, "Household and Paper Products"),         # KMB; AVY
     (3826, 30, "Healthcare Products"),
     (9995, industry.DEFAULT_MAX_PE, None),
     (None, industry.DEFAULT_MAX_PE, None),

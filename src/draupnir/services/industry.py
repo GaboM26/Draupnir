@@ -18,8 +18,9 @@ industry's market value / the net income of its profitable companies (Aswath Dam
 2026); `max_pe`, the one used, is that figure rounded and held to 10-35: a sale years away should rest neither on today's
 dearest industries (semiconductors: 49) nor on a depressed one (cable: 5). Choice: DEFAULT_MAX_PE where the source has no
 figure, and for car makers, whose 120 is mostly Tesla's own. Where a code's best-known companies are in another business
-than its group, their business wins: 4700 (Booking, Expedia) and 4400 (cruise lines) are travel, 2670 (Kimberly-Clark)
-household products, 3826 (laboratory instruments) health care.
+than its group, their business sets the limit: 4700 (Booking, Expedia) and 4400 (cruise lines) take Hotel/Gaming's, 2670
+(Kimberly-Clark) Household Products', 3826 (laboratory instruments) Healthcare Products'. The first three are named for
+all they hold, since freight companies (XPO), cargo ships and label makers share those codes.
 """
 
 import csv

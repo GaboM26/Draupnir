@@ -88,7 +88,7 @@ QUARTERS_PER_YEAR = 4
 MAX_YEAR_SPAN_DAYS = 300   # first to last end date of four consecutive quarters is ~273 days
 
 # --- Which statement lines feed the model -------------------------------------------------------
-# Lines are matched by display name: our curated name from services/tag_map.csv when there is one,
+# Lines are matched by display name: our curated name from data/tag_map.csv when there is one,
 # otherwise the SEC tag split into words. Where several names are listed, the first row found wins.
 
 CASH = "Cash And Cash Equivalents"                                  # balance sheet

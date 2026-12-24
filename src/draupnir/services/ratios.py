@@ -71,7 +71,7 @@ from draupnir.services.eps import annual_eps, average, measured_growth, read_eps
 from draupnir.services.figures import period_end, total_debt
 from draupnir.utils.helpers import parse_data_date
 
-# --- Which statement lines are used (display names, services/tag_map.csv); first found wins -------
+# --- Which statement lines are used (display names, data/tag_map.csv); first found wins -------
 REVENUE = figures.SALES                                                                  # IS
 GROSS_PROFIT = ("Gross Profit",)                                                        # IS
 OPERATING_INCOME = ("Operating Income",)                                                # IS

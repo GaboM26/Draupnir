@@ -9,7 +9,7 @@ from draupnir.models.errors import AnalysisError
 from draupnir.utils.helpers import parse_data_date
 
 # --- Which statement lines are used ---------------------------------------------------------------
-# By display name (services/tag_map.csv, else the SEC tag split into words). For each year the first
+# By display name (data/tag_map.csv, else the SEC tag split into words). For each year the first
 # name in a list that has a value is used.
 
 SALES = ("Total Revenue", "Net Sales", "Revenue From Contract With Customer Excluding Assessed Tax",

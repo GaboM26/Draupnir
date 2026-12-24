@@ -59,7 +59,7 @@ growth held, year-1 EPS over 25% from last year's, last year's payout over 20 po
 `!summary` yet (owner). Next (owner agreed in outline, 2026-12-23): Burry-style owner earnings in place of net income (/ equity x current equity); IV15 is this model at 15%. A per-share dividend giving 20-30% of the dividends-paid payout is a quarter's filed as the year's (V).
 
 Highest sale P/E (owner, 2026-12-24: a flat 25 is "extremely simplistic"; Buffettology and P/E): `max_pe`, blank = the industry's from
-services/industry_pe.csv (SIC ranges, first match wins; edit `max_pe` there; industry.pe_limit). Its figures: Damodaran's January 2026 market value /
+data/industry_pe.csv (SIC ranges, first match wins; edit `max_pe` there; industry.pe_limit). Its figures: Damodaran's January 2026 market value /
 net income of profitable companies, held to 10-35; 25 where there is none and for car makers (Tesla distorts theirs). Update it yearly. Past periods use the same table.
 
 What today's price assumes (owner, 2026-12-24; all three models, pages and cards): the steady yearly growth over the model's horizon at which
@@ -285,6 +285,9 @@ its wider list, which can still pick the non-cash line (CAPEX-TAGS: LNT, WEC, VN
 ```
 pyproject.toml           # deps, `draupnir` console script, pytest config
 .env.example             # settings template; real .env is gitignored
+data/                    # tables the code reads (utils/helpers.data_file); packed into the wheel as draupnir/data
+  tag_map.csv            #   which SEC tags are loaded, on which statement, under which display name
+  industry_pe.csv        #   highest sale P/E per industry (SIC ranges), meant to be edited
 src/draupnir/
   cli.py                 # THE entry point (`draupnir <command>` / `python -m draupnir`). Wires everything.
   __main__.py            # enables `python -m draupnir`
@@ -307,7 +310,6 @@ src/draupnir/
     serializers.py       #   models -> JSON (fields + properties) / CSV
   services/              # business logic. Receives data and clients as arguments.
     ingest.py            #   SEC companyfacts JSON -> company row + FinancialRows; to_quarterly. Pure.
-    tag_map.csv          #   which SEC tags are loaded, on which statement, under which display name
     lookups.py           #   the callables services get in place of clients (price on a date, today's quote, consensus, CAPM)
     figures.py           #   reading statement rows: shared line names, fiscal-year (10-K) figures, period end, total debt (pure)
     eps.py               #   EPS history: quarterly diluted EPS, yearly sums, growth from 10-K EPS (pure)
@@ -316,7 +318,6 @@ src/draupnir/
     storage.py           #   in-memory company and fund stores (fetch on demand, 12 h freshness, LRU); no disk
     graham.py            #   Graham defensive/enterprising criteria and grade (pure; page /stock/<t>/graham)
     industry.py          #   SIC code -> GICS-style sector name, and the highest sale P/E of its industry (pure)
-    industry_pe.csv      #   highest sale P/E per industry (SIC ranges), meant to be edited
     share_classes.py     #   several classes of common stock: cover-page counts per class, ticker-class equivalents (pure)
     rendered_reports.py  #   SEC's rendered XBRL pages (R*.htm, FilingSummary.xml): rows, scales, segment sums (pure)
     market.py            #   beta vs SPY and the CAPM cost of equity (pure; prices come in as callables)

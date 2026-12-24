@@ -12,7 +12,7 @@ the broad ones they sit in.
 A few companies are named one by one (_COMPANIES): payment networks and processors file under business services or
 software, and GICS has counted them as Financials since March 2023.
 
-`pe_limit` gives the highest P/E a valuation may assume for a sale in the company's industry, from industry_pe.csv, which
+`pe_limit` gives the highest P/E a valuation may assume for a sale in the company's industry, from data/industry_pe.csv, which
 is meant to be edited (owner, 2026-12-24). Its rows are SIC ranges, first match wins, as above. `market_pe` is the
 industry's market value / the net income of its profitable companies (Aswath Damodaran, NYU Stern, US companies, January
 2026); `max_pe`, the one used, is that figure rounded and held to 10-35: a sale years away should rest neither on today's
@@ -25,9 +25,9 @@ all they hold, since freight companies (XPO), cargo ships and label makers share
 
 import csv
 from functools import cache
-from importlib import resources
 
 from draupnir.models.portfolio import Classification
+from draupnir.utils.helpers import data_file
 
 ENERGY = "Energy"
 MATERIALS = "Materials"
@@ -140,7 +140,7 @@ DEFAULT_MAX_PE = 25     # a company with no industry in the table
 
 @cache
 def _pe_limits() -> tuple[tuple[int, int, str, float], ...]:
-    with resources.files("draupnir.services").joinpath("industry_pe.csv").open(encoding="utf-8-sig", newline="") as f:   # -sig: Excel adds a mark
+    with data_file("industry_pe.csv").open(encoding="utf-8-sig", newline="") as f:   # -sig: Excel adds a mark
         return tuple((int(row["sic_low"]), int(row["sic_high"]), row["industry"], float(row["max_pe"]))
                      for row in csv.DictReader(f))
 

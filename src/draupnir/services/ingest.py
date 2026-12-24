@@ -16,7 +16,7 @@ adjusted for every stock split after the filing date (a filing already reflects 
 ASC 260). This happens before quarterly derivation, so Q4 = year - nine months stays consistent
 across a split, and the figures match split-adjusted market prices.
 
-Statements are built from services/tag_map.csv: only mapped tags are loaded, each on its mapped
+Statements are built from data/tag_map.csv: only mapped tags are loaded, each on its mapped
 statement, in map order. Text columns such as `qtrs` use string semantics ("0" = single quarter /
 instant).
 """
@@ -26,12 +26,12 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import TypeVar
-from importlib import resources
 
 import pandas as pd
 
 from draupnir.models.financial import FINANCIAL_COLUMNS
 from draupnir.services import industry, rendered_reports, share_classes
+from draupnir.utils.helpers import data_file
 
 FORMS = ("10-K", "10-Q")
 FILE_WORKERS = 8        # filing files fetched at once (cover pages, balance sheets)
@@ -53,8 +53,8 @@ _FP_ORDER = {"Q1": 1, "Q2": 2, "Q3": 3, "FY": 4}
 
 
 def load_tag_map() -> pd.DataFrame:
-    """Our SEC tag -> statement and display name map (services/tag_map.csv)."""
-    with resources.files("draupnir.services").joinpath("tag_map.csv").open(encoding="utf-8") as f:
+    """Our SEC tag -> statement and display name map (data/tag_map.csv)."""
+    with data_file("tag_map.csv").open(encoding="utf-8") as f:
         return pd.read_csv(f, dtype=str, keep_default_na=False)
 
 

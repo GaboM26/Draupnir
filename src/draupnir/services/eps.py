@@ -10,7 +10,7 @@ from draupnir.models.financial import split_fiscal_period
 from draupnir.services.figures import period_end
 from draupnir.utils.helpers import cents, parse_data_date
 
-EPS_DILUTED = "EPS (Diluted)"   # income statement line, by display name (services/tag_map.csv)
+EPS_DILUTED = "EPS (Diluted)"   # income statement line, by display name (data/tag_map.csv)
 GROWTH_SPAN_YEARS = 7           # centres of the three-year windows ten years apart
 QUARTERS_PER_YEAR = 4
 MAX_YEAR_SPAN_DAYS = 300        # first to last end date of four consecutive quarters is ~273 days

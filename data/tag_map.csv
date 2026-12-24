@@ -97,7 +97,15 @@ CF,NetCashProvidedByUsedInOperatingActivitiesContinuingOperations,Net Cash Provi
 CF,PaymentsToAcquireProductiveAssets,Payments To Acquire Productive Assets,no
 CF,PaymentsToAcquireMachineryAndEquipment,Payments To Acquire Machinery And Equipment,no
 CF,PaymentsForCapitalImprovements,Payments For Capital Improvements,no
+CF,PaymentsForFlightEquipment,Payments For Flight Equipment,no
+CF,PaymentsToAcquireOilAndGasPropertyAndEquipment,Payments To Acquire Oil And Gas Property And Equipment,no
+CF,PaymentsToExploreAndDevelopOilAndGasProperties,Payments To Explore And Develop Oil And Gas Properties,no
+CF,PaymentsToAcquireOilAndGasProperty,Payments To Acquire Oil And Gas Property,no
+CF,PaymentsToDevelopRealEstateAssets,Payments To Develop Real Estate Assets,no
+CF,PaymentsToAcquireOtherProductiveAssets,Payments To Acquire Other Productive Assets,no
+CF,PaymentsToAcquireOtherPropertyPlantAndEquipment,Payments To Acquire Other Property Plant And Equipment,no
 CF,CapitalExpendituresIncurredButNotYetPaid,Capital Expenditures Incurred But Not Yet Paid,no
 CF,PaymentsForProceedsFromProductiveAssets,Payments For Proceeds From Productive Assets,no
 CF,PaymentsOfDividendsCommonStock,Payments Of Dividends Common Stock,no
+CF,PaymentsOfOrdinaryDividends,Ordinary Dividends Paid,no
 CF,CashAndCashEquivalentsAtCarryingValue,Cash And Cash Equivalents (End Of Period),yes

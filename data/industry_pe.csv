@@ -1,0 +1,122 @@
+sic_low,sic_high,industry,market_pe,max_pe
+100,999,Farming/Agriculture,21.98,22
+1040,1049,Precious Metals,18.55,19
+1000,1099,Metals & Mining,29.45,29
+1200,1299,Coal & Related Energy,19.75,20
+1300,1379,Oil/Gas (Production and Exploration),12.68,13
+1380,1399,Oilfield Services and Equipment,19.41,19
+1400,1499,Construction Supplies,25.80,26
+1520,1531,Homebuilding,11.25,11
+1500,1799,Engineering/Construction,24.83,25
+2082,2085,Beverage (Alcoholic),16.57,17
+2080,2086,Beverage (Soft),26.25,26
+2000,2099,Food Processing,16.50,16
+2100,2199,Tobacco,19.81,20
+2200,2399,Apparel,27.09,27
+2451,2452,Homebuilding,11.25,11
+2400,2499,Paper/Forest Products,14.50,14
+2500,2599,Furniture and Home Furnishings,25.18,25
+2670,2670,Household and Paper Products,19.66,20
+2630,2679,Packaging & Container,13.94,14
+2600,2699,Paper/Forest Products,14.50,14
+2700,2799,Publishing & Newspapers,16.72,17
+2835,2836,Drugs (Biotechnology),32.05,32
+2830,2834,Drugs (Pharmaceutical),24.95,25
+2840,2844,Household Products,19.66,20
+2800,2829,Chemical (Basic),18.40,18
+2860,2869,Chemical (Basic),18.40,18
+2850,2899,Chemical (Specialty),23.18,23
+2900,2999,Oil/Gas (Integrated),19.02,19
+3011,3011,Auto Parts,20.23,20
+3020,3021,Shoe,30.47,30
+3000,3099,Packaging & Container,13.94,14
+3140,3149,Shoe,30.47,30
+3100,3199,Apparel,27.09,27
+3200,3299,Construction Supplies,25.80,26
+3300,3329,Steel,24.07,24
+3330,3399,Metals & Mining,29.45,29
+3410,3412,Packaging & Container,13.94,14
+3430,3452,Building Materials,17.12,17
+3480,3489,Aerospace/Defense,35.27,35
+3559,3559,Semiconductor Equipment,34.18,34
+3570,3579,Computers/Peripherals,34.33,34
+3400,3599,Machinery,26.64,27
+3630,3652,Electronics (Consumer & Office),,25
+3660,3669,Telecom Equipment,35.08,35
+3674,3674,Semiconductors,48.81,35
+3670,3679,Electronics (General),40.20,35
+3600,3699,Electrical Equipment,47.25,35
+3711,3713,Auto & Truck,119.62,25
+3714,3716,Auto Parts,20.23,20
+3743,3743,Machinery,26.64,27
+3751,3751,Recreation,18.18,18
+3790,3799,Recreation,18.18,18
+3700,3799,Aerospace/Defense,35.27,35
+3812,3812,Aerospace/Defense,35.27,35
+3826,3826,Healthcare Products,30.35,30
+3827,3827,Semiconductor Equipment,34.18,34
+3840,3859,Healthcare Products,30.35,30
+3860,3861,Office Equipment & Services,18.18,18
+3870,3873,Apparel,27.09,27
+3800,3899,Electronics (General),40.20,35
+3910,3915,Apparel,27.09,27
+3940,3949,Recreation,18.18,18
+3900,3999,Household Products,19.66,20
+4000,4013,Transportation (Railroads),20.87,21
+4210,4219,Trucking,32.67,33
+4400,4400,Cruise and Shipping Lines,24.71,25
+4400,4499,Shipbuilding & Marine,13.67,14
+4513,4513,Transportation,13.35,13
+4500,4599,Air Transport,12.87,13
+4600,4699,Oil/Gas Distribution,18.55,19
+4700,4700,Travel and Freight Services,24.71,25
+4000,4799,Transportation,13.35,13
+4812,4812,Telecom (Wireless),19.49,19
+4830,4833,Broadcasting,13.47,13
+4840,4841,Cable TV,5.06,10
+4800,4899,Telecom Services,8.02,10
+4922,4922,Oil/Gas Distribution,18.55,19
+4923,4939,Utility (General),20.48,20
+4940,4941,Utility (Water),20.22,20
+4950,4959,Environmental & Waste Services,34.29,34
+4900,4999,Power,20.98,21
+5122,5122,Healthcare Support Services,21.07,21
+5140,5149,Food Wholesalers,24.66,25
+5171,5172,Oil/Gas Distribution,18.55,19
+5000,5199,Retail (Distributors),22.43,22
+5200,5211,Retail (Building Supply),22.31,22
+5300,5399,Retail (General),33.49,33
+5400,5499,Retail (Grocery and Food),25.23,25
+5500,5599,Retail (Automotive),24.02,24
+5810,5812,Restaurant/Dining,32.79,33
+5912,5912,Healthcare Support Services,21.07,21
+5961,5961,Retail (General),33.49,33
+5200,5999,Retail (Special Lines),24.91,25
+6021,6021,Bank (Money Center),14.17,14
+6000,6099,Banks (Regional),12.60,13
+6100,6199,Financial Services (non-bank),22.08,22
+6200,6211,Brokerage & Investment Banking,19.80,20
+6212,6299,Investments & Asset Management,22.99,23
+6324,6324,Healthcare Support Services,21.07,21
+6300,6329,Insurance (Life),11.82,12
+6330,6399,Insurance (Property and Casualty),11.78,12
+6400,6499,Insurance (General),27.34,27
+6552,6552,Real Estate (Development),13.38,13
+6500,6599,Real Estate (Operations & Services),43.84,35
+6798,6798,REITs,28.10,28
+6700,6799,Investments & Asset Management,22.99,23
+7000,7099,Hotel/Gaming,24.71,25
+7310,7319,Advertising,25.51,26
+7320,7329,Information Services,23.56,24
+7370,7370,Software (Internet),34.82,35
+7372,7372,Software (System & Application),37.52,35
+7371,7379,Computer Services,26.06,26
+7510,7519,Transportation,13.35,13
+7800,7999,Entertainment,32.46,32
+7100,7799,Business & Consumer Services,24.15,24
+8060,8069,Hospitals/Healthcare Facilities,15.61,16
+8000,8099,Healthcare Support Services,21.07,21
+8200,8299,Education,15.04,15
+8711,8711,Engineering/Construction,24.83,25
+8731,8731,Drugs (Biotechnology),32.05,32
+8100,8999,Business & Consumer Services,24.15,24

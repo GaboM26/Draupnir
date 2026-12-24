@@ -11,9 +11,23 @@ the broad ones they sit in.
 
 A few companies are named one by one (_COMPANIES): payment networks and processors file under business services or
 software, and GICS has counted them as Financials since March 2023.
+
+`pe_limit` gives the highest P/E a valuation may assume for a sale in the company's industry, from data/industry_pe.csv, which
+is meant to be edited (owner, 2026-12-24). Its rows are SIC ranges, first match wins, as above. `market_pe` is the
+industry's market value / the net income of its profitable companies (Aswath Damodaran, NYU Stern, US companies, January
+2026); `max_pe`, the one used, is that figure rounded and held to 10-35: a sale years away should rest neither on today's
+dearest industries (semiconductors: 49) nor on a depressed one (cable: 5). Choice: DEFAULT_MAX_PE where the source has no
+figure, and for car makers, whose 120 is mostly Tesla's own. Where a code's best-known companies are in another business
+than its group, their business sets the limit: 4700 (Booking, Expedia) and 4400 (cruise lines) take Hotel/Gaming's, 2670
+(Kimberly-Clark) Household Products', 3826 (laboratory instruments) Healthcare Products'. The first three are named for
+all they hold, since freight companies (XPO), cargo ships and label makers share those codes.
 """
 
+import csv
+from functools import cache
+
 from draupnir.models.portfolio import Classification
+from draupnir.utils.helpers import data_file
 
 ENERGY = "Energy"
 MATERIALS = "Materials"
@@ -119,6 +133,26 @@ def sector(sic: int | None, cik: int | None = None) -> str | None:
     if sic is None:
         return None
     return next((name for low, high, name in _RANGES if low <= sic <= high), None)
+
+
+DEFAULT_MAX_PE = 25     # a company with no industry in the table
+
+
+@cache
+def _pe_limits() -> tuple[tuple[int, int, str, float], ...]:
+    with data_file("industry_pe.csv").open(encoding="utf-8-sig", newline="") as f:   # -sig: Excel adds a mark
+        return tuple((int(row["sic_low"]), int(row["sic_high"]), row["industry"], float(row["max_pe"]))
+                     for row in csv.DictReader(f))
+
+
+def pe_limit(sic: int | None) -> tuple[float, str | None]:
+    """The highest P/E to assume for a sale in the industry of this SIC code, and the industry's name; DEFAULT_MAX_PE and
+    None when there is no code or no row for it."""
+    if sic is not None:
+        for low, high, name, limit in _pe_limits():
+            if low <= sic <= high:
+                return limit, name
+    return DEFAULT_MAX_PE, None
 
 
 def classification(submissions: dict) -> Classification:

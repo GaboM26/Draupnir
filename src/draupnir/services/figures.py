@@ -6,9 +6,10 @@ from collections.abc import Callable
 import pandas as pd
 
 from draupnir.models.errors import AnalysisError
+from draupnir.utils.helpers import parse_data_date
 
 # --- Which statement lines are used ---------------------------------------------------------------
-# By display name (services/tag_map.csv, else the SEC tag split into words). For each year the first
+# By display name (data/tag_map.csv, else the SEC tag split into words). For each year the first
 # name in a list that has a value is used.
 
 SALES = ("Total Revenue", "Net Sales", "Revenue From Contract With Customer Excluding Assessed Tax",
@@ -21,7 +22,7 @@ PREFERRED_DIVIDENDS = ("Preferred Dividends", "Preferred Dividends Declared",
 NET_INCOME = ("Net Income", "Net Income Loss Available To Common Stockholders Basic", "Profit Loss")  # IS
 EPS = ("EPS (Diluted)", "EPS (Basic)")                                                             # IS
 DIVIDENDS_PER_SHARE = ("Dividends Per Share", "Common Stock Dividends Per Share Cash Paid")         # IS
-DIVIDENDS_PAID = ("Dividends Paid", "Payments Of Dividends Common Stock")                          # CF
+DIVIDENDS_PAID = ("Dividends Paid", "Payments Of Dividends Common Stock", "Ordinary Dividends Paid")  # CF
 CURRENT_ASSETS = ("Total Current Assets",)                                                         # BS
 CURRENT_LIABILITIES = ("Total Current Liabilities",)                                               # BS
 EQUITY = ("Total Stockholders' Equity",
@@ -30,6 +31,62 @@ GOODWILL = ("Goodwill",)                                                        
 INTANGIBLES = ("Intangible Assets, Net",)                                                          # BS
 SHARES = ("Shares Outstanding",)                                                                   # BS
 DILUTED_SHARES = ("Weighted Average Shares (Diluted)",)                                            # IS
+
+# Cash spent on property and equipment, whole. Some companies file it only in parts: an airline its aircraft, an
+# oil producer its drilling, each beside "other" property. "Other" alone is all of it at Verizon and Eli Lilly.
+CAPEX = ("Capital Expenditures", "Payments To Acquire Productive Assets",
+         "Payments To Acquire Machinery And Equipment")                                            # CF
+DRILLING = "Payments To Explore And Develop Oil And Gas Properties"
+OIL_AND_GAS_PROPERTY = "Payments To Acquire Oil And Gas Property And Equipment"     # drilling when filed alone (EOG)
+CAPEX_MAIN_PARTS = ("Payments For Flight Equipment", OIL_AND_GAS_PROPERTY, DRILLING)               # CF
+CAPEX_OTHER_PARTS = ("Payments To Acquire Other Productive Assets",
+                     "Payments To Acquire Other Property Plant And Equipment")                     # CF
+# With a sizable one of these and no main part, "other" is a side line. Purchases of oil and gas properties are acquisitions.
+CAPEX_NOT_ADDED = ("Payments To Acquire Oil And Gas Property", "Payments To Develop Real Estate Assets",
+                   "Payments For Capital Improvements")                                            # CF
+SMALL_PART = 0.01            # a part missing in some quarters is ignored when under this share of the year's total
+PARTS_OFF_WHOLE = 0.05       # parts this far from a whole line are not the same spending
+YEAR_SPAN_DAYS = 300         # first to last end date of four consecutive quarters is ~273 days
+
+
+def trailing_capex(single_quarter: pd.DataFrame, end: str) -> tuple[list[float] | None, bool]:
+    """Capital expenditures of each of the four quarters ending on `end` (oldest first), and whether a main part is
+    filed in that year. The whole line when every quarter has it and the main parts are not more than it (SkyWest's
+    is only buildings and ground equipment: it is then one more part); else the parts added up. None when they are
+    not all there: one over SMALL_PART of the year is missing in a quarter, they miss the whole line in a quarter that
+    has it, or only "other" property is filed beside a line that shows the main spending is elsewhere."""
+    rows = single_quarter[(single_quarter["stmt"] == "CF") & single_quarter["value"].notna()
+                          & (single_quarter["data_date"] <= end)]
+    quarters = sorted(rows["data_date"].unique())[-4:]
+    if len(quarters) < 4 or quarters[-1] != end or (parse_data_date(end) - parse_data_date(quarters[0])).days > YEAR_SPAN_DAYS:
+        return None, False
+    lines = (rows[rows["data_date"].isin(quarters)].groupby(["tag_renamed", "data_date"])["value"].first()
+             .unstack().reindex(columns=quarters))
+    lines = lines[lines.abs().sum(axis=1) > 0]
+
+    def filed(names: tuple[str, ...]) -> pd.DataFrame:
+        return lines.reindex([n for n in names if n in lines.index])
+
+    main = filed(CAPEX_MAIN_PARTS)
+    if DRILLING in main.index:                          # beside it, the other oil and gas line is acquisitions (GRNT)
+        main = main.drop(index=OIL_AND_GAS_PROPERTY, errors="ignore")
+    whole = filed(CAPEX).bfill().iloc[:1]               # per quarter, the first of the names
+    parts = pd.concat([main, filed(CAPEX_OTHER_PARTS)])
+    if not whole.empty and whole.notna().all(axis=None):
+        if main.sum().sum() <= whole.sum().sum() * (1 + PARTS_OFF_WHOLE):
+            return [float(v) for v in whole.iloc[0]], not main.empty
+        parts = pd.concat([parts, whole])
+        whole = whole.iloc[:0]
+    elsewhere = filed(CAPEX_NOT_ADDED).abs().sum().sum()
+    if main.empty and elsewhere > PARTS_OFF_WHOLE * parts.sum().sum():
+        return None, False
+    partial = parts[parts.isna().any(axis=1)]
+    total = parts.sum()
+    if len(partial) == len(parts) or partial.abs().sum().sum() > SMALL_PART * total.sum():
+        return None, not main.empty
+    if not whole.empty and ((total - whole.iloc[0]).abs() > PARTS_OFF_WHOLE * whole.iloc[0].abs()).any():
+        return None, not main.empty
+    return [float(v) for v in total], not main.empty
 
 
 class AnnualFigures:

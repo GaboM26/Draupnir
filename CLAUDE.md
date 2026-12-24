@@ -48,14 +48,24 @@ current and next fiscal year, expected EPS growth (unheld) and forward P/E on ne
 Buffettology (owner, 2026-12-21; the default valuation): one stock page "Valuation" with a model dropdown (`?model=buffett|dcf|pe`;
 old /dcf and /pe addresses redirect) and each model's settings behind a gear. services/valuation/buffett.py: pooled ROE (net income for common /
 start-of-year equity) over up to ten 10-K years; payout (dividends per share / EPS, else dividends paid / net income) of the last
-fiscal year, the record's after a loss or when over 100% on an EPS over 25% below year 1's (owner, 2026-12-23), or typed (`payout`); growth = ROE x (1 - payout), held 0-20%; year-1 EPS = ROE x the period
+fiscal year, the record's after a loss or when over 100% on an EPS over 25% below year 1's (owner, 2026-12-23), or typed (`payout`); growth = ROE x (1 - payout), held 0-20%, through
+year `growth_years` (5), then sliding to `final_growth` (4%) in the last year (owner, 2026-12-24); year-1 EPS = ROE x the period
 end's equity / its diluted shares (since 2026-12-23, owner: the classic spreadsheet's way, in place of last year's EPS); EPS per share for `years` (15, owner; 10 = the classic spreadsheet), dividends at the payout, sale at
-the past low / median / high fiscal-year-end P/E (or a typed `exit_pe`); value = the price that earns `discount` (12%, owner); the
-yearly return at today's price per exit P/E (pages and bot, services/returns.py). No taxes (owner). Refused with negative starting
-equity (MO). Warned: ROE over 40% (buybacks: AAPL ~100%, NVDA, MSFT sit at the 20% cap, values 2-5x the price), payout over 100%,
-growth held, year-1 EPS over 25% from last year's, last year's payout over 20 points from the record's, or a high P/E over twice the median (KO FY2017: 157). `!buffett TICKER`; in `!email`, not in
-`!summary` yet (owner). Next (owner agreed in outline, 2026-12-23): Burry-style owner earnings in place of net income (/ equity x current equity) and growth
-that fades; IV15 is this model at 15%. A per-share dividend giving 20-30% of the dividends-paid payout is a quarter's filed as the year's (V).
+the past low / median / high fiscal-year-end P/E, none over `max_pe` (below; or a typed `exit_pe`, unlimited); value = the price that earns `discount` (12%, owner); the
+yearly return at today's price per exit P/E (pages and bot, services/returns.py). No taxes (owner). The record starts after the last
+year with negative starting equity (warned; under 3 years also: SIRI has FY2025 only), refused when that is the last year (MO). With ROE over 40%, a year-1 EPS over twice
+last year's is not used: it starts at last year's (HD, whose equity was barely above zero; its growth still sits at the cap). Warned: ROE over 40% (AAPL ~100% on buybacks, NVDA ~110% on a profit surge; both start at the 20% cap), payout over 100%,
+growth held, year-1 EPS over 25% from last year's, last year's payout over 20 points from the record's, or a high P/E over twice the median (judged after the limit). `!buffett TICKER`; in `!email`, not in
+`!summary` yet (owner). Next (owner agreed in outline, 2026-12-23): Burry-style owner earnings in place of net income (/ equity x current equity); IV15 is this model at 15%. A per-share dividend giving 20-30% of the dividends-paid payout is a quarter's filed as the year's (V).
+
+Highest sale P/E (owner, 2026-12-24: a flat 25 is "extremely simplistic"; Buffettology and P/E): `max_pe`, blank = the industry's from
+data/industry_pe.csv (SIC ranges, first match wins; edit `max_pe` there; industry.pe_limit). Its figures: Damodaran's January 2026 market value /
+net income of profitable companies, held to 10-35; 25 where there is none and for car makers (Tesla distorts theirs). Update it yearly. Past periods use the same table.
+
+What today's price assumes (owner, 2026-12-24; all three models, pages and cards): the steady yearly growth over the model's horizon at which
+its value equals today's price, beside the steady growth that gives the model's own value (never the average of its rates: a
+front-loaded path is worth more, and the box would contradict the verdict) and past EPS growth, with the EPS it starts from. Each model reduces itself to a `Projection` (per share: a start
+that grows, the part paid out, an end multiple); services/returns.growth_needed solves it by bisection, `price_assumes` words it for both. No rate outside -50%..100%.
 
 Beta and CAPM discount rate (since 2026-12-06, owner): beta = covariance / variance of five years of monthly
 total returns (Yahoo adjusted closes) against SPY, adjusted 2/3 raw + 1/3 (services/market.py). The ratios
@@ -262,11 +272,22 @@ else no adjustment (said on the page). The modern view and industry medians keep
 - **Yahoo first trading day is not always the IPO**: Yahoo's records start 1962-01-02, so older listings
   show "before 1962". Dividends are by calendar year, the SEC figures by fiscal year.
 
+## Capital expenditures filed in parts (2026-12-23)
+
+`figures.trailing_capex` (DCF and ratios): the whole line, unless aircraft or drilling exceed it (SKYW's is ground equipment only);
+else aircraft or drilling plus "other" property added up (VZ and LLY file "other" only; DAL, EOG, AR, FANG). No figure when a sizable
+part is missing in a quarter or the parts miss a whole line filed in the same quarter (ALK, MTDR, MGY). Purchases of oil and gas
+properties count as acquisitions. Property companies are not covered (PLD). Without a main part filed, the DCF then falls back to
+its wider list, which can still pick the non-cash line (CAPEX-TAGS: LNT, WEC, VNO, NEE, WTI).
+
 ## Layout
 
 ```
 pyproject.toml           # deps, `draupnir` console script, pytest config
 .env.example             # settings template; real .env is gitignored
+data/                    # tables the code reads (utils/helpers.data_file); packed into the wheel as draupnir/data
+  tag_map.csv            #   which SEC tags are loaded, on which statement, under which display name
+  industry_pe.csv        #   highest sale P/E per industry (SIC ranges), meant to be edited
 src/draupnir/
   cli.py                 # THE entry point (`draupnir <command>` / `python -m draupnir`). Wires everything.
   __main__.py            # enables `python -m draupnir`
@@ -289,15 +310,14 @@ src/draupnir/
     serializers.py       #   models -> JSON (fields + properties) / CSV
   services/              # business logic. Receives data and clients as arguments.
     ingest.py            #   SEC companyfacts JSON -> company row + FinancialRows; to_quarterly. Pure.
-    tag_map.csv          #   which SEC tags are loaded, on which statement, under which display name
     lookups.py           #   the callables services get in place of clients (price on a date, today's quote, consensus, CAPM)
     figures.py           #   reading statement rows: shared line names, fiscal-year (10-K) figures, period end, total debt (pure)
     eps.py               #   EPS history: quarterly diluted EPS, yearly sums, growth from 10-K EPS (pure)
     growth.py            #   growth limits (0-20%) and analysts' expected EPS growth (pure)
-    returns.py           #   yearly return of a price for a stream of cash (Excel's RATE, bisection; pure)
+    returns.py           #   yearly return of a price for a stream of cash (Excel's RATE) and the growth a price assumes (bisection; pure)
     storage.py           #   in-memory company and fund stores (fetch on demand, 12 h freshness, LRU); no disk
     graham.py            #   Graham defensive/enterprising criteria and grade (pure; page /stock/<t>/graham)
-    industry.py          #   SIC code -> GICS-style sector name (pure)
+    industry.py          #   SIC code -> GICS-style sector name, and the highest sale P/E of its industry (pure)
     share_classes.py     #   several classes of common stock: cover-page counts per class, ticker-class equivalents (pure)
     rendered_reports.py  #   SEC's rendered XBRL pages (R*.htm, FilingSummary.xml): rows, scales, segment sums (pure)
     market.py            #   beta vs SPY and the CAPM cost of equity (pure; prices come in as callables)

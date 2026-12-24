@@ -6,8 +6,8 @@ import { answers, company } from "./answers";
 import { navigation } from "./navigation";
 
 const model = {
-  name: "buffett", label: "Buffettology", params: { years: 15, discount: 0.12, exit_pe: null, growth: null, payout: null },
-  blank: { exit_pe: "past P/E range", growth: "ROE x share kept", payout: "last fiscal year's" },
+  name: "buffett", label: "Buffettology", params: { years: 15, discount: 0.12, exit_pe: null, max_pe: null, growth: null, growth_years: 5, final_growth: 0.04, payout: null },
+  blank: { exit_pe: "past P/E range", max_pe: "industry's", growth: "ROE x share kept", payout: "last fiscal year's" },
 };
 const scenario = (label: string, exit_price: number, value: number, period_return: number) =>
   ({ label, exit_price, value, period_return });
@@ -20,7 +20,8 @@ const page = {
     scenarios: [scenario("Low past P/E (10.0)", 24.2, 22, -0.1), scenario("Median past P/E (14.5)", 35.09, 31, -0.008),
                 scenario("High past P/E (19.0)", 45.98, 40, 0.0631)],
   },
-  quote: { price: 31, date: "2026-12-21", verdict: "Priced at its estimated intrinsic value.", returns: [0.0154, 0.1, 0.17] },
+  quote: { price: 31, date: "2026-12-21", verdict: "Priced at its estimated intrinsic value.", returns: [0.0154, 0.1, 0.17],
+           assumes: "For $31.00 to be fair, EPS has to grow 9.12% a year." },
 };
 
 function show(query: string) {
@@ -36,6 +37,12 @@ describe("Valuation", () => {
     expect(screen.getByRole("rowheader", { name: "High past P/E (19.0)" })).toBeTruthy();
     expect((screen.getByRole("combobox", { name: "Model" }) as HTMLSelectElement).value).toBe("buffett");
     expect(screen.getByRole("link", { name: "Valuation" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("says what growth today's price assumes", async () => {
+    show("period=2025Q4");
+    const box = (await screen.findByRole("heading", { name: "What today's price assumes" })).parentElement!;
+    expect(box.textContent).toContain("EPS has to grow 9.12% a year");
   });
 
   it("keeps the settings behind the gear until they are typed", async () => {

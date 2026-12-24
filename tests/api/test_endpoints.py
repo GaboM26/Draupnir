@@ -478,13 +478,15 @@ def test_buffettology_gives_the_return_at_todays_price_for_each_exit_pe():
                         quote=lambda ticker: (31.0, date(2026, 12, 21)), listing=lambda ticker: ListingHistory(None, {}),
                         tickers=lambda: [{"ticker": "abc", "name": "ABC CORP"}]).test_client()
     model = client.get("/api/valuation/buffett").get_json()["model"]
-    assert model["params"] == {"years": 15, "discount": 0.12, "exit_pe": None, "growth": None, "payout": None}
-    assert model["blank"] == {"exit_pe": "past P/E range", "growth": "ROE x share kept",
+    assert model["params"] == {"years": 15, "discount": 0.12, "exit_pe": None, "max_pe": None, "growth": None,
+                               "growth_years": 5, "final_growth": 0.04, "payout": None}
+    assert model["blank"] == {"exit_pe": "past P/E range", "max_pe": "industry's", "growth": "ROE x share kept",
                               "payout": "last fiscal year's"}
     data = client.get("/api/valuation/buffett?ticker=abc&period=2025Q4&years=2&discount=0.1").get_json()
     assert [s["value"] for s in data["result"]["scenarios"]] == [22.0, 31.0, 40.0]
     assert data["result"]["dividends"] == [1.1, 1.21]
     assert data["quote"]["returns"][1] == 0.1               # $31 today is the median P/E's 10% value
+    assert "has to grow 10.00% a year" in data["quote"]["assumes"]
     assert data["quote"]["returns"][0] < 0.1 < data["quote"]["returns"][2]
     bad = client.get("/api/valuation/buffett?ticker=abc&period=2025Q4&exit_pe=-3")
     assert bad.status_code == 422 and "exit_pe must be positive" in bad.get_json()["error"]

@@ -17,9 +17,11 @@ import pandas as pd
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.valuation import PERCENT, CapmInputs, Step, ValuationResult
-from draupnir.services import market
+from draupnir.services import industry, market
+from draupnir.services.eps import measured_growth
 from draupnir.services.growth import expected_eps_growth, held
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
+from draupnir.utils.helpers import cents
 
 FALLBACK_DISCOUNT = 0.09       # discount rate when none is given and CAPM has no prices
 EQUITY_RISK_PREMIUM = market.EQUITY_RISK_PREMIUM
@@ -49,10 +51,12 @@ class ValuationModel(ABC):
         params: Mapping[str, float | None],
         consensus: ConsensusLookup | None = None,
         capm: CapmLookup | None = None,
+        sic: int | None = None,
     ) -> ValuationResult:
         """Value `ticker` as of `fiscal_period` (e.g. '2019Q3') from its statement rows. A growth rate
         left as None comes from `consensus` (analysts' estimates) when valuing the latest period; a
-        discount rate left as None (models that take one) from `capm` (CAPM cost of equity).
+        discount rate left as None (models that take one) from `capm` (CAPM cost of equity);
+        a highest sale P/E left as None (models that sell at a past P/E) from the industry of `sic`, SEC's code.
 
         Raises AnalysisError when the rows lack what the model needs.
         """
@@ -148,8 +152,40 @@ def equity_cost(ticker: str, day, premium: float, capm: CapmLookup | None,
             f"Cost of equity assumed at {FALLBACK_DISCOUNT:.0%}, not measured from the market: {reason}.")
 
 
+def sale_pe_limit(params: Mapping[str, float | None], sic: int | None) -> tuple[float, Step]:
+    """The highest P/E a model may sell at, and the step showing it: params["max_pe"] when given, else the industry's
+    (services/industry.pe_limit). Past P/Es over it paid for growth the company has had since."""
+    given = params["max_pe"]
+    if given is not None:
+        if cents(given) <= 0:
+            raise AnalysisError(f"max_pe must be positive, got {given}.")
+        limit, how = cents(given), "the max P/E given"
+    else:
+        limit, name = industry.pe_limit(sic)
+        how = f"the limit for {name}, SEC code {sic}" if name else "the default; its industry has no limit of its own"
+    limit = int(limit) if limit == int(limit) else limit
+    return limit, Step("Highest P/E for the sale", limit, how)
+
+
+def limited_from(pe: float, limit: float) -> str:
+    """Shown after a P/E that `limit` holds down: ", limited from 282.14"."""
+    return f", limited from {pe}" if pe > limit else ""
+
+
+def past_eps_growth(financials: pd.DataFrame, end: str) -> float | None:
+    """The company's own yearly EPS growth over ten fiscal years, beside what a price assumes; None when it cannot be
+    measured or ends in a loss, which is no growth rate."""
+    rate, _ = measured_growth(financials, end)
+    return None if rate is None or rate <= -1 else rate
+
+
 def growth_step(rate: float, how: str) -> Step:
     return Step(GROWTH_LABEL, rate, how, PERCENT)
+
+
+def dollars(amount: float) -> str:
+    """A per-share amount in a sentence: "$4.06", "-$2.06"."""
+    return f"{'-' if amount < 0 else ''}${abs(amount):,.2f}"
 
 
 def millions(amount: float) -> str:

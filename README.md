@@ -65,4 +65,4 @@ disk: each company is fetched from SEC (and prices from Yahoo) on first use and 
 uv run pytest
 ```
 
-See CLAUDE.md for layout and conventions.
+See CLAUDE.md for architecture and conventions.

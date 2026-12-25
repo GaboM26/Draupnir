@@ -99,6 +99,18 @@ describe("Valuation", () => {
     expect((screen.getByRole("textbox", { name: "Years" }) as HTMLInputElement).value).toBe("10");
   });
 
+  it("explains every setting with the value used, typed, default or worked out", async () => {
+    const steps = [{ label: "Growth rate", shown_value: 10, in_millions: false, formula: "", unit: "%" }];
+    show("growth_years=15", { ...page, result: { ...page.result, steps } });
+    await screen.findByText("Growth: 10.00%");
+    const items = [...screen.getByText("What the assumptions mean").closest("details")!.querySelectorAll("li")].map((li) => li.textContent!);
+    expect(items.length).toBe(Object.keys(model.params).length);
+    expect(items.find((text) => text.startsWith("Growth years: 15"))).toContain("before it starts slowing");
+    expect(items.some((text) => text.startsWith("Growth: 10.00% (left blank)"))).toBe(true);
+    expect(items.some((text) => text.startsWith("Discount: 12.00%The"))).toBe(true);
+    expect(items.some((text) => text.startsWith("Exit P/E: Low past P/E (10.0); Median"))).toBe(true);
+  });
+
   it("switches model keeping only the period", async () => {
     show("period=2025Q4&years=10");
     const dcf = await screen.findByRole("link", { name: "Discounted cash flow" });

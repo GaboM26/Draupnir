@@ -105,7 +105,7 @@ function Valued({ model }: { model: ValuationModel }) {
           ))}
           <button type="submit">Recalculate</button>
         </Form>
-        <Hints model={model.name} />
+        <Assumptions model={model} typed={typed} result={state.status === "done" ? state.data.result : null} />
       </section>
       <Answer state={state} retry={retry} loading="Valuing…">
         {(page) => <Result page={page} label={model.label} />}
@@ -272,70 +272,94 @@ function Assumes({ quote, projection }: {
   );
 }
 
-function MaxPe() {
-  return (
-    <>
-      Max P/E left blank is the limit for the company&apos;s industry (software 35, large banks 14, soft drinks 26), from US
-      market figures of January 2026 held to 10-35, or 25 where there is none; type your own to replace it.
-    </>
-  );
-}
+const MAX_PE =
+  "The highest P/E to sell at. Blank is the limit for the company's industry (software 35, large banks 14, soft drinks 26), from US market figures of January 2026 held to 10-35, or 25 where there is none.";
+const CONSENSUS =
+  "Blank is analysts' expected EPS growth (Yahoo Finance, held to 0-20%) when valuing the latest period; for a past period, or a company analysts do not cover, it is";
+const COST_OF_EQUITY =
+  "the 10-year Treasury yield + beta (five years of monthly returns against the S&P 500, adjusted toward 1) x Premium, or 9% when there are not enough prices";
+const PREMIUM =
+  "What investors ask for owning stocks over Treasury bonds (5% is Kroll's recommendation). Used only when Discount is blank.";
 
-function Hints({ model }: { model: string }) {
-  if (model === "buffett") {
-    return (
-      <details className="hint">
-        <summary>What the assumptions mean</summary>
-        <p>
-          Buffettology treats the company&apos;s equity like a bond whose interest is its return on equity: the earnings it
-          keeps earn that return again, so they grow by return on equity x the share kept (held to 0-20%). That rate holds
-          through Growth years (5), then slides to Final growth (4%) by the last year. You collect the
-          dividends and sell at the end of the holding period. The first year&apos;s earnings are what the latest balance
-          sheet&apos;s equity earns at the record&apos;s return, not last year&apos;s EPS (used only when a very high return
-          on a small past equity would more than double it). Years that started with negative equity are left out.
-        </p>
-        <p>
-          Years is the holding period (15 by default; 10, with Growth years also 10, projects like the classic spreadsheet). Discount is the return you require, 12%
-          by default: the value is the most you can pay and still earn it. Rates are fractions (0.12 = 12%).
-        </p>
-        <p>
-          Exit P/E left blank sells at the company&apos;s past low, median and high P/E (each fiscal year&apos;s end price /
-          that year&apos;s EPS, up to ten years), none over Max P/E; type your own fair multiple to use it instead, whatever Max P/E says. <MaxPe /> Growth left blank is return
-          on equity x share kept; type a rate to override it. Payout left blank is the last fiscal year&apos;s dividends /
-          earnings. No taxes are taken off.
-        </p>
-      </details>
-    );
+/** Each model in a sentence or two, and what each of its settings does. */
+const MEANINGS: Record<string, { idea: string; settings: Record<string, string> }> = {
+  buffett: {
+    idea: "Buffettology treats the company's equity like a bond whose interest is its return on equity: the earnings it keeps earn that return again, so they grow. You collect the dividends and sell at the end. The first year's earnings are what today's equity earns at that return, or last year's EPS when a very high return would more than double it. No taxes are taken off.",
+    settings: {
+      years: "How long you hold the stock before selling it.",
+      discount: "The yearly return you require. The value is the most you can pay and still earn it.",
+      exit_pe: "The P/E you sell at. Blank uses the company's own past low, median and high, none over Max P/E; the median gives the headline value. A typed one is used as it is, whatever Max P/E says.",
+      max_pe: MAX_PE,
+      growth: "How fast EPS grows a year at first. Blank is return on equity x the share of earnings kept, held to 0-20%.",
+      growth_years: "How many years EPS grows at the full Growth rate before it starts slowing toward Final growth. Set to Years or more, it never slows. Growth compounds, so this moves a fast grower's value a lot: EPS growing 20% a year from year 1 to year 15 ends up 13 times as large.",
+      final_growth: "The growth rate reached in the last year, once Growth years are over. Not used when growth never slows.",
+      payout: "The share of earnings paid out as dividends; the rest is kept and feeds growth. Blank is the last fiscal year's, or the whole record's when that year was a loss or unusually weak.",
+    },
+  },
+  dcf: {
+    idea: "The DCF adds up the cash the whole business is expected to produce, in today's money, then adds its cash and subtracts its debt. It starts from the last four quarters' free cash flow, with after-tax interest added back.",
+    settings: {
+      years: "How many years of cash flow are projected one by one.",
+      growth: `How fast free cash flow grows in the first year. ${CONSENSUS} 9%.`,
+      decline: "How much growth shrinks each year: at 5%, a growth of 20% is followed by 19%.",
+      discount: `The yearly return lenders and shareholders require together (WACC). Blank blends the after-tax cost of debt with the cost of equity: ${COST_OF_EQUITY}.`,
+      premium: PREMIUM,
+      terminal_growth: "Growth forever after the last projected year. It must be below Discount.",
+      fade: "How many more years growth takes to slide down to Terminal growth; 0 drops it there at once.",
+    },
+  },
+  pe: {
+    idea: "The P/E model grows the company's average EPS of the last three years, sells at its median P/E of the last five years, and brings that price back to today. For a fast grower the average is stricter than it looks. Dividends are left out.",
+    settings: {
+      years: "How many years EPS grows before the sale.",
+      max_pe: MAX_PE,
+      growth: `How fast EPS grows a year. ${CONSENSUS} the company's own past growth, or 9% when that cannot be measured.`,
+      discount: `The yearly return you require. Blank is the cost of equity: ${COST_OF_EQUITY}.`,
+      premium: PREMIUM,
+    },
+  },
+};
+
+/** The step that shows what a setting left blank became (services/valuation). */
+const STEP_OF: Record<string, string> = {
+  growth: "Growth rate", payout: "Payout", discount: "Discount rate", max_pe: "Highest P/E for the sale",
+};
+const PLAIN = ["years", "growth_years", "fade", "exit_pe", "max_pe"]; // the other settings are rates
+
+/** Every setting in a bullet: the value used for this company, and what it does. */
+function Assumptions({ model, typed, result }: {
+  model: ValuationModel;
+  typed: Record<string, string>;
+  result: ValuationPage["result"] | null;
+}) {
+  const { idea, settings } = MEANINGS[model.name];
+
+  function used(key: string): string | null {
+    const given = typed[key].trim() || model.params[key];
+    if (given !== null) return PLAIN.includes(key) ? String(given) : percent(Number(given));
+    if (key === "exit_pe") return result && result.scenarios.map((scenario) => scenario.label).join("; ");
+    const step = result?.steps.find(({ label }) => label === STEP_OF[key]);
+    return step ? stepValue(step) : null;
   }
-  const dcf = model === "dcf";
+
   return (
     <details className="hint">
       <summary>What the assumptions mean</summary>
-      <p>Rates are fractions (0.09 = 9%). Years is the projection horizon.</p>
-      <p>
-        Growth left blank is analysts&apos; expected EPS growth (Yahoo Finance consensus, held to 0-20%) when valuing the
-        latest period; for a past period, or a company analysts do not cover, it comes from the company&apos;s own history
-        (P/E) or is 9% (DCF). It is the only forward-looking input.
-      </p>
-      {!dcf && (
-        <p>
-          The sale is at the company&apos;s median P/E of the last five years, but not over Max P/E. <MaxPe /> It is applied to
-          average earnings of three years, so for a fast grower it is stricter than it looks.
-        </p>
-      )}
-      <p>
-        Discount left blank is the CAPM cost of equity at the period end: the 10-year Treasury yield + beta (five years of
-        monthly returns against the S&amp;P 500, adjusted toward 1) x the equity risk premium (5% by default, Kroll&apos;s
-        recommendation); 9% when there are not enough prices.
-      </p>
-      {dcf && (
-        <p>
-          The DCF blends that cost of equity with the after-tax cost of debt into the WACC; its cash flow adds back after-tax
-          interest so it is the whole firm&apos;s, and debt is subtracted once at the end. A typed discount is used as the
-          WACC. Fade is how many years after the horizon growth takes to slide down to the terminal rate; 0 drops it there at
-          once.
-        </p>
-      )}
+      <p>{idea}</p>
+      <ul>
+        {Object.keys(model.params).map((key) => {
+          const value = used(key);
+          return (
+            <li key={key}>
+              <strong>{label(key)}{value && `: ${value}`}</strong>
+              {value && !typed[key].trim() && model.params[key] === null && " (left blank)"}
+              <br />
+              {settings[key]}
+            </li>
+          );
+        })}
+      </ul>
+      <p>Type rates as fractions: 0.12 is 12%.</p>
     </details>
   );
 }

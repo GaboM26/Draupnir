@@ -14,6 +14,7 @@ export const RELEASES: Release[] = [
       "The Valuation page starts with the value, beside today's price on one line. What the price assumes is now shown as figures instead of a paragraph.",
       "Warnings are short titles under \"Read with care\"; click one for the full explanation.",
       "Settings open at the top of the page, and the step by step calculation is folded under \"How it was calculated\".",
+      "\"What the assumptions mean\", in the settings, is now a list: each setting, the value used for this company and what it does.",
       "Every page has a new typeface, calmer colors and lighter tables.",
     ],
   },

@@ -1,12 +1,15 @@
+import { Geist } from "next/font/google";
 import Link from "next/link";
 import "./styles/globals.css";
 import SiteHeader from "./components/SiteHeader";
 
 export { metadata } from "@/lib/metadata";
 
+const geist = Geist({ subsets: ["latin"], variable: "--font-geist" }); // downloaded at build time, served from this site
+
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
+    <html lang="en" className={geist.variable}>
       <body>
         <SiteHeader />
         <main>{children}</main>

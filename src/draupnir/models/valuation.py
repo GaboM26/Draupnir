@@ -75,6 +75,14 @@ class Scenario:
 
 
 @dataclass(frozen=True)
+class Caution:
+    """Something that makes a value less reliable: an assumed input, a limit reached, a value resting on one part."""
+
+    title: str      # a few words, to be scanned: "Growth held to 20%"
+    text: str       # the whole of it, understandable without the title
+
+
+@dataclass(frozen=True)
 class Projection:
     """What a model projects, per share, reduced to the one shape all three share: an amount that grows, is paid out in
     part along the way and is worth a multiple at the end. From it services/returns.growth_needed works out the growth
@@ -103,8 +111,7 @@ class ValuationResult:
     intrinsic_value: float
     """Estimated value per share."""
     steps: tuple[Step, ...] = ()
-    warnings: tuple[str, ...] = ()
-    """What makes the value less reliable (assumed inputs, a value resting on the terminal value, ...)."""
+    warnings: tuple[Caution, ...] = ()
     dividends: tuple[float, ...] = ()
     """Projected dividends per share, year 1 first (models that end on a sale; with `scenarios`)."""
     scenarios: tuple[Scenario, ...] = ()

@@ -388,7 +388,7 @@ def test_beta_on_ratios_and_capm_discount_in_dcf():
 
 def test_valuation_warnings(client):
     warnings = client.get("/api/valuation/dcf?ticker=abc").get_json()["result"]["warnings"]
-    assert any("Cost of equity assumed at 9%" in warning for warning in warnings)
+    assert any("Cost of equity assumed at 9%" in warning["text"] and warning["title"] for warning in warnings)
 
 
 def test_graham_growth_formula():
@@ -487,6 +487,8 @@ def test_buffettology_gives_the_return_at_todays_price_for_each_exit_pe():
     assert data["result"]["dividends"] == [1.1, 1.21]
     assert data["quote"]["returns"][1] == 0.1               # $31 today is the median P/E's 10% value
     assert "has to grow 10.00% a year" in data["quote"]["assumes"]
+    assert data["quote"]["growth"] == {"needed": 0.1, "own": 0.1, "past": 0.0}
+    assert data["result"]["projection"]["start_from"].startswith("$2.20 in year 1")
     assert data["quote"]["returns"][0] < 0.1 < data["quote"]["returns"][2]
     bad = client.get("/api/valuation/buffett?ticker=abc&period=2025Q4&exit_pe=-3")
     assert bad.status_code == 422 and "exit_pe must be positive" in bad.get_json()["error"]

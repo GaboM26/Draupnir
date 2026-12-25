@@ -179,6 +179,21 @@ export interface Scenario {
   period_return: number | null;
 }
 
+export interface Caution {
+  title: string;
+  text: string;
+}
+
+/** What a model projects, per share (src/draupnir/models/valuation.py has the rest). */
+export interface Projection {
+  what: string; // "EPS" or "free cash flow"
+  start_from: string;
+  growth_years: number;
+  discount: number;
+  paid_out: number; // the part of it paid to holders each year
+  after: string;
+}
+
 export interface ValuationPage {
   model: ValuationModel;
   company: Company;
@@ -189,11 +204,19 @@ export interface ValuationPage {
     intrinsic_value: number;
     verdict: string;
     steps: Step[];
-    warnings: string[];
+    warnings: Caution[];
+    projection: Projection | null;
     dividends: number[];
     scenarios: Scenario[]; // Buffettology: the sale at each exit P/E
   };
-  quote: (Quote & { verdict: string; returns: (number | null)[]; assumes: string | null }) | Reason; // returns: one per scenario; assumes: the growth the price needs, in words
+  quote:
+    | (Quote & {
+        verdict: string;
+        returns: (number | null)[]; // one per scenario
+        assumes: string | null; // the growth the price needs, in words
+        growth: Record<"needed" | "own" | "past", number | null> | null; // the same as rates, yearly
+      })
+    | Reason;
 }
 
 export type Outcome = "Pass" | "Fail" | "Not enough data" | "Not applicable";

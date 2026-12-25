@@ -45,7 +45,7 @@ value" line before the terminal value; default 0 = the previous model unchanged.
 financial summary page, `!compare` (a section) and `!summary` / `!ratios` (a field) show the estimates: EPS for the
 current and next fiscal year, expected EPS growth (unheld) and forward P/E on next year's estimate.
 
-Buffettology (owner, 2026-12-21; the default valuation): one stock page "Valuation" with a model dropdown (`?model=buffett|dcf|pe`;
+Buffettology (owner, 2026-12-21; the default valuation): one stock page "Valuation" with a model switch (`?model=buffett|dcf|pe`;
 old /dcf and /pe addresses redirect) and each model's settings behind a gear. services/valuation/buffett.py: pooled ROE (net income for common /
 start-of-year equity) over up to ten 10-K years; payout (dividends per share / EPS, else dividends paid / net income) of the last
 fiscal year, the record's after a loss or when over 100% on an EPS over 25% below year 1's (owner, 2026-12-23), or typed (`payout`); growth = ROE x (1 - payout), held 0-20%, through
@@ -66,6 +66,11 @@ What today's price assumes (owner, 2026-12-24; all three models, pages and cards
 its value equals today's price, beside the steady growth that gives the model's own value (never the average of its rates: a
 front-loaded path is worth more, and the box would contradict the verdict) and past EPS growth, with the EPS it starts from. Each model reduces itself to a `Projection` (per share: a start
 that grows, the part paid out, an end multiple); services/returns.growth_needed solves it by bisection, `price_assumes` words it for both. No rate outside -50%..100%.
+
+Valuation page design (owner, 2026-12-24: "double warnings" made it unreadable): the value first, on a line from zero with today's price
+(ValueScale.tsx); then "What today's price assumes" as figures (`quote.growth`, returns.assumed_growth) beside "Read with care"; the calculation folded.
+A warning is a `Caution(title, text)`: a short title to scan, and a text that stands alone (the bot shows only the text). No boxes or accent colors for
+notes. Typeface: Geist (next/font, downloaded at build time, served by the site).
 
 Beta and CAPM discount rate (since 2026-12-06, owner): beta = covariance / variance of five years of monthly
 total returns (Yahoo adjusted closes) against SPY, adjusted 2/3 raw + 1/3 (services/market.py). The ratios
@@ -362,7 +367,7 @@ arguments, so they stay pure, testable, and portable (e.g. to a serverless funct
 To add or replace a valuation model: subclass `services.valuation.base.ValuationModel`, implement
 `default_params` and `calculate`, add an instance to `MODELS` in `services/valuation/__init__.py`;
 it gets an API page at `/api/valuation/<name>` automatically; for the web page, add it to `MODELS` in
-`frontend/app/components/stock/Valuation.tsx` (the Valuation page's dropdown) and, if it needs them, its own hints there.
+`frontend/app/components/stock/Valuation.tsx` (the Valuation page's switch) and, if it needs them, its own hints there.
 
 Frontend split (owner, 2026-12-13): the web UI is a Next.js app in `frontend/` (App Router, TypeScript,
 Tailwind; a few Vitest tests) over the JSON API in `api/endpoints.py`. The old Flask/Jinja pages, their templates and

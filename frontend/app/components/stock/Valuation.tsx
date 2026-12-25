@@ -1,15 +1,16 @@
 "use client";
 import Form from "next/form";
-import { useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { dollars, number, percent } from "@/lib/format";
+import { amount, dollars, longDate, number, percent } from "@/lib/format";
 import { securityHref } from "@/lib/tools";
-import type { ValuationModel, ValuationPage } from "@/lib/types";
+import type { Step, ValuationModel, ValuationPage } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 import Answer from "../Answer";
-import { Verdict } from "../Badge";
-import Facts, { Fact } from "../Facts";
+import { verdictTone } from "../Badge";
 import { useStock } from "./StockShell";
+import ValueScale from "./ValueScale";
 
 /** The valuation models, the first the default (owner: Buffettology first, the DCF and P/E as overrides). */
 export const MODELS = [
@@ -18,42 +19,47 @@ export const MODELS = [
   { name: "pe", label: "Price / earnings" },
 ];
 
-const label = (key: string) => (key[0].toUpperCase() + key.slice(1)).replaceAll("_", " ");
-const returnText = (rate: number | null | undefined) => (rate == null ? "n/a" : `${percent(rate)} a year`);
+const LABELS: Record<string, string> = { exit_pe: "Exit P/E", max_pe: "Max P/E" };
+const label = (key: string) => LABELS[key] ?? (key[0].toUpperCase() + key.slice(1)).replaceAll("_", " ");
+const returnText = (rate: number | null | undefined) => (rate == null ? "n/a" : percent(rate));
 
-/** The Valuation page: a model picked from the dropdown (`?model=`), its settings, the value and how it was worked out. */
+/** A step's value with its unit: "111.29%", "$266,666.0 m", "24,186.0 m". */
+function stepValue({ shown_value, unit, in_millions }: Step): string {
+  if (unit === "%") return `${number(shown_value)}%`;
+  if (in_millions) return unit.startsWith("USD") ? `${amount(shown_value, (v) => `$${number(v, 1)}`)} m` : `${number(shown_value, 1)} m`;
+  return number(shown_value);
+}
+
+/** The Valuation page: a model (`?model=`), what it says the company is worth, and, on demand, its settings and how
+ * the value was worked out. */
 export default function Valuation() {
   const { ticker } = useStock();
-  const router = useRouter();
   const query = useSearchParams();
   const requested = query.get("model");
   const name = MODELS.some((model) => model.name === requested) ? requested! : MODELS[0].name;
   const [state, retry] = useApi<{ model: ValuationModel }>(`valuation/${name}`);
 
   // another model keeps only the period: one model's settings mean nothing to another
-  function pick(next: string) {
-    const kept = new URLSearchParams({ model: next });
+  function href(model: string) {
+    const kept = new URLSearchParams({ model });
     const period = query.get("period");
     if (period) kept.set("period", period);
-    router.push(`${securityHref("stock", ticker, "valuation")}?${kept}`);
+    return `${securityHref("stock", ticker, "valuation")}?${kept}`;
   }
 
   return (
-    <>
-      <label className="model-picker">
-        Model
-        <select value={name} onChange={(event) => pick(event.target.value)}>
-          {MODELS.map((model) => (
-            <option key={model.name} value={model.name}>
-              {model.label}
-            </option>
-          ))}
-        </select>
-      </label>
+    <div className="valuation">
+      <nav className="switch" aria-label="Valuation model">
+        {MODELS.map((model) => (
+          <Link key={model.name} href={href(model.name)} aria-current={model.name === name ? "page" : undefined}>
+            {model.label}
+          </Link>
+        ))}
+      </nav>
       <Answer state={state} retry={retry} loading="Loading the model…">
         {(page) => <Valued key={page.model.name} model={page.model} />}
       </Answer>
-    </>
+    </div>
   );
 }
 
@@ -62,92 +68,29 @@ function Valued({ model }: { model: ValuationModel }) {
   const query = useSearchParams();
   const typed = Object.fromEntries(["period", ...Object.keys(model.params)].map((key) => [key, query.get(key) ?? ""]));
   const [state, retry] = useApi<ValuationPage>(`valuation/${model.name}`, { ticker, ...typed });
-  // open when a setting in the address differs from its default (a Recalculate writes them all)
+  // open when the address has a setting that differs from its default (a Recalculate writes them all)
   const [open, setOpen] = useState(() =>
     Object.entries(model.params).some(([key, value]) => typed[key] !== "" && typed[key] !== String(value ?? "")),
   );
   return (
     <>
-      <Answer state={state} retry={retry} loading="Valuing…">
-        {({ result, quote }) => (
-          <>
-            {result.warnings.length > 0 && (
-              <div className="message" role="note">
-                <strong>Read this value with care</strong>
-                <ul>
-                  {result.warnings.map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            <Facts>
-              <Fact label={`${model.label} value per share`} note={`on figures to ${result.fiscal_period}`}>
-                {dollars(result.intrinsic_value)}
-              </Fact>
-              {"error" in quote ? (
-                <Fact label="Price today" note={quote.error}>n/a</Fact>
-              ) : (
-                <Fact label="Price today" note={<Verdict text={quote.verdict} />}>{dollars(quote.price)}</Fact>
-              )}
-              <Fact label={`Price on ${result.price_date}`} note={<Verdict text={result.verdict} />}>
-                {dollars(result.current_price)}
-              </Fact>
-            </Facts>
-            {!("error" in quote) && quote.assumes && (
-              <section className="message">
-                <h2>What today&apos;s price assumes</h2>
-                <p>{quote.assumes}</p>
-              </section>
-            )}
-            {result.scenarios.length > 0 && (
-              <div className="scroll">
-                <table>
-                  <caption>At each exit P/E</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Sale at</th>
-                      <th scope="col" className="num">Sale price</th>
-                      <th scope="col" className="num">Value today</th>
-                      <th scope="col" className="num">Return at today&apos;s price</th>
-                      <th scope="col" className="num">Return at {result.price_date} price</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {result.scenarios.map((scenario, i) => (
-                      <tr key={scenario.label}>
-                        <th scope="row">{scenario.label}</th>
-                        <td className="num">{dollars(scenario.exit_price)}</td>
-                        <td className="num">{dollars(scenario.value)}</td>
-                        <td className="num">{"error" in quote ? "n/a" : returnText(quote.returns[i])}</td>
-                        <td className="num">{returnText(scenario.period_return)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </>
-        )}
-      </Answer>
-      <h2>Assumptions</h2>
-      {/* keyed so the inputs follow the address */}
-      <Form key={query.toString()} action={securityHref("stock", ticker, "valuation")} className="params">
-        <input type="hidden" name="model" value={model.name} />
-        <label>
-          Fiscal period
-          <input name="period" defaultValue={typed.period} pattern="\d{4}[Qq][1-4]" placeholder="latest" />
-        </label>
-        <button
-          type="button"
-          className="settings-toggle"
-          aria-expanded={open}
-          aria-controls="valuation-settings"
-          onClick={() => setOpen(!open)}
-        >
-          <span aria-hidden="true">⚙</span> Settings
-        </button>
-        <div id="valuation-settings" className="settings" hidden={!open}>
+      <button
+        type="button"
+        className="quiet settings-toggle"
+        aria-expanded={open}
+        aria-controls="valuation-settings"
+        onClick={() => setOpen(!open)}
+      >
+        <span aria-hidden="true">⚙</span> Settings
+      </button>
+      <section id="valuation-settings" className="settings" aria-label="Settings" hidden={!open}>
+        {/* keyed so the inputs follow the address */}
+        <Form key={query.toString()} action={securityHref("stock", ticker, "valuation")} className="params">
+          <input type="hidden" name="model" value={model.name} />
+          <label>
+            Fiscal period
+            <input name="period" defaultValue={typed.period} pattern="\d{4}[Qq][1-4]" placeholder="latest" />
+          </label>
           {Object.entries(model.params).map(([key, value]) => (
             <label key={key}>
               {label(key)}
@@ -155,113 +98,276 @@ function Valued({ model }: { model: ValuationModel }) {
                 name={key}
                 defaultValue={typed[key] || (value ?? "")}
                 inputMode="decimal"
-                required={open && value !== null} // a hidden input cannot show why it is invalid
+                required={value !== null}
                 placeholder={value === null ? (model.blank[key] ?? "from history") : undefined}
               />
             </label>
           ))}
+          <button type="submit">Recalculate</button>
+        </Form>
+        <Assumptions model={model} typed={typed} result={state.status === "done" ? state.data.result : null} />
+      </section>
+      <Answer state={state} retry={retry} loading="Valuing…">
+        {(page) => <Result page={page} label={model.label} />}
+      </Answer>
+    </>
+  );
+}
+
+function Result({ page: { result, quote }, label }: { page: ValuationPage; label: string }) {
+  const today = "error" in quote ? null : quote;
+  const verdict = (text: string) => text.replace(/\.$/, "");
+  return (
+    <>
+      <section className="worth" aria-label="Value per share">
+        <div>
+          <p className="muted">{label} value per share</p>
+          <p className="value">{amount(result.intrinsic_value, dollars)}</p>
+          {today ? (
+            <p className={`verdict ${verdictTone(today.verdict)}`}>{verdict(today.verdict)}</p>
+          ) : (
+            <p className="muted">No price today: {"error" in quote && quote.error}</p>
+          )}
         </div>
-        <button type="submit">Recalculate</button>
-      </Form>
-      <Hints model={model.name} />
-      {state.status === "done" && (
-        <>
-          <h2>Calculation</h2>
-          <p className="hint">
-            Company-wide amounts are in millions (USD m, shares m); per-share values, prices and ratios in plain USD.
+        <div>
+          {today && <ValueScale tone={verdictTone(today.verdict)} price={today.price} value={result.intrinsic_value} range={result.scenarios.map((s) => s.value)} />}
+          <p className="muted basis">
+            {today && result.scenarios.length > 1 && "The shaded part spans the values at the sale P/Es below. "}
+            {today && Math.min(result.intrinsic_value, ...result.scenarios.map((s) => s.value)) < 0 && "The thin mark is zero. "}
+            On figures to {result.fiscal_period}. At that period&apos;s end, {longDate(result.price_date)}, the price was{" "}
+            {dollars(result.current_price)}: {verdict(result.verdict).replace(/^[A-Z]/, (first) => first.toLowerCase())}.
           </p>
+        </div>
+      </section>
+
+      <div className="reading">
+        {today?.assumes && <Assumes quote={{ ...today, assumes: today.assumes }} projection={result.projection} countsDividends={result.dividends.length > 0} />}
+        {result.warnings.length > 0 && (
+          <section>
+            <h2>Read with care</h2>
+            <ul className="cautions">
+              {result.warnings.map((caution) => (
+                <li key={caution.title}>
+                  <details>
+                    <summary>{caution.title}</summary>
+                    <p>{caution.text}</p>
+                  </details>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+
+      {result.scenarios.length > 0 && (
+        <section>
+          <h2 id="exits">What you would earn</h2>
+          <p className="hint">The yearly return of buying now, collecting the dividends and selling at each P/E.</p>
           <div className="scroll">
-            <table>
+            <table aria-labelledby="exits">
               <thead>
                 <tr>
-                  <th scope="col">Step</th>
-                  <th scope="col" className="num">Value</th>
-                  <th scope="col">Unit</th>
-                  <th scope="col">Calculation</th>
+                  <th scope="col">Sale at</th>
+                  <th scope="col" className="num">Sale price</th>
+                  <th scope="col" className="num">Value today</th>
+                  <th scope="col" className="num">Yearly return at today&apos;s price</th>
+                  <th scope="col" className="num">At the {result.price_date} price</th>
                 </tr>
               </thead>
               <tbody>
-                {state.data.result.steps.map((step, i) => (
-                  <tr key={i}>
-                    <th scope="row">{step.label}</th>
-                    <td className="num">{number(step.shown_value, step.in_millions ? 1 : 2)}</td>
-                    <td className="unit">{step.unit}</td>
-                    <td className="formula">{step.formula}</td>
+                {result.scenarios.map((scenario, i) => (
+                  <tr key={scenario.label}>
+                    <th scope="row">{scenario.label}</th>
+                    <td className="num">{dollars(scenario.exit_price)}</td>
+                    <td className="num">{dollars(scenario.value)}</td>
+                    <td className="num strong">{returnText(today?.returns[i])}</td>
+                    <td className="num muted">{returnText(scenario.period_return)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        </>
+        </section>
       )}
-    </>
-  );
-}
 
-function MaxPe() {
-  return (
-    <>
-      Max P/E left blank is the limit for the company&apos;s industry (software 35, large banks 14, soft drinks 26), from US
-      market figures of January 2026 held to 10-35, or 25 where there is none; type your own to replace it.
-    </>
-  );
-}
-
-function Hints({ model }: { model: string }) {
-  if (model === "buffett") {
-    return (
-      <details className="hint">
-        <summary>What the assumptions mean</summary>
-        <p>
-          Buffettology treats the company&apos;s equity like a bond whose interest is its return on equity: the earnings it
-          keeps earn that return again, so they grow by return on equity x the share kept (held to 0-20%). That rate holds
-          through Growth years (5), then slides to Final growth (4%) by the last year. You collect the
-          dividends and sell at the end of the holding period. The first year&apos;s earnings are what the latest balance
-          sheet&apos;s equity earns at the record&apos;s return, not last year&apos;s EPS (used only when a very high return
-          on a small past equity would more than double it). Years that started with negative equity are left out.
-        </p>
-        <p>
-          Years is the holding period (15 by default; 10, with Growth years also 10, projects like the classic spreadsheet). Discount is the return you require, 12%
-          by default: the value is the most you can pay and still earn it. Rates are fractions (0.12 = 12%).
-        </p>
-        <p>
-          Exit P/E left blank sells at the company&apos;s past low, median and high P/E (each fiscal year&apos;s end price /
-          that year&apos;s EPS, up to ten years), none over Max P/E; type your own fair multiple to use it instead, whatever Max P/E says. <MaxPe /> Growth left blank is return
-          on equity x share kept; type a rate to override it. Payout left blank is the last fiscal year&apos;s dividends /
-          earnings. No taxes are taken off.
-        </p>
+      <details className="workings">
+        <summary>How it was calculated</summary>
+        <p className="hint">{result.steps.length} steps. Amounts marked m are in millions; the rest are per share or plain numbers.</p>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Step</th>
+                <th scope="col" className="num">Value</th>
+                <th scope="col">Calculation</th>
+              </tr>
+            </thead>
+            <tbody>
+              {result.steps.map((step, i) => (
+                <tr key={i}>
+                  <th scope="row">{step.label}</th>
+                  <td className="num">{stepValue(step)}</td>
+                  <td className="formula">{step.formula}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </details>
+    </>
+  );
+}
+
+/** The yearly growth today's price needs, beside the model's own and the past; in words when no rate gives the price. */
+function Assumes({ quote, projection, countsDividends }: {
+  quote: { price: number; verdict: string; assumes: string; growth: Record<"needed" | "own" | "past", number | null> | null };
+  projection: ValuationPage["result"]["projection"];
+  countsDividends: boolean; // false: the model leaves them out, so the return comes before them
+}) {
+  const growth = quote.growth;
+  if (!projection || !growth || growth.needed === null) {
+    return (
+      <section>
+        <h2>What today&apos;s price assumes</h2>
+        <p>{quote.assumes}</p>
+      </section>
     );
   }
-  const dcf = model === "dcf";
+  // a DCF discounts at the cost of all capital, so its rate is not what a shareholder earns
+  const earns = projection.what === "EPS";
+  const rate = `${percent(projection.discount)} a year${countsDividends ? "" : " before dividends"}`;
+  const pace = `${projection.what} ${growth.needed < 0 ? "shrinks" : "grows"} ${percent(Math.abs(growth.needed))} a year`;
+  const signed = (rate: number) => amount(rate, percent);
+  return (
+    <section>
+      <h2>What today&apos;s price assumes</h2>
+      <dl className="growth">
+        <div className="needed">
+          <dt>
+            Yearly {projection.what} growth needed {earns ? `to earn ${rate}` : "for a fair price"}
+          </dt>
+          <dd className={verdictTone(quote.verdict)}>{signed(growth.needed)}</dd>
+        </div>
+        {growth.own !== null && (
+          <div>
+            <dt>Growth behind the model&apos;s value</dt>
+            <dd>{signed(growth.own)}</dd>
+          </div>
+        )}
+        {growth.past !== null && (
+          <div>
+            <dt>Past EPS growth</dt>
+            <dd>{signed(growth.past)}</dd>
+          </div>
+        )}
+      </dl>
+      <p className="hint">
+        {earns
+          ? `Buy at ${dollars(quote.price)} and you earn ${rate} (the discount rate) if ${pace}`
+          : `${dollars(quote.price)} is a fair price at a ${percent(projection.discount)} discount rate if ${pace}`}{" "}
+        for {projection.growth_years} year{projection.growth_years > 1 && "s"} from {projection.start_from}, then{" "}
+        {projection.after}. {earns ? "Anything better earns you more, anything worse less." : "Anything better makes it cheap, anything worse expensive."}
+        {growth.past !== null && " Past growth compares three-year medians of 10-K EPS, seven years apart."}
+      </p>
+    </section>
+  );
+}
+
+const MAX_PE =
+  "The highest P/E to sell at. Blank is the limit for the company's industry, set from the market value / earnings of its profitable US companies; a general one where there is none.";
+const CONSENSUS =
+  "Blank is analysts' expected EPS growth (Yahoo Finance, held to 0-20%) when valuing the latest period; for a past period, or a company analysts do not cover, it is";
+const COST_OF_EQUITY =
+  "the 10-year Treasury yield + beta (five years of monthly returns against the S&P 500, adjusted toward 1) x Premium, as of the period's end, or 9% when there are not enough prices";
+const PREMIUM =
+  "What investors ask for owning stocks over Treasury bonds (5% is Kroll's recommendation). Used only when Discount is blank.";
+
+/** Each model in a sentence or two, and what each of its settings does. */
+const MEANINGS: Record<string, { idea: string; settings: Record<string, string> } | undefined> = {
+  buffett: {
+    idea: "Buffettology treats the company's equity like a bond whose interest is its return on equity: the earnings it keeps earn that return again, so they grow. You collect the dividends and sell at the end. The first year's earnings are what today's equity earns at that return, or last year's EPS when a very high return would more than double it. Years that started with negative equity are left out. No taxes are taken off.",
+    settings: {
+      years: "How long you hold the stock before selling it.",
+      discount: "The yearly return you require. The value is the most you can pay and still earn it.",
+      exit_pe: "The P/E you sell at. Blank uses the company's own low, median and high of up to ten fiscal years (year-end price / that year's EPS), none over Max P/E; the median gives the headline value. A typed one is used as it is, whatever Max P/E says.",
+      max_pe: MAX_PE,
+      growth: "How fast EPS grows a year at first. Blank is return on equity x the share of earnings kept, held to 0-20%.",
+      growth_years: "The last year EPS still grows at the full Growth rate (year 1 is the starting EPS); after it, growth slows toward Final growth. Set to Years or more, it never slows. Growth compounds, so this moves a fast grower's value a lot: EPS growing 20% a year from year 1 to year 15 ends up 13 times as large.",
+      final_growth: "The growth rate reached in the last year, once Growth years are over. Not used when growth never slows, or is already lower.",
+      payout: "The share of earnings paid out as dividends; the rest is kept and feeds growth. Blank is the last fiscal year's, or the whole record's when that year was a loss, or paid out more than it earned on unusually weak earnings.",
+    },
+  },
+  dcf: {
+    idea: "The DCF adds up the cash the whole business is expected to produce, in today's money, then adds its cash and subtracts its debt. It starts from the last four quarters' free cash flow, with after-tax interest added back.",
+    settings: {
+      years: "How many years of cash flow are projected one by one.",
+      growth: `How fast free cash flow grows in the first year. ${CONSENSUS} 9%.`,
+      decline: "How much growth shrinks each year: at 5%, a growth of 20% is followed by 19%.",
+      discount: `The yearly return lenders and shareholders require together (WACC). Blank blends the after-tax cost of debt with the cost of equity: ${COST_OF_EQUITY}.`,
+      premium: PREMIUM,
+      terminal_growth: "Growth forever after the projected years and any Fade. It must be below Discount.",
+      fade: "How many more years growth takes to slide down to Terminal growth; 0 drops it there at once.",
+    },
+  },
+  pe: {
+    idea: "The P/E model grows the company's average EPS of the last three years, sells at its median P/E of the last five years, and brings that price back to today. For a fast grower the average is stricter than it looks. Dividends are left out.",
+    settings: {
+      years: "How many years EPS grows before the sale.",
+      max_pe: MAX_PE,
+      growth: `How fast EPS grows a year. ${CONSENSUS} the company's own past growth (also held to 0-20%), or 9% when that cannot be measured.`,
+      discount: `The yearly return you require. Blank is the cost of equity: ${COST_OF_EQUITY}.`,
+      premium: PREMIUM,
+    },
+  },
+};
+
+/** The step that shows what a setting left blank became (services/valuation). */
+const STEP_OF: Record<string, string> = {
+  growth: "Growth rate", payout: "Payout", discount: "Discount rate", max_pe: "Highest P/E for the sale",
+};
+const PLAIN = ["years", "growth_years", "fade", "exit_pe", "max_pe"]; // the other settings are rates
+
+/** Every setting in a bullet: the value used for this company, and what it does. */
+function Assumptions({ model, typed, result }: {
+  model: ValuationModel;
+  typed: Record<string, string>;
+  result: ValuationPage["result"] | null;
+}) {
+  const meaning = MEANINGS[model.name];
+  if (!meaning) return null;
+
+  const shown = (key: string, value: string | number) =>
+    Number.isFinite(Number(value)) ? (PLAIN.includes(key) ? String(value) : percent(Number(value))) : null;
+
+  function used(key: string): string | null {
+    const given = typed[key].trim() || model.params[key];
+    if (given !== null) return shown(key, given);
+    if (key === "exit_pe") return result && result.scenarios.map((scenario) => scenario.label).join("; ");
+    const step = result?.steps.find(({ label }) => label === STEP_OF[key]);
+    return step ? stepValue(step) : null;
+  }
+
   return (
     <details className="hint">
       <summary>What the assumptions mean</summary>
-      <p>Rates are fractions (0.09 = 9%). Years is the projection horizon.</p>
-      <p>
-        Growth left blank is analysts&apos; expected EPS growth (Yahoo Finance consensus, held to 0-20%) when valuing the
-        latest period; for a past period, or a company analysts do not cover, it comes from the company&apos;s own history
-        (P/E) or is 9% (DCF). It is the only forward-looking input.
-      </p>
-      {!dcf && (
-        <p>
-          The sale is at the company&apos;s median P/E of the last five years, but not over Max P/E. <MaxPe /> It is applied to
-          average earnings of three years, so for a fast grower it is stricter than it looks.
-        </p>
-      )}
-      <p>
-        Discount left blank is the CAPM cost of equity at the period end: the 10-year Treasury yield + beta (five years of
-        monthly returns against the S&amp;P 500, adjusted toward 1) x the equity risk premium (5% by default, Kroll&apos;s
-        recommendation); 9% when there are not enough prices.
-      </p>
-      {dcf && (
-        <p>
-          The DCF blends that cost of equity with the after-tax cost of debt into the WACC; its cash flow adds back after-tax
-          interest so it is the whole firm&apos;s, and debt is subtracted once at the end. A typed discount is used as the
-          WACC. Fade is how many years after the horizon growth takes to slide down to the terminal rate; 0 drops it there at
-          once.
-        </p>
-      )}
+      <p>{meaning.idea}</p>
+      <ul>
+        {Object.keys(model.params).map((key) => {
+          const value = used(key);
+          const standard = model.params[key];
+          const text = typed[key].trim();
+          const note = standard === null ? !text && "left blank" : text && Number(text) !== standard && `default ${shown(key, standard)}`;
+          return (
+            <li key={key}>
+              <strong>{label(key)}{value && `: ${value}`}</strong>
+              {value && note && ` (${note})`}
+              <br />
+              {meaning.settings[key]}
+            </li>
+          );
+        })}
+      </ul>
+      <p>Type rates as fractions: 0.12 is 12%.</p>
     </details>
   );
 }

@@ -69,7 +69,7 @@ import pandas as pd
 
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import split_fiscal_period
-from draupnir.models.valuation import PERCENT, SHARES_MILLIONS, USD_MILLIONS, Projection, Step, ValuationResult
+from draupnir.models.valuation import PERCENT, SHARES_MILLIONS, USD_MILLIONS, Caution, Projection, Step, ValuationResult
 from draupnir.services import market
 from draupnir.services.figures import period_end, total_debt, trailing_capex
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
@@ -180,9 +180,11 @@ class DcfModel(ValuationModel):
         tax_rate, tax_step, tax_warning = _tax_rate(inputs)
         warnings = [tax_warning] if tax_warning and (interest > 0 or inputs.debt > 0) else []
         if inputs.interest_expense is None and inputs.debt > 0:
-            warnings.append(f"Interest expense is not reported for each of the four quarters to {inputs.fiscal_period}, "
-                            f"though the company has {m(inputs.debt)} million USD of debt: none is "
-                            "added back, so the free cash flow is understated.")
+            warnings.append(Caution(
+                "Interest expense not reported",
+                f"Interest expense is not reported for each of the four quarters to {inputs.fiscal_period}, "
+                f"though the company has {m(inputs.debt)} million USD of debt: none is "
+                "added back, so the free cash flow is understated."))
         if params["discount"] is not None:
             discount_rate = params["discount"]
             discount_steps = [Step(DISCOUNT_LABEL, discount_rate, "given (used as the WACC)", PERCENT)]
@@ -219,9 +221,11 @@ class DcfModel(ValuationModel):
                           f"{m(inputs.operating_cash_flow)} + {m(interest)} x (1 - {tax_rate}) (after-tax interest) "
                           f"- {m(inputs.capital_expenditures)}", USD_MILLIONS))
         if fcf <= 0:
-            warnings.append(f"Free cash flow over the last 12 months is {'negative' if fcf < 0 else 'zero'} "
-                            f"({m(fcf)} million USD): growing it forward cannot give a meaningful value. A DCF does "
-                            "not fit a company spending more than it brings in (heavy build-outs, early growth).")
+            warnings.append(Caution(
+                f"Free cash flow is {'negative' if fcf < 0 else 'zero'}",
+                f"Free cash flow over the last 12 months is {'negative' if fcf < 0 else 'zero'} "
+                f"({m(fcf)} million USD): growing it forward cannot give a meaningful value. A DCF does "
+                "not fit a company spending more than it brings in (heavy build-outs, early growth)."))
 
         # Steps 2 and 3: grow, then discount, each projected year.
         present_values, starting_fcf = [], fcf
@@ -271,12 +275,13 @@ class DcfModel(ValuationModel):
         # No share when the present values sum to zero (zero free cash flow throughout; warned above).
         terminal_share = terminal_present_value / sum_present_values if sum_present_values else None
         if fcf > 0 and terminal_share is not None and terminal_share > MAX_TERMINAL_SHARE:
-            warnings.append(
+            warnings.append(Caution(
+                f"{terminal_share:.0%} of the present values lie beyond year {last}",
                 f"The terminal value is {terminal_share:.1%} of the present values "
                 f"(typically 60-80%): the result rests mostly on growth after year {last}. With the discount rate "
                 f"({discount_rate:.2%}) only {(discount_rate - terminal_growth) * 100:.2f} points above terminal growth "
                 f"({terminal_growth:.2%}), small changes in either move it a lot. Compare the exit-multiple value, "
-                "or let growth slide down gradually with fade.")
+                "or let growth slide down gradually with fade."))
         company_value = cents(sum_present_values + inputs.cash - inputs.debt)
         value_per_share = company_value / inputs.shares_outstanding
         steps.append(Step(
@@ -315,7 +320,7 @@ class DcfModel(ValuationModel):
         )
 
 
-def _tax_rate(inputs: DcfInputs) -> tuple[float, Step, str | None]:
+def _tax_rate(inputs: DcfInputs) -> tuple[float, Step, Caution | None]:
     """Income tax / income before taxes over the last 12 months, else the US federal rate and a warning."""
     if inputs.income_tax is None or inputs.income_before_taxes is None:
         reason = "income tax or income before taxes not reported"
@@ -326,14 +331,15 @@ def _tax_rate(inputs: DcfInputs) -> tuple[float, Step, str | None]:
             return rate, Step(TAX_LABEL, rate, f"{m(tax)} (income tax) / {m(pretax)} (income before taxes)", PERCENT), None
         reason = f"filed rate {m(tax)} / {m(pretax)} is not between 0% and {MAX_TAX_RATE:.0%}"
     return (STATUTORY_TAX_RATE, Step(TAX_LABEL, STATUTORY_TAX_RATE, f"{STATUTORY_TAX_RATE} (US federal rate): {reason}", PERCENT),
-            f"Tax rate assumed at the {STATUTORY_TAX_RATE:.0%} US federal rate: {reason}.")
+            Caution(f"Tax rate assumed at {STATUTORY_TAX_RATE:.0%}",
+                    f"Tax rate assumed at the {STATUTORY_TAX_RATE:.0%} US federal rate: {reason}."))
 
 
 TAX_LABEL = "Tax rate"
 
 
 def _wacc(ticker: str, day, params: Mapping[str, float | None], capm: CapmLookup | None, inputs: DcfInputs,
-          price: float, interest: float, tax_rate: float) -> tuple[float, list[Step], list[str]]:
+          price: float, interest: float, tax_rate: float) -> tuple[float, list[Step], list[Caution]]:
     """The weighted average cost of capital as of `day`, the steps that show it and warnings."""
     equity_rate, steps, capm_inputs, warning = equity_cost(ticker, day, params["premium"], capm, "Cost of equity")
     warnings = [warning] if warning else []
@@ -354,7 +360,9 @@ def _wacc(ticker: str, day, params: Mapping[str, float | None], capm: CapmLookup
             how = f"{capm_inputs.risk_free} (risk-free) + {DEBT_SPREAD} (spread): {reason}"
         else:
             debt_rate, how = equity_rate, f"the cost of equity: {reason}, and no risk-free rate"
-        warnings.append(f"Cost of debt assumed at {debt_rate:.2%}, not measured: {reason}.")
+        warnings.append(Caution(
+            f"Cost of debt assumed at {debt_rate:.2%}",
+            f"Cost of debt assumed at {debt_rate:.2%}, not measured: {reason}."))
     steps.append(Step("Cost of debt", debt_rate, how, PERCENT))
     rate, formula = market.wacc(equity, debt, equity_rate, debt_rate, tax_rate)
     steps.append(Step(DISCOUNT_LABEL, rate, f"WACC: {formula}", PERCENT))

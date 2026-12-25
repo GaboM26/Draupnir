@@ -159,7 +159,8 @@ def test_blank_discount_is_the_capm_cost_of_equity():
 def test_warning_when_cost_of_equity_is_assumed():
     result = MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 20.0,
                                     {"years": 2, "max_pe": None, "growth": 0.1, "discount": None, "premium": 0.05})
-    assert result.warnings == ("Cost of equity assumed at 9%, not measured from the market: no market prices on this server.",)
+    assert [(w.title, w.text) for w in result.warnings] == [
+        ("Cost of equity assumed at 9%", "Cost of equity assumed at 9%, not measured from the market: no market prices on this server.")]
     given = MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 20.0, {"years": 2, "max_pe": None, "growth": 0.1, "discount": 0.1})
     assert given.warnings == ()
 
@@ -179,10 +180,10 @@ def test_the_sale_is_at_no_more_than_the_industrys_limit():
                                       {"years": 2, "max_pe": None, "growth": 0.1, "discount": 0.1, **given}, sic=sic)
     software = value(7372)
     assert software.intrinsic_value == 105.0 and software.projection.exit_multiple == 35    # 3.63 x 35 / 1.21
-    assert any("median past P/E is 44.44; the sale is limited to 35" in w and "SEC code 7372" in w for w in software.warnings)
+    assert any("median past P/E is 44.44; the sale is limited to 35" in w.text and "SEC code 7372" in w.text for w in software.warnings)
     assert value().projection.exit_multiple == 25                                           # no code: the default
     unlimited = value(7372, max_pe=60)
-    assert unlimited.projection.exit_multiple == 44.44 and not any("limited" in w for w in unlimited.warnings)
+    assert unlimited.projection.exit_multiple == 44.44 and not any("limited" in w.text for w in unlimited.warnings)
     with pytest.raises(AnalysisError, match="max_pe must be positive"):
         value(max_pe=0)
 

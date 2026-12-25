@@ -137,7 +137,7 @@ def _valuation_embed(model: ValuationModel) -> Callable[[Sources, list[str]], di
                         value=f"${result.current_price:,.2f} · {result.price_date}\n{_mark(result.intrinsic_value, result.current_price)} {result.verdict}")
         if result.warnings:   # before the calculation table, so size trims drop the table first
             embed.add_field(name="⚠️ Read this value with care", inline=False,
-                            value=_clip("\n".join(f"• {w}" for w in result.warnings), FIELD_LIMIT))
+                            value=_clip("\n".join(f"• {w.text}" for w in result.warnings), FIELD_LIMIT))
         at_price = "today's price" if quote.price else "the period-end price"
         if assumes := price_assumes(price, result.intrinsic_value, result.projection):
             embed.add_field(name=f"What {at_price} assumes", inline=False, value=assumes)

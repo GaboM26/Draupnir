@@ -51,11 +51,18 @@ describe("Valuation", () => {
   });
 
   it("says when dividends are left out, and when EPS may shrink", async () => {
-    const result = { ...page.result, projection: { ...page.result.projection, paid_out: 0 } };
+    const result = { ...page.result, dividends: [], projection: { ...page.result.projection, paid_out: 0 } };
     show("", { ...page, result, quote: { ...page.quote, growth: { needed: -0.03, own: 0.02, past: null } } });
     const box = (await screen.findByRole("heading", { name: "What today's price assumes" })).parentElement!;
     expect(box.textContent).toContain("needed to earn 12.00% a year before dividends");
     expect(box.textContent).toContain("if EPS shrinks 3.00% a year for 14 years");
+  });
+
+  it("does not speak of dividends left out when the company just pays none", async () => {
+    const result = { ...page.result, dividends: [0, 0], projection: { ...page.result.projection, paid_out: 0 } };
+    show("", { ...page, result });
+    const box = (await screen.findByRole("heading", { name: "What today's price assumes" })).parentElement!;
+    expect(box.textContent).not.toContain("before dividends");
   });
 
   it("says it in words when no growth gives today's price", async () => {

@@ -141,7 +141,7 @@ function Result({ page: { result, quote }, label }: { page: ValuationPage; label
       </section>
 
       <div className="reading">
-        {today?.assumes && <Assumes quote={{ ...today, assumes: today.assumes }} projection={result.projection} />}
+        {today?.assumes && <Assumes quote={{ ...today, assumes: today.assumes }} projection={result.projection} countsDividends={result.dividends.length > 0} />}
         {result.warnings.length > 0 && (
           <section>
             <h2>Read with care</h2>
@@ -219,9 +219,10 @@ function Result({ page: { result, quote }, label }: { page: ValuationPage; label
 }
 
 /** The yearly growth today's price needs, beside the model's own and the past; in words when no rate gives the price. */
-function Assumes({ quote, projection }: {
+function Assumes({ quote, projection, countsDividends }: {
   quote: { price: number; verdict: string; assumes: string; growth: Record<"needed" | "own" | "past", number | null> | null };
   projection: ValuationPage["result"]["projection"];
+  countsDividends: boolean; // false: the model leaves them out, so the return comes before them
 }) {
   const growth = quote.growth;
   if (!projection || !growth || growth.needed === null) {
@@ -234,7 +235,7 @@ function Assumes({ quote, projection }: {
   }
   // a DCF discounts at the cost of all capital, so its rate is not what a shareholder earns
   const earns = projection.what === "EPS";
-  const rate = `${percent(projection.discount)} a year${projection.paid_out ? "" : " before dividends"}`;
+  const rate = `${percent(projection.discount)} a year${countsDividends ? "" : " before dividends"}`;
   const pace = `${projection.what} ${growth.needed < 0 ? "shrinks" : "grows"} ${percent(Math.abs(growth.needed))} a year`;
   const signed = (rate: number) => amount(rate, percent);
   return (
@@ -273,7 +274,7 @@ function Assumes({ quote, projection }: {
 }
 
 const MAX_PE =
-  "The highest P/E to sell at. Blank is the limit for the company's industry (software 35, large banks 14, soft drinks 26), from US market figures of January 2026 held to 10-35, or 25 where there is none.";
+  "The highest P/E to sell at. Blank is the limit for the company's industry, set from the market value / earnings of its profitable US companies; a general one where there is none.";
 const CONSENSUS =
   "Blank is analysts' expected EPS growth (Yahoo Finance, held to 0-20%) when valuing the latest period; for a past period, or a company analysts do not cover, it is";
 const COST_OF_EQUITY =

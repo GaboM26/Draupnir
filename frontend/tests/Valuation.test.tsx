@@ -101,12 +101,13 @@ describe("Valuation", () => {
 
   it("explains every setting with the value used, typed, default or worked out", async () => {
     const steps = [{ label: "Growth rate", shown_value: 10, in_millions: false, formula: "", unit: "%" }];
-    show("growth_years=15", { ...page, result: { ...page.result, steps } });
+    show("growth_years=15&payout=5%25", { ...page, result: { ...page.result, steps } });
     await screen.findByText("Growth: 10.00%");
     const items = [...screen.getByText("What the assumptions mean").closest("details")!.querySelectorAll("li")].map((li) => li.textContent!);
     expect(items.length).toBe(Object.keys(model.params).length);
-    expect(items.find((text) => text.startsWith("Growth years: 15"))).toContain("before it starts slowing");
+    expect(items.find((text) => text.startsWith("Growth years: 15 (default 5)"))).toContain("growth slows toward Final growth");
     expect(items.some((text) => text.startsWith("Growth: 10.00% (left blank)"))).toBe(true);
+    expect(items.some((text) => text.startsWith("PayoutThe share"))).toBe(true);           // "5%" is no number: no value
     expect(items.some((text) => text.startsWith("Discount: 12.00%The"))).toBe(true);
     expect(items.some((text) => text.startsWith("Exit P/E: Low past P/E (10.0); Median"))).toBe(true);
   });

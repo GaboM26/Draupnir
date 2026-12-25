@@ -277,23 +277,23 @@ const MAX_PE =
 const CONSENSUS =
   "Blank is analysts' expected EPS growth (Yahoo Finance, held to 0-20%) when valuing the latest period; for a past period, or a company analysts do not cover, it is";
 const COST_OF_EQUITY =
-  "the 10-year Treasury yield + beta (five years of monthly returns against the S&P 500, adjusted toward 1) x Premium, or 9% when there are not enough prices";
+  "the 10-year Treasury yield + beta (five years of monthly returns against the S&P 500, adjusted toward 1) x Premium, as of the period's end, or 9% when there are not enough prices";
 const PREMIUM =
   "What investors ask for owning stocks over Treasury bonds (5% is Kroll's recommendation). Used only when Discount is blank.";
 
 /** Each model in a sentence or two, and what each of its settings does. */
-const MEANINGS: Record<string, { idea: string; settings: Record<string, string> }> = {
+const MEANINGS: Record<string, { idea: string; settings: Record<string, string> } | undefined> = {
   buffett: {
-    idea: "Buffettology treats the company's equity like a bond whose interest is its return on equity: the earnings it keeps earn that return again, so they grow. You collect the dividends and sell at the end. The first year's earnings are what today's equity earns at that return, or last year's EPS when a very high return would more than double it. No taxes are taken off.",
+    idea: "Buffettology treats the company's equity like a bond whose interest is its return on equity: the earnings it keeps earn that return again, so they grow. You collect the dividends and sell at the end. The first year's earnings are what today's equity earns at that return, or last year's EPS when a very high return would more than double it. Years that started with negative equity are left out. No taxes are taken off.",
     settings: {
       years: "How long you hold the stock before selling it.",
       discount: "The yearly return you require. The value is the most you can pay and still earn it.",
-      exit_pe: "The P/E you sell at. Blank uses the company's own past low, median and high, none over Max P/E; the median gives the headline value. A typed one is used as it is, whatever Max P/E says.",
+      exit_pe: "The P/E you sell at. Blank uses the company's own low, median and high of up to ten fiscal years (year-end price / that year's EPS), none over Max P/E; the median gives the headline value. A typed one is used as it is, whatever Max P/E says.",
       max_pe: MAX_PE,
       growth: "How fast EPS grows a year at first. Blank is return on equity x the share of earnings kept, held to 0-20%.",
-      growth_years: "How many years EPS grows at the full Growth rate before it starts slowing toward Final growth. Set to Years or more, it never slows. Growth compounds, so this moves a fast grower's value a lot: EPS growing 20% a year from year 1 to year 15 ends up 13 times as large.",
-      final_growth: "The growth rate reached in the last year, once Growth years are over. Not used when growth never slows.",
-      payout: "The share of earnings paid out as dividends; the rest is kept and feeds growth. Blank is the last fiscal year's, or the whole record's when that year was a loss or unusually weak.",
+      growth_years: "The last year EPS still grows at the full Growth rate (year 1 is the starting EPS); after it, growth slows toward Final growth. Set to Years or more, it never slows. Growth compounds, so this moves a fast grower's value a lot: EPS growing 20% a year from year 1 to year 15 ends up 13 times as large.",
+      final_growth: "The growth rate reached in the last year, once Growth years are over. Not used when growth never slows, or is already lower.",
+      payout: "The share of earnings paid out as dividends; the rest is kept and feeds growth. Blank is the last fiscal year's, or the whole record's when that year was a loss, or paid out more than it earned on unusually weak earnings.",
     },
   },
   dcf: {
@@ -304,7 +304,7 @@ const MEANINGS: Record<string, { idea: string; settings: Record<string, string> 
       decline: "How much growth shrinks each year: at 5%, a growth of 20% is followed by 19%.",
       discount: `The yearly return lenders and shareholders require together (WACC). Blank blends the after-tax cost of debt with the cost of equity: ${COST_OF_EQUITY}.`,
       premium: PREMIUM,
-      terminal_growth: "Growth forever after the last projected year. It must be below Discount.",
+      terminal_growth: "Growth forever after the projected years and any Fade. It must be below Discount.",
       fade: "How many more years growth takes to slide down to Terminal growth; 0 drops it there at once.",
     },
   },
@@ -313,7 +313,7 @@ const MEANINGS: Record<string, { idea: string; settings: Record<string, string> 
     settings: {
       years: "How many years EPS grows before the sale.",
       max_pe: MAX_PE,
-      growth: `How fast EPS grows a year. ${CONSENSUS} the company's own past growth, or 9% when that cannot be measured.`,
+      growth: `How fast EPS grows a year. ${CONSENSUS} the company's own past growth (also held to 0-20%), or 9% when that cannot be measured.`,
       discount: `The yearly return you require. Blank is the cost of equity: ${COST_OF_EQUITY}.`,
       premium: PREMIUM,
     },
@@ -332,11 +332,15 @@ function Assumptions({ model, typed, result }: {
   typed: Record<string, string>;
   result: ValuationPage["result"] | null;
 }) {
-  const { idea, settings } = MEANINGS[model.name];
+  const meaning = MEANINGS[model.name];
+  if (!meaning) return null;
+
+  const shown = (key: string, value: string | number) =>
+    Number.isFinite(Number(value)) ? (PLAIN.includes(key) ? String(value) : percent(Number(value))) : null;
 
   function used(key: string): string | null {
     const given = typed[key].trim() || model.params[key];
-    if (given !== null) return PLAIN.includes(key) ? String(given) : percent(Number(given));
+    if (given !== null) return shown(key, given);
     if (key === "exit_pe") return result && result.scenarios.map((scenario) => scenario.label).join("; ");
     const step = result?.steps.find(({ label }) => label === STEP_OF[key]);
     return step ? stepValue(step) : null;
@@ -345,16 +349,19 @@ function Assumptions({ model, typed, result }: {
   return (
     <details className="hint">
       <summary>What the assumptions mean</summary>
-      <p>{idea}</p>
+      <p>{meaning.idea}</p>
       <ul>
         {Object.keys(model.params).map((key) => {
           const value = used(key);
+          const standard = model.params[key];
+          const text = typed[key].trim();
+          const note = standard === null ? !text && "left blank" : text && Number(text) !== standard && `default ${shown(key, standard)}`;
           return (
             <li key={key}>
               <strong>{label(key)}{value && `: ${value}`}</strong>
-              {value && !typed[key].trim() && model.params[key] === null && " (left blank)"}
+              {value && note && ` (${note})`}
               <br />
-              {settings[key]}
+              {meaning.settings[key]}
             </li>
           );
         })}

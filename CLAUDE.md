@@ -9,8 +9,7 @@ ETFs and portfolio risk. A localhost web UI (`frontend/`, Next.js) over a Flask 
   works, data quirks, runbook. Its path is in `CLAUDE.local.md`. Start with `Draupnir Agent Guide.md`, which says what
   to read per task and what to update. The code wins when they disagree.
 - **A calculation's exact method** is its module's docstring (`services/valuation/*.py`, `services/graham.py`, ...).
-- **This file** holds only what every session needs. Do not add status, history or decisions here: update the vault
-  in the same piece of work.
+- **This file** holds only what every session needs. Status, history and decisions go in the vault, not here.
 
 ## Rules
 
@@ -18,6 +17,8 @@ ETFs and portfolio risk. A localhost web UI (`frontend/`, Next.js) over a Flask 
 - Never hardcode anyone's email. Settings come from `.env`, read only by `config.py`; the owner writes `.env`.
 - Every change goes through a reviewed pull request; never push to `main`. Ask the owner before merging user-facing
   frontend changes.
+- **After every change, bring the vault up to date** before calling the work done: the notes its agent guide lists for
+  that kind of change, checked against the code, and the current state again after a merge.
 - User-facing changes get an entry in `frontend/lib/releases.ts`.
 - Do not change the behavior of a known bug unless asked. Each is marked `# KNOWN-BUG(<id>)` at its site:
 

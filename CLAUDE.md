@@ -16,13 +16,14 @@ ETFs and portfolio risk. A localhost web UI (`frontend/`, Next.js) over a Flask 
 
 - Never deferred: parameterized SQL (if SQL returns), no hardcoded secrets, no bare `except:` that swallows errors.
 - Never hardcode anyone's email. Settings come from `.env`, read only by `config.py`; the owner writes `.env`.
-- Every change goes through a reviewed pull request; never push to `main`.
+- Every change goes through a reviewed pull request; never push to `main`. Ask the owner before merging user-facing
+  frontend changes.
 - User-facing changes get an entry in `frontend/lib/releases.ts`.
 - Do not change the behavior of a known bug unless asked. Each is marked `# KNOWN-BUG(<id>)` at its site:
 
 | id | where | bug |
 |----|-------|-----|
-| TAG-OR | services/valuation/*.py | statement filter applies only to the first tag in OR'd tag lists |
+| TAG-OR | services/valuation/dcf.py | statement filter applies only to the first tag in OR'd tag lists |
 | CAPEX-TAGS | services/valuation/dcf.py | capex list includes non-cash / net concepts |
 
 ## Commands

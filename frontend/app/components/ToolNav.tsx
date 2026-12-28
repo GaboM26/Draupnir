@@ -51,19 +51,24 @@ function Utilities({ current, children }: { current: boolean; children: (close: 
     const onPointerDown = (event: PointerEvent) => {
       if (!menu.current?.contains(event.target as Node)) setOpen(false);
     };
+    // on the document: Safari gives a clicked button no focus, so the key would not pass through the menu
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      button.current?.focus();
+    };
     document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, [open]);
 
   return (
     <div
       className="utilities"
       ref={menu}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !open) return;
-        close();
-        button.current?.focus();
-      }}
       onBlur={(event) => {
         // no new focus: a click on something that takes none, which the pointer listener judges
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) close();

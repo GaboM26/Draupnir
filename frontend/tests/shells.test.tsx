@@ -38,7 +38,7 @@ describe("StockShell", () => {
     fireEvent.click(button);
     expect(button.getAttribute("aria-expanded")).toBe("true");
     expect(entry()!.getAttribute("href")).toBe("/stock/ko/correlation?period=2025Q4");
-    fireEvent.keyDown(entry()!, { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "Escape" }); // where the key goes when the button has no focus (Safari)
     expect(entry()).toBeNull();
     expect(document.activeElement).toBe(button);
     fireEvent.click(button);
@@ -46,6 +46,12 @@ describe("StockShell", () => {
     expect(entry()).toBeNull();
     fireEvent.click(button);
     fireEvent.click(entry()!);
+    expect(entry()).toBeNull();
+    fireEvent.click(button);
+    fireEvent.blur(button, { relatedTarget: null });
+    fireEvent.blur(button, { relatedTarget: entry() });
+    expect(entry()).toBeTruthy();
+    fireEvent.blur(entry()!, { relatedTarget: screen.getByRole("link", { name: "Statements" }) });
     expect(entry()).toBeNull();
   });
 

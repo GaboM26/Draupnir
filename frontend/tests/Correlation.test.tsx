@@ -43,7 +43,18 @@ describe("Correlation", () => {
     const at = { bubbles: true, clientX: Number(dots[0].getAttribute("cx")) + 3, clientY: Number(dots[0].getAttribute("cy")) };
     fireEvent(chart, new MouseEvent("pointermove", at));
     expect(screen.getByText("October 2026: KO +2.1%, PEP -1.0%")).toBeTruthy();
+    fireEvent.pointerLeave(chart, { pointerType: "touch" }); // a tap's finger lifting
+    expect(screen.getByText("October 2026: KO +2.1%, PEP -1.0%")).toBeTruthy();
+    fireEvent.pointerLeave(chart, { pointerType: "mouse" });
+    expect(screen.queryByText("October 2026: KO +2.1%, PEP -1.0%")).toBeNull();
     expect(screen.getByRole("rowheader", { name: "November 2026", hidden: true }).closest("tr")!.textContent).toBe("November 2026-3.0%4.0%");
+  });
+
+  it("keeps the fiscal period of the other pages", () => {
+    open("period=2025Q4");
+    answers({});
+    const { container } = render(<Correlation />);
+    expect(new FormData(container.querySelector("form")!).get("period")).toBe("2025Q4");
   });
 
   it("says why there is none", async () => {

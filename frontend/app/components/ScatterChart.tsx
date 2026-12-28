@@ -33,13 +33,16 @@ export default function ScatterChart({ points, x, y, label }: { points: ScatterP
     setNearest(distances[closest] <= REACH ? closest : null);
   }
 
+  // a finger leaves when it lifts, which would take the name away as soon as it shows
+  const leave = (event: PointerEvent) => event.pointerType !== "touch" && setNearest(null);
+
   const named = nearest === null ? undefined : points[nearest];
   return (
     <figure className="scatter">
       <figcaption className="hint">
         {named ? `${named.name}: ${x} ${percentage(named.x)}, ${y} ${percentage(named.y)}` : "Each dot is one month. Point at one to see it."}
       </figcaption>
-      <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={label} onPointerMove={find} onPointerDown={find} onPointerLeave={() => setNearest(null)}>
+      <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={label} onPointerMove={find} onPointerDown={find} onPointerLeave={leave}>
         {across.ticks.map((tick) => (
           <g key={`x${tick}`}>
             <line className={tick === 0 ? "zero" : "grid"} x1={across.at(tick)} x2={across.at(tick)} y1={TOP} y2={HEIGHT - BOTTOM} />

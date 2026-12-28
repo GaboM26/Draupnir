@@ -34,8 +34,16 @@ def test_beta_worked_example():
 
 
 def _correlate(first, second, day=date(2026, 5, 31)):
-    closes = {"aaa": first, "bbb": second}
-    return market.correlation("aaa", "bbb", day, lambda symbol, start, end: closes[symbol])
+    prices, asked = {"aaa": first, "bbb": second}, []
+
+    def closes(symbol, start, end):
+        asked.append((symbol, start, end))
+        return prices[symbol]
+
+    try:
+        return market.correlation("aaa", "bbb", day, closes)
+    finally:
+        assert asked == [(symbol, market.window_start(day), day) for symbol in prices]
 
 
 def test_correlation_worked_example():

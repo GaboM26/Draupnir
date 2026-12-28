@@ -15,7 +15,9 @@ const STRONG = 0.7;
 export default function Correlation() {
   const ticker = useParams<{ ticker: string }>().ticker.toLowerCase();
   const path = usePathname();
-  const other = useSearchParams().get("with")?.trim() ?? "";
+  const query = useSearchParams();
+  const other = query.get("with")?.trim() ?? "";
+  const period = query.get("period"); // chosen on another page, which the menu goes back to
   const [state, retry] = useApi<CorrelationAnswer>(other ? "correlation" : null, { ticker, with: other });
   return (
     <>
@@ -29,6 +31,7 @@ export default function Correlation() {
           Compare with{" "}
           <input name="with" defaultValue={other} required maxLength={12} autoComplete="off" autoCapitalize="off" spellCheck={false} placeholder="Ticker, e.g. pep" />
         </label>
+        {period && <input type="hidden" name="period" value={period} />}
         <button type="submit">Calculate</button>
       </Form>
       {other && (

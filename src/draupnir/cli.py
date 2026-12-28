@@ -183,7 +183,8 @@ def _web_app(services: _Services):
                       search=find,
                       fund_breakdown=functools.partial(portfolio.fund_breakdown, classify=yahoo.classification,
                                                        fund_profile=yahoo.fund_profile),
-                      fund_risk=functools.partial(portfolio.fund_backtest, closes=yahoo.adjusted_closes))
+                      fund_risk=functools.partial(portfolio.fund_backtest, closes=yahoo.adjusted_closes),
+                      correlation=functools.partial(market.correlation, closes=yahoo.adjusted_closes))
 
 
 def _classify(sec: SecClient) -> portfolio.Classify:

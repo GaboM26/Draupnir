@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import type { ComponentType } from "react";
+import Correlation from "@/app/components/Correlation";
 import Financials from "@/app/components/stock/Financials";
 import Graham from "@/app/components/stock/Graham";
 import Ratios from "@/app/components/stock/Ratios";
@@ -16,6 +17,7 @@ const PAGES: Record<string, ComponentType> = {
   valuation: Valuation,
   graham: Graham,
   summary: Summary,
+  correlation: Correlation,
 };
 
 export async function generateMetadata({ params }: PageProps<"/stock/[ticker]/[tool]">): Promise<Metadata> {

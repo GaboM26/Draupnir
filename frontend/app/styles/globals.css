@@ -83,11 +83,20 @@
   .security h1, .security p { margin: 0; }
   .security .price { font-variant-numeric: tabular-nums; }
   .security .price strong { font-size: 1.5rem; font-weight: 600; letter-spacing: -0.02em; }
-  nav.tools { display: flex; gap: 4px; margin: 18px 0 24px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  nav.tools { display: flex; gap: 4px; margin: 18px 0 24px; border-bottom: 1px solid var(--line); }
+  nav.tools .pages { display: flex; gap: 4px; min-width: 0; overflow-x: auto; }   /* not the nav: it would cut the Utils menu off */
   nav.tools a { padding: 9px 12px; color: var(--muted); text-decoration: none; white-space: nowrap; border-bottom: 2px solid transparent; }
   nav.tools a:focus-visible { outline-offset: -2px; }
   nav.tools a:hover { color: var(--ink); }
   nav.tools a[aria-current] { color: var(--ink); font-weight: 500; border-bottom-color: var(--accent); }
+  nav.tools .utilities { position: relative; flex: none; }
+  nav.tools button { padding: 9px 12px; border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); font-weight: 400; }
+  nav.tools button:focus-visible { outline-offset: -2px; }
+  nav.tools button:hover, nav.tools button[aria-expanded=true] { color: var(--ink); opacity: 1; }
+  nav.tools button.current { color: var(--ink); font-weight: 500; border-bottom-color: var(--accent); }
+  nav.tools .menu { position: absolute; z-index: 10; top: calc(100% + 6px); right: 0; min-width: 160px; padding: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px #0003; }
+  nav.tools .menu a { display: block; padding: 8px 10px; border: none; border-radius: 6px; }
+  nav.tools .menu a:hover, nav.tools .menu a[aria-current] { background: var(--accent-soft); }
   nav.switch { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 3px; }
   nav.switch a { padding: 5px 12px; border-radius: 7px; color: var(--muted); text-decoration: none; font-size: 0.9rem; }
   nav.switch a:hover { color: var(--ink); }
@@ -105,6 +114,13 @@
   .pie [role=button]:hover .slice, .pie [role=button]:focus-visible .slice { opacity: 0.8; }
   .pie [role=button]:focus-visible { outline: none; }
   .pie [role=button]:hover text, .pie [role=button]:focus-visible text { text-decoration: underline; }
+  .scatter { max-width: 720px; margin: 0 0 20px; }
+  .scatter figcaption { font-variant-numeric: tabular-nums; }
+  .scatter svg { width: 100%; height: auto; font-size: 13px; }
+  .scatter text { fill: var(--muted); }
+  .scatter .grid { stroke: var(--line); }
+  .scatter .zero { stroke: var(--muted); }
+  .scatter circle { fill: var(--series-1); stroke: var(--page); stroke-width: 2; }
   .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
   .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 20px; margin: 0 0 20px; }
   .toolbar p { margin: 0; display: flex; gap: 16px; }
@@ -224,6 +240,7 @@
   @media (max-width: 720px) { .worth { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 600px) {
     header.site .search { width: 100%; }
+    .scatter svg { font-size: 20px; }     /* the drawing is scaled down to about half */
     .hero { padding: 40px 0 28px; }
     .search.large button { width: 100%; padding: 12px; }
     th, td { padding: 7px 9px; }

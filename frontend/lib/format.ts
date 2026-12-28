@@ -98,3 +98,8 @@ export function figure(value: number | null, kind: string): string {
 export function longDate(iso: string): string {
   return new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
 }
+
+/** "2026-12-15" -> "December 2026". */
+export function monthName(iso: string): string {
+  return new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+}

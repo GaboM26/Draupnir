@@ -59,7 +59,11 @@ def closing_price(ticker: str, day: date) -> float:
 def adjusted_closes(ticker: str, start: date, end: date):
     """Daily closes from `start` to `end` (inclusive), adjusted for splits and dividends (so returns
     between them are total returns), indexed by date. A CloseHistory for services/market.py."""
-    history = _with_close(yf.Ticker(_symbol(ticker)).history(start=start, end=end + timedelta(days=1), auto_adjust=True))
+    try:
+        history = yf.Ticker(_symbol(ticker)).history(start=start, end=end + timedelta(days=1), auto_adjust=True)
+    except Exception as exc:  # yfinance raises many types for network and parsing failures
+        raise AnalysisError(f"Yahoo Finance prices for {ticker.upper()} are unavailable: {exc}") from exc
+    history = _with_close(history)
     if history.empty:
         raise AnalysisError(f"Yahoo Finance has no prices for {ticker.upper()} from {start} to {end}.")
     closes = history["Close"]

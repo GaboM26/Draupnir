@@ -7,6 +7,7 @@ import pandas as pd
 from flask import current_app
 from werkzeug.datastructures import FileStorage
 
+from draupnir.models.correlation import Correlation
 from draupnir.models.errors import AnalysisError
 from draupnir.models.fund import BOND_FUND, OTHER_FUND, STOCK_FUND, FundHoldings
 from draupnir.models.portfolio import Backtest, FundBreakdown, PortfolioReport
@@ -240,6 +241,14 @@ def fund_risk(ticker: str) -> Backtest:
     if risk is None:
         raise AnalysisError("No fund risk measures on this server.")
     return risk(ticker, date.today())
+
+
+def correlation(ticker: str, other: str) -> Correlation:
+    """Two stocks' or funds' correlation, from their prices alone (neither has to be known to SEC)."""
+    correlate = current_app.config["DRAUPNIR_CORRELATION"]
+    if correlate is None:
+        raise AnalysisError("No correlations on this server.")
+    return correlate(ticker, other, date.today())
 
 
 def portfolio(upload: FileStorage | None) -> PortfolioReport:

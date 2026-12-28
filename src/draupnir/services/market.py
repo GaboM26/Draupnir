@@ -1,9 +1,11 @@
-"""Beta against the market and the CAPM cost of equity.
+"""Beta against the market, the CAPM cost of equity and the correlation of two securities.
 
   monthly return   r[m] = close[m] / close[m - 1] - 1, close = last adjusted close of month m
                    (adjusted for splits and dividends, so returns are total returns)
   raw beta         covariance(r_stock, r_market) / variance(r_market), over the last WINDOW_MONTHS
                    months both have (at least MIN_MONTHS)
+  correlation      covariance(r_a, r_b) / (standard deviation of r_a x standard deviation of r_b) (Pearson), over the
+                   same window as beta
   adjusted beta    2/3 x raw + 1/3 (Blume 1971, Bloomberg's convention: betas drift toward 1)
   cost of equity   risk_free + adjusted beta x equity risk premium      (CAPM)
   WACC             E/(D+E) x cost of equity + D/(D+E) x cost of debt x (1 - tax rate)
@@ -19,6 +21,7 @@ from datetime import date, timedelta
 
 import pandas as pd
 
+from draupnir.models.correlation import Correlation, MonthReturns
 from draupnir.models.errors import AnalysisError
 from draupnir.models.valuation import Beta, CapmInputs
 
@@ -36,11 +39,31 @@ RiskFreeLookup = Callable[[date], float]
 
 def capm_inputs(ticker: str, day: date, closes: CloseHistory, risk_free: RiskFreeLookup) -> CapmInputs:
     """`ticker`'s beta over the WINDOW_MONTHS months up to `day`, and the risk-free rate on `day`."""
-    start = (pd.Timestamp(day) - pd.DateOffset(months=WINDOW_MONTHS + 1)).date() - timedelta(days=7)
+    start = window_start(day)
     stock = monthly_returns(closes(ticker, start, day))
     market = monthly_returns(closes(MARKET, start, day))
     found = beta(ticker, stock, market)
     return CapmInputs(replace(found, last=min(found.last, day)), risk_free(day), day)   # the last month may be partial
+
+
+def correlation(ticker: str, other: str, day: date, closes: CloseHistory) -> Correlation:
+    """How closely the monthly returns of `ticker` and `other` moved together over the window up to `day`."""
+    start = window_start(day)
+    joined = _shared_months(monthly_returns(closes(ticker, start, day)), monthly_returns(closes(other, start, day)))
+    if len(joined) < MIN_MONTHS:
+        raise AnalysisError(f"{ticker.upper()} and {other.upper()} share {len(joined)} months of prices; "
+                            f"a correlation needs at least {MIN_MONTHS}.")
+    for name, column in ((ticker, "first"), (other, "second")):
+        if joined[column].std() == 0:
+            raise AnalysisError(f"{name.upper()}'s price never moved, so it has no correlation with anything.")
+    return Correlation(ticker, other, float(joined["first"].corr(joined["second"])),
+                       tuple(MonthReturns(min(month.end_time.date(), day), float(a), float(b))
+                             for month, a, b in zip(joined.index, joined["first"], joined["second"])))
+
+
+def window_start(day: date) -> date:
+    """The first day of prices to ask for, so that the window up to `day` has WINDOW_MONTHS returns."""
+    return (pd.Timestamp(day) - pd.DateOffset(months=WINDOW_MONTHS + 1)).date() - timedelta(days=7)
 
 
 def monthly_returns(closes: pd.Series) -> pd.Series:
@@ -50,12 +73,17 @@ def monthly_returns(closes: pd.Series) -> pd.Series:
     return month_end.pct_change().dropna()
 
 
+def _shared_months(first: pd.Series, second: pd.Series) -> pd.DataFrame:
+    """The last WINDOW_MONTHS months both have, in the columns "first" and "second"."""
+    joined = pd.concat([first.rename("first"), second.rename("second")], axis=1, join="inner").dropna()
+    return joined.tail(WINDOW_MONTHS)
+
+
 def beta(ticker: str, stock: pd.Series, market: pd.Series) -> Beta:
-    joined = pd.concat([stock.rename("stock"), market.rename("market")], axis=1, join="inner").dropna()
-    joined = joined.tail(WINDOW_MONTHS)
+    joined = _shared_months(stock, market)
     if len(joined) < MIN_MONTHS:
         raise AnalysisError(f"{ticker.upper()} has {len(joined)} months of prices; beta needs at least {MIN_MONTHS}.")
-    raw = float(joined["stock"].cov(joined["market"]) / joined["market"].var())
+    raw = float(joined["first"].cov(joined["second"]) / joined["second"].var())
     return Beta(round(raw, 2), round(2 / 3 * raw + 1 / 3, 2), len(joined),
                 joined.index[0].end_time.date(), joined.index[-1].end_time.date(), MARKET)
 

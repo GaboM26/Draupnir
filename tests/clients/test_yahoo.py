@@ -1,4 +1,5 @@
 import json
+from datetime import date
 
 import pandas as pd
 import pytest
@@ -100,3 +101,12 @@ def test_classification_uses_the_fund_sector_names(monkeypatch):
     with pytest.raises(AnalysisError, match="no sector for ODD"):
         yahoo.classification("ODD")
     yahoo.classification.cache_clear()
+
+
+def test_a_failed_price_history_is_an_analysis_error(monkeypatch):
+    def refuse(self, **asked):
+        raise ConnectionError("timeout")
+
+    monkeypatch.setattr(yahoo.yf, "Ticker", lambda symbol: type("T", (), {"history": refuse})())
+    with pytest.raises(AnalysisError, match="prices for FAILS are unavailable: timeout"):
+        yahoo.adjusted_closes("fails", date(2021, 1, 1), date(2026, 1, 1))

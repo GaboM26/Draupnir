@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import FundShell from "@/app/components/fund/FundShell";
 import StockShell from "@/app/components/stock/StockShell";
@@ -26,6 +26,27 @@ describe("StockShell", () => {
     render(<StockShell ticker="ko">page</StockShell>);
     expect((await screen.findByRole("link", { name: "Valuation" })).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: "Statements" }).getAttribute("href")).toBe("/stock/ko/statements?period=2025Q4");
+  });
+
+  it("lists the utilities in a menu that closes on Escape, a click elsewhere and a choice", async () => {
+    Object.assign(navigation, { path: "/stock/ko/statements", query: "period=2025Q4" });
+    answers({ company: company("ko", "Consumer Staples") });
+    render(<StockShell ticker="ko">page</StockShell>);
+    const button = await screen.findByRole("button", { name: "Utils" });
+    const entry = () => screen.queryByRole("link", { name: "Correlation" });
+    expect(entry()).toBeNull();
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(entry()!.getAttribute("href")).toBe("/stock/ko/correlation?period=2025Q4");
+    fireEvent.keyDown(entry()!, { key: "Escape" });
+    expect(entry()).toBeNull();
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    fireEvent.pointerDown(screen.getByText("page"));
+    expect(entry()).toBeNull();
+    fireEvent.click(button);
+    fireEvent.click(entry()!);
+    expect(entry()).toBeNull();
   });
 
   it("sends a fund to its own pages", async () => {

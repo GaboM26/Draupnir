@@ -41,7 +41,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 import pandas as pd
 
@@ -178,7 +178,7 @@ def analyze(portfolio: Portfolio, day: date, closes: market.CloseHistory, is_fun
     weights = {p.symbol: p.value / total for p in securities}
     cash_weight = sum(p.value for p in portfolio.positions if p.is_cash) / total
 
-    start = (pd.Timestamp(day) - pd.DateOffset(months=market.WINDOW_MONTHS + 1)).date() - timedelta(days=7)
+    start = market.window_start(day)
     returns: dict[str, pd.Series] = {}
     excluded: list[tuple[str, str]] = []
     for symbol in weights:

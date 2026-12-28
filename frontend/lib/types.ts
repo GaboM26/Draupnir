@@ -411,6 +411,17 @@ export interface Backtest {
   excluded: [symbol: string, why: string][];
 }
 
+/** Two securities' monthly total returns and how closely they moved together. */
+export interface Correlation {
+  ticker: string;
+  other: string;
+  coefficient: number; // -1 to 1
+  returns: { month: string; ticker: number; other: number }[]; // oldest first
+  months: number;
+  first: string;
+  last: string;
+}
+
 export interface FundBreakdown {
   sectors: PortfolioSector[]; // Yahoo's weights; the industries are its largest holdings', then "Other holdings"
   market: [sector: string, weight: number][];

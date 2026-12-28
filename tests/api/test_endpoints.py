@@ -15,7 +15,7 @@ from draupnir.models.financial import FINANCIAL_COLUMNS
 from draupnir.models.graham import ListingHistory
 from draupnir.models.ratios import READY, IndustryComparison
 from draupnir.models.search import STOCK, SearchHit
-from draupnir.services import storage
+from draupnir.services import market, storage
 from tests.api.conftest import COMPANY, FINANCIALS, ratios_app
 
 
@@ -195,6 +195,36 @@ def test_fund_risk_is_for_every_fund(fund_client, client):
         assert fund_client.get(f"/api/fund/risk?ticker={ticker}").get_json()["portfolio_metrics"]["volatility"] > 0
     assert fund_client.get("/api/fund/risk?ticker=abc").status_code == 404
     assert client.get("/api/fund/risk?ticker=etf").status_code == 404      # no fund data on that server
+
+
+def test_correlation_of_two_tickers(client):
+    prices = {"abc": _month_ends([0.01, 0.02, 0.03] * 12), "etf": _month_ends([0.01, 0.03, 0.02] * 12)}
+
+    def closes(ticker, start, end):
+        if ticker not in prices:
+            raise AnalysisError(f"Yahoo Finance has no prices for {ticker.upper()}.")
+        return prices[ticker]
+
+    app = create_app(storage.CompanyStore(lambda t: (COMPANY, FINANCIALS)), price=lambda t, d: 1.0,
+                     quote=lambda t: (1.0, date(2025, 12, 31)), listing=lambda t: None, tickers=lambda: [],
+                     correlation=lambda a, b, day: market.correlation(a, b, day, closes))
+    asked = app.test_client()
+    page = asked.get("/api/correlation?ticker=ABC&with= etf ").get_json()
+    assert page["coefficient"] == pytest.approx(0.5) and page["months"] == len(page["returns"]) == 36
+    assert (page["ticker"], page["other"], page["first"]) == ("abc", "etf", "2021-02-28")
+    assert set(page["returns"][0]) == {"month", "ticker", "other"}
+
+    for query, status, message in (("ticker=abc", 400, "second ticker"), ("with=etf", 400, "Give a ticker"),
+                                   ("ticker=brk.b&with=BRK-B", 400, "two different tickers"),
+                                   ("ticker=abc&with=zzz", 404, "no prices for ZZZ")):
+        answer = asked.get(f"/api/correlation?{query}")
+        assert answer.status_code == status and message in answer.get_json()["error"]
+    assert client.get("/api/correlation?ticker=abc&with=etf").status_code == 404     # no prices on that server
+
+
+def _month_ends(returns):
+    ends = pd.date_range("2021-01-31", periods=len(returns) + 1, freq="ME").date
+    return pd.Series([100.0, *(100 * pd.Series(returns).add(1).cumprod())], index=ends)
 
 
 def test_portfolio():

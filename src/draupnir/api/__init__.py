@@ -5,6 +5,7 @@ from datetime import date
 
 from flask import Flask
 
+from draupnir.models.correlation import Correlation
 from draupnir.models.fund import FundHoldings, FundProfile, FundSummary
 from draupnir.models.graham import ListingHistory
 from draupnir.models.portfolio import Backtest, FundBreakdown, Portfolio, PortfolioReport
@@ -32,6 +33,9 @@ FundBreakdownLookup = Callable[[str, FundSummary], FundBreakdown]
 FundRisk = Callable[[str, date], Backtest]
 """(ticker, day) -> the fund's risk and return up to that day (services/portfolio.fund_backtest, wired)."""
 
+CorrelationLookup = Callable[[str, str, date], Correlation]
+"""(ticker, other ticker, day) -> their correlation up to that day (services/market.correlation with prices wired in)."""
+
 Search = Callable[[str], list[SearchHit]]
 """text -> stocks and ETFs matching it, best first (services/search.find with SEC's and Yahoo's lists wired in)."""
 
@@ -49,7 +53,8 @@ def create_app(companies: CompanyStore, price: PriceLookup, quote: QuoteLookup, 
                aaa_yield: AaaYieldLookup | None = None, funds: Store[FundHoldings | None] | None = None,
                fund_profile: FundProfileLookup | None = None,
                portfolio: PortfolioAnalysis | None = None, search: Search | None = None,
-               fund_breakdown: FundBreakdownLookup | None = None, fund_risk: FundRisk | None = None) -> Flask:
+               fund_breakdown: FundBreakdownLookup | None = None, fund_risk: FundRisk | None = None,
+               correlation: CorrelationLookup | None = None) -> Flask:
     """`companies` holds company data in memory and fetches it from SEC on demand; `price` (close on
     a date), `quote` (latest price) and `listing` (trading record) come from Yahoo; `tickers` lists
     SEC's tickers; `industry` gives the ratios page its industry medians (none when not given);
@@ -61,7 +66,8 @@ def create_app(companies: CompanyStore, price: PriceLookup, quote: QuoteLookup, 
     `funds` holds funds' (ETFs') N-PORT holdings and `fund_profile` gives Yahoo's fund profile (no fund page when not given);
     `portfolio` analyzes an uploaded positions export (no portfolio page when not given);
     `search` finds stocks and ETFs by ticker or name (no search when not given);
-    `fund_breakdown` and `fund_risk` give the fund pages of those names (each says so when not given)."""
+    `fund_breakdown` and `fund_risk` give the fund pages of those names (each says so when not given);
+    `correlation` compares two securities' returns (says so when not given)."""
     app = Flask(__name__)
     app.config["DRAUPNIR_COMPANIES"] = companies
     app.config["DRAUPNIR_PRICE"] = price
@@ -80,6 +86,7 @@ def create_app(companies: CompanyStore, price: PriceLookup, quote: QuoteLookup, 
     app.config["DRAUPNIR_SEARCH"] = search
     app.config["DRAUPNIR_FUND_BREAKDOWN"] = fund_breakdown
     app.config["DRAUPNIR_FUND_RISK"] = fund_risk
+    app.config["DRAUPNIR_CORRELATION"] = correlation
     app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
 
     from draupnir.api.endpoints import api

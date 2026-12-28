@@ -5,8 +5,11 @@ import type { Company, FundPage } from "./types";
 export interface Tool<Subject> {
   slug: string;
   label: string;
+  utility?: boolean; // listed under Utils instead of in the menu itself
   appliesTo?: (subject: Subject) => boolean; // left out: every stock or fund
 }
+
+const CORRELATION = { slug: "correlation", label: "Correlation", utility: true };
 
 export const STOCK_TOOLS: Tool<Company>[] = [
   { slug: "statements", label: "Statements" },
@@ -15,6 +18,7 @@ export const STOCK_TOOLS: Tool<Company>[] = [
   { slug: "valuation", label: "Valuation" },
   { slug: "graham", label: "Graham rating" },
   { slug: "summary", label: "Graham comparison" },
+  CORRELATION,
 ];
 
 export const FUND_TOOLS: Tool<FundPage>[] = [
@@ -23,6 +27,7 @@ export const FUND_TOOLS: Tool<FundPage>[] = [
   { slug: "holdings", label: "Holdings", appliesTo: (fund) => fund.summary !== null },
   { slug: "breakdown", label: "Breakdown", appliesTo: (fund) => fund.kind === "stock" },
   { slug: "risk", label: "Risk" },
+  CORRELATION,
 ];
 
 export type SecurityKind = "stock" | "fund";

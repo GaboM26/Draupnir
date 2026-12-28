@@ -33,6 +33,46 @@ def test_beta_worked_example():
     assert market.cost_of_equity(inputs, 0.05) == (0.1285, "0.045 (risk-free) + 1.67 (adjusted beta) x 0.05 (premium)")
 
 
+def _correlate(first, second, day=date(2026, 5, 31)):
+    prices, asked = {"aaa": first, "bbb": second}, []
+
+    def closes(symbol, start, end):
+        asked.append((symbol, start, end))
+        return prices[symbol]
+
+    try:
+        return market.correlation("aaa", "bbb", day, closes)
+    finally:
+        assert asked == [(symbol, market.window_start(day), day) for symbol in prices]
+
+
+def test_correlation_worked_example():
+    # 36 months repeating a = 1%, 2%, 3% and b = 1%, 3%, 2%. From the means (2%): a -1 0 1, b -1 1 0.
+    # Sum of products 1, sums of squares 2 and 2: 1 / sqrt(2 x 2) = 0.5
+    found = _correlate(_closes([0.01, 0.02, 0.03] * 12), _closes([0.01, 0.03, 0.02] * 12), date(2024, 1, 20))
+    assert found.coefficient == pytest.approx(0.5)
+    assert (found.ticker, found.other, found.months) == ("aaa", "bbb", 36)
+    assert found.first == date(2021, 2, 28) and found.last == date(2024, 1, 20)     # the last month ends on the day
+    assert (found.returns[1].ticker, found.returns[1].other) == pytest.approx((0.02, 0.03))
+
+
+@pytest.mark.parametrize(("scale", "expected"), [(2.0, 1.0), (-0.5, -1.0)])
+def test_correlation_is_about_direction_not_size(scale, expected):
+    found = _correlate(_closes(MARKET_RETURNS), _closes(MARKET_RETURNS, drift=0.005, scale=scale))
+    assert found.coefficient == pytest.approx(expected)
+    assert found.months == 60       # the last 60 of 64
+
+
+def test_correlation_needs_months_both_have():
+    with pytest.raises(AnalysisError, match="AAA and BBB share 20 months of prices; a correlation needs at least 36"):
+        _correlate(_closes(MARKET_RETURNS), _closes(MARKET_RETURNS[:20]))
+
+
+def test_a_price_that_never_moves_has_no_correlation():
+    with pytest.raises(AnalysisError, match="BBB's price never moved"):
+        _correlate(_closes(MARKET_RETURNS), _closes([0.0] * 64))
+
+
 def test_monthly_returns_use_the_last_close_of_each_month():
     closes = pd.Series({date(2026, 1, 15): 90.0, date(2026, 1, 30): 100.0, date(2026, 2, 27): 110.0, date(2026, 3, 6): 99.0})
     returns = market.monthly_returns(closes)

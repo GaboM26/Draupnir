@@ -199,6 +199,17 @@ def fund_risk():
     return serializers.to_json(pages.fund_risk(_required_ticker()))
 
 
+@api.get("/correlation")
+def correlation():
+    """?ticker=&with=: the correlation of two stocks' or funds' monthly returns over up to 60 months, and the returns."""
+    ticker, other = _required_ticker(), request.args.get("with", "").strip().lower()
+    if not other:
+        abort(400, "Give a second ticker, as with=.")
+    if ticker.replace(".", "-") == other.replace(".", "-"):     # brk.b and brk-b are one share class
+        abort(400, "Give two different tickers.")
+    return serializers.to_json(pages.correlation(ticker, other))
+
+
 @api.post("/portfolio")
 def portfolio():
     """multipart/form-data with the export in field "positions"."""

@@ -5,6 +5,7 @@ import { navigation } from "./navigation";
 vi.mock("next/navigation", () => ({
   useRouter: () => navigation,
   usePathname: () => navigation.path,
+  useParams: () => ({ ticker: navigation.path.split("/")[2] }),
   useSearchParams: () => new URLSearchParams(navigation.query),
 }));
 

@@ -8,6 +8,14 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    date: "2026-12-28",
+    title: "Correlation between two tickers",
+    notes: [
+      "Stock and fund pages have a new Utils menu. Its first entry, Correlation, says how closely the stock or ETF moves with any other one you type.",
+      "It compares monthly returns over the last five years, dividends included, and draws every month as a dot. Both need at least three years of prices in common.",
+    ],
+  },
+  {
     date: "2026-12-24",
     title: "A clearer Valuation page and a new look",
     notes: [

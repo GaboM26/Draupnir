@@ -163,7 +163,8 @@ def _fiscal_years(filings: pd.DataFrame) -> dict[str, str]:
     company's usual distance between the year it states and the date its fiscal year ends; one a whole year or more off
     is moved to the year that distance gives. Other distances (a changed fiscal year end) are left as filed. Choice: the
     usual distance is that of the latest filings, so a company that changed its numbering (TJX) has every year numbered
-    as it does now.
+    as it does now. The years are consistent, not always the company's own: they follow the majority of those filings
+    (URBN's 10-Qs outvote its 10-Ks, a year higher), so a new numbering takes over only once most of them use it.
     """
     distances = {}
     for filing in filings.itertuples(index=False):

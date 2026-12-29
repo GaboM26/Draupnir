@@ -9,7 +9,8 @@ and that filing's fiscal year and period (`fy`, `fp`). For every filing we keep 
 period the filing covers, mirroring how a single filing's statements read, then derive
 single-quarter values across filings. Choice: a value a filing does not report for its own period
 (e.g. tagged only per co-registrant, which companyfacts leaves out) is taken from the earliest later
-filing that reports the same period as a comparative; other comparatives are dropped.
+filing that reports the same period as a comparative; other comparatives are dropped. A filing whose
+fiscal year is a whole year off the company's own numbering is relabeled (`_fiscal_years`).
 
 Per-share figures and share counts are restated to today's share basis: each filing's values are
 adjusted for every stock split after the filing date (a filing already reflects splits before it,
@@ -25,6 +26,7 @@ import re
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from statistics import median_low
 from typing import TypeVar
 
 import pandas as pd
@@ -50,6 +52,8 @@ _FOREIGN_CURRENCY = re.compile(r"(?!USD)[A-Z]{3}(/|$)")
 _CAMEL = re.compile(r"([a-z])([A-Z])")
 _DAYS_PER_QUARTER = 91.3
 _FP_ORDER = {"Q1": 1, "Q2": 2, "Q3": 3, "FY": 4}
+_NUMBERING_FILINGS = 12         # latest filings (three years) that show how a company numbers its fiscal years now
+_WHOLE_YEAR_TOLERANCE = 0.1     # years: 52/53-week calendars and uneven quarters move a period end by days
 
 
 def load_tag_map() -> pd.DataFrame:
@@ -134,6 +138,7 @@ def _current_period_entries(facts: dict, tag_map: pd.DataFrame) -> pd.DataFrame:
     period_end = (latest_end(over_period & dated.isin(balance_sheets))
                   .fillna(latest_end(over_period & (entries["end"] <= entries["filed"])))
                   .fillna(latest_end(entries["end"].notna())))
+    entries["fy"] = entries["accn"].map(_fiscal_years(entries.assign(period_end=period_end).drop_duplicates("accn")))
     is_current = entries["end"] == period_end
     current, comparatives = entries[is_current], entries[~is_current]
     # One filing per fiscal period: an amended or re-filed report replaces the earlier one.
@@ -147,6 +152,32 @@ def _current_period_entries(facts: dict, tag_map: pd.DataFrame) -> pd.DataFrame:
     entries = pd.concat([current, fills], ignore_index=True)
     entries = entries[[_kept(stmt, fp, qtrs) for stmt, fp, qtrs in zip(entries["stmt"], entries["fp"], entries["qtrs"])]]
     return entries.drop_duplicates(["accn", "stmt", "tag", "qtrs"])
+
+
+def _fiscal_years(filings: pd.DataFrame) -> dict[str, str]:
+    """accn -> fiscal year, for one company's filings (accn, fy, fp, period_end).
+
+    Filers sometimes state the wrong fiscal year (Salesforce's 10-K for the year to January 2026 says 2025, as the one
+    before it), which would replace another year's report and derive Q4 from the wrong nine months. The date alone does
+    not give the year: a year ending in January is named after either calendar year. So each filing is held against the
+    company's usual distance between the year it states and the date its fiscal year ends; one a whole year or more off
+    is moved to the year that distance gives. Other distances (a changed fiscal year end) are left as filed. Choice: the
+    usual distance is that of the latest filings, so a company that changed its numbering (TJX) has every year numbered
+    as it does now.
+    """
+    distances = {}
+    for filing in filings.itertuples(index=False):
+        end = pd.Timestamp(filing.period_end)
+        year_end = end.year + end.day_of_year / 365.25 + (_FP_ORDER["FY"] - _FP_ORDER[filing.fp]) / 4
+        distances[filing.accn] = int(filing.fy) - year_end
+    latest = filings.sort_values("period_end", kind="stable")["accn"].tail(_NUMBERING_FILINGS)
+    usual = median_low(distances[accn] for accn in latest)
+    years = {}
+    for accn, stated in zip(filings["accn"], filings["fy"]):
+        off = distances[accn] - usual
+        whole = round(off) if abs(off - round(off)) <= _WHOLE_YEAR_TOLERANCE else 0
+        years[accn] = str(int(stated) - whole)
+    return years
 
 
 def _quarters(start: str | None, end: str) -> str | None:

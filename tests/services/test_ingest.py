@@ -295,3 +295,44 @@ def test_amounts_in_other_currencies_are_not_loaded():
         "USD": [_fact(None, "2026-09-30", 9e9, accn, 2026, "Q3")]}}}}}
     _, rows = ingest.parse_company({"cik": "6"}, facts, ingest.load_tag_map(), "brk.b")
     assert rows.loc[rows["tag_renamed"] == "Debt And Capital Lease Obligations", "value"].tolist() == [9e9]
+
+
+def test_a_mislabeled_fiscal_year_replaces_no_other_report_and_q4_comes_from_its_own_year():
+    # Salesforce's diluted EPS: the 10-K for the year to January 2026 states fiscal 2025, as the one before it.
+    periods = [
+        ("2024-02-01", "2024-10-31", 4.60, 2025, "Q3", "10-Q", "2024-12-04"),
+        ("2024-02-01", "2025-01-31", 6.36, 2025, "FY", "10-K", "2025-03-05"),
+        ("2025-02-01", "2025-10-31", 5.73, 2026, "Q3", "10-Q", "2025-12-04"),
+        ("2025-02-01", "2026-01-31", 7.80, 2025, "FY", "10-K", "2026-03-02"),
+        ("2026-02-01", "2026-04-30", 2.42, 2027, "Q1", "10-Q", "2026-05-28"),
+    ]
+    facts = {"facts": {"us-gaap": {"EarningsPerShareDiluted": {"label": "EPS", "units": {"USD/shares": [
+        _fact(start, end, val, f"0003-26-{i:06d}", fy, fp, form, filed)
+        for i, (start, end, val, fy, fp, form, filed) in enumerate(periods)]}}}}}
+    _, rows = ingest.parse_company({"cik": "3", "name": "CRM"}, facts, ingest.load_tag_map(), "crm")
+    years = rows[rows["fq"] == "FY"].set_index("fy")["value"]
+    assert years.to_dict() == {"2025": 6.36, "2026": 7.80}
+    q4 = rows[(rows["fq"] == "Q4") & (rows["qtrs"] == "0")].set_index("fy")["value"]
+    assert q4.round(2).to_dict() == {"2025": 1.76, "2026": 2.07}
+
+
+def _filings(*filings):
+    """(fiscal year, fiscal period, period end) of each filing, numbered from 0."""
+    return pd.DataFrame([{"accn": str(i), "fy": fy, "fp": fp, "period_end": end}
+                         for i, (fy, fp, end) in enumerate(filings)])
+
+
+def test_fiscal_years_follow_the_numbering_of_the_latest_filings():
+    old = [(str(year - 1), "FY", f"{year}-01-31") for year in range(2005, 2015)]
+    new = [(str(year), "FY", f"{year}-01-31") for year in range(2015, 2023)]
+    years = ingest._fiscal_years(_filings(*old, *new))
+    assert list(years.values()) == [str(year) for year in range(2005, 2023)]
+
+
+def test_fiscal_years_stay_as_filed_on_a_52_53_week_calendar_and_after_a_changed_year_end():
+    weeks = _filings(("2019", "FY", "2019-12-29"), ("2020", "Q1", "2020-03-29"), ("2020", "Q2", "2020-06-28"),
+                     ("2020", "Q3", "2020-09-27"), ("2020", "FY", "2021-01-03"), ("2021", "Q1", "2021-04-04"))
+    changed = _filings(("2018", "FY", "2018-06-30"), ("2019", "FY", "2019-06-30"),
+                       ("2020", "FY", "2020-12-31"), ("2021", "FY", "2021-12-31"))
+    for filings in (weeks, changed):
+        assert list(ingest._fiscal_years(filings).values()) == list(filings["fy"])

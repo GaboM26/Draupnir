@@ -8,6 +8,14 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    date: "2026-12-29",
+    title: "Fiscal years corrected",
+    notes: [
+      "Some companies file a report under the wrong fiscal year. Salesforce's latest 10-K did, so its fourth quarter was worked out from the wrong year and its P/E in the key ratios read 12.6 instead of 13.9. Such reports are now moved to the right year.",
+      "A company that changed how it numbers its fiscal years (TJX) now has every year numbered the way it does today.",
+    ],
+  },
+  {
     date: "2026-12-28",
     title: "Correlation between two tickers",
     notes: [

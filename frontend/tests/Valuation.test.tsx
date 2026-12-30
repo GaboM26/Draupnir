@@ -144,6 +144,10 @@ describe("Valuation", () => {
     expect(hint("Growth")).toBe("How fast EPS grows a year at first.10.00% · company specific");
     expect(hint("Max P/E")).toBe("The highest P/E to sell at.25 · default");               // no limit for its industry
     expect(hint("Final growth")).toContain("Not used in this valuation");
+    cleanup();
+    show("", { ...page, result: { ...page.result, steps: [step("max_pe", 35, "")] } });
+    await screen.findByText("Max P/E: 35");
+    expect(hint("Max P/E")).toContain("35 · industry specific");
     expect(hint("Fiscal period")).toContain("2025Q4 · the latest filed");
   });
 

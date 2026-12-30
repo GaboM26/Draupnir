@@ -441,18 +441,20 @@ interface Used {
 }
 
 const COMPANY = "company specific";
+const INDUSTRY = "industry specific";
 /** Settings that some valuations do without: used only when the result has their step. */
 const OPTIONAL = ["premium", "final_growth", "max_pe"];
 
 const settingValue = (key: string, value: string | number) =>
   Number.isFinite(Number(value)) ? (PLAIN.includes(key) ? String(value) : percent(Number(value))) : null;
 
-/** Where a setting's value came from: typed, the default for every company, or this company's own figures. */
+/** Where a setting's value came from: typed, the default for every company, its industry or its own figures. */
 function sourceOf(key: string, model: ValuationModel, typed: Record<string, string>, step?: Step): string {
   const text = typed[key].trim();
   const standard = model.params[key];
   if (text && Number(text) !== standard) return standard === null ? "yours" : `yours, default ${settingValue(key, standard)}`;
-  return standard !== null || step?.fallback ? "default" : COMPANY;
+  if (standard !== null || step?.fallback) return "default";
+  return key === "max_pe" ? INDUSTRY : COMPANY;
 }
 
 /** The value used for a setting (null: this valuation does without it) and its source; null while that is not known. */

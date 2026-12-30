@@ -13,7 +13,7 @@ export const RELEASES: Release[] = [
     notes: [
       "The Valuation page now lists the values it used right under the result: growth, starting earnings or cash flow, the P/E at the sale and more, in all three models. Those marked default are the same for every company; those marked yours you typed.",
       "Buffettology now asks for your Expected return above the value: what you want to earn a year until the sale. It was the discount in the settings, and still starts at 12% for every company.",
-      "Hover over a setting, or click into it, to see what it is, the value used, and whether that is a default, specific to the company or yours.",
+      "Hover over a setting, or click into it, to see what it is, the value used, and whether that is a default, specific to the company or its industry, or yours.",
     ],
   },
   {

@@ -70,6 +70,16 @@ def test_trailing_sums_need_four_consecutive_quarters():
     assert by_name["P/B"].value == 2.0   # balance sheet ratios still work
 
 
+def test_trailing_sales_are_one_line_throughout_when_one_covers_the_year():
+    sales, other = "Revenue From Contract With Customer Including Assessed Tax", "Total Revenue"
+    rows = financials([(s, sales if n == other else n, v) for s, n, v in PER_QUARTER])
+    note = rows[(rows["tag_renamed"] == sales) & (rows["data_date"] == "20091231")].assign(tag_renamed=other, value=0.5)
+    assert values(ratios.compute("abc", "2010Q2", pd.concat([rows, note]), 40.0, date(2026, 11, 30)))["P/S"] == 2.0
+    changed = rows.copy()                                                       # a new tag from 2010: the two make the year
+    changed.loc[(rows["tag_renamed"] == sales) & (rows["fy"] == "2009"), "tag_renamed"] = other
+    assert values(ratios.compute("abc", "2010Q2", changed, 40.0, date(2026, 11, 30)))["P/S"] == 2.0
+
+
 THREE_YEARS = tuple((str(y), f"Q{q + 1}", f"{y}{('0331', '0630', '0930', '1231')[q]}") for y in (2008, 2009, 2010) for q in range(4))
 
 

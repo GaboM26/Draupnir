@@ -278,7 +278,7 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
     intangibles = (balance.value(GOODWILL) or 0.0) + (balance.value(INTANGIBLES) or 0.0)
     tangible_equity = None if equity is None else equity - intangibles
 
-    revenue = flows.value(REVENUE, "IS")
+    revenue = flows.value(REVENUE, "IS", one_line=True)
     operating_income = flows.value(OPERATING_INCOME, "IS")
     net_income = flows.value(NET_INCOME, "IS")
     eps = flows.value(EPS, "IS")
@@ -489,9 +489,11 @@ class _Trailing:
         self._rows = single_quarter[single_quarter["data_date"] <= end]
         self._end = end
 
-    def value(self, names: tuple[str, ...], statement: str) -> float | None:
-        """TTM sum; per quarter the first of `names` reported counts. None unless the four
-        quarters are consecutive and end on the period end."""
+    def value(self, names: tuple[str, ...], statement: str, one_line: bool = False) -> float | None:
+        """TTM sum; per quarter the first of `names` reported counts. With `one_line`, the first reported in all
+        four quarters when there is one: a name may hold a side figure in a quarter (Hooker's "Total Revenue"
+        of $0 in a note, beside its net sales). None unless the four quarters are consecutive and end on the
+        period end."""
         rows = self._rows[(self._rows["stmt"] == statement) & self._rows["tag_renamed"].isin(names)]
         rank = rows["tag_renamed"].map({name: i for i, name in enumerate(names)})
         by_quarter = rows.assign(rank=rank).sort_values(["data_date", "rank"]).groupby("data_date")["value"].first()
@@ -500,6 +502,11 @@ class _Trailing:
             return None
         if (parse_data_date(last_four.index[-1]) - parse_data_date(last_four.index[0])).days > MAX_YEAR_SPAN_DAYS:
             return None
+        quarters = rows[rows["data_date"].isin(last_four.index) & rows["value"].notna()]
+        for name in names if one_line else ():
+            line = quarters[quarters["tag_renamed"] == name].groupby("data_date")["value"].first()
+            if len(line) == TTM_QUARTERS:
+                return float(line.sum())
         return float(last_four.sum())
 
 

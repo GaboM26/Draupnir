@@ -41,6 +41,9 @@ FILE_WORKERS = 8        # filing files fetched at once (cover pages, statements)
 T = TypeVar("T")
 SHARES_TAG = "EntityCommonStockSharesOutstanding"   # dei cover-page fact
 BALANCE_SHEET_SHARES_TAG = "CommonStockSharesOutstanding"   # us-gaap fallback, all classes together
+# The sales of many companies (TJX), but at a bank, a financial company that takes deposits, only its service fees.
+TAX_INCLUSIVE_SALES_TAG = "RevenueFromContractWithCustomerIncludingAssessedTax"
+DEPOSITS_TAG = "Deposits"
 SHARES_TAG_SEC = "Entity Common Stock Shares Outstanding"
 SHARES_NAME = "Shares Outstanding"
 NON_ADDITIVE_IS_TAGS = (  # Q4 values of these are never derived by subtracting Q3
@@ -81,10 +84,13 @@ def parse_company(submissions: dict, facts: dict, tag_map: pd.DataFrame, ticker:
     (services/share_classes.py), and debt and sales stated only per segment come from the rendered statements.
     """
     cik = int(submissions["cik"])
+    sector = industry.classification(submissions).sector
+    if sector == industry.FINANCIALS and DEPOSITS_TAG in facts.get("facts", {}).get("us-gaap", {}):
+        tag_map = tag_map[tag_map["tag"] != TAX_INCLUSIVE_SALES_TAG]
     entries = _current_period_entries(facts, tag_map)
     if filing_file:
         filled = [_segment_debt(entries, tag_map, filing_file)]
-        if industry.classification(submissions).sector != industry.FINANCIALS:     # a bank's split fees are not its sales
+        if sector != industry.FINANCIALS:     # a bank's split fees are not its sales
             filled.append(_segment_sales(entries, tag_map, filing_file))
         entries = pd.concat([entries, *filled], ignore_index=True)
     shares = _shares(facts, entries)

@@ -201,7 +201,8 @@ def _side_by_side(sections: Collection[str]) -> bool:
 def _sum_of_parts(members: list[list[float]], column: int) -> float | None:
     """The members' total in `column`, each member a row of values, without those that are subtotals. None when there is
     nothing to add, or when one left equals another or the sum of others there: it may be a subtotal whose parts are not
-    where `_without_subtotals` finds them, and a doubled total is worse than none."""
+    where `_without_subtotals` finds them, and a doubled total is worse than none. A subtotal
+    one of whose parts the page does not show at all cannot be told, and would be counted with the others."""
     if len({len(member) for member in members}) != 1 or column >= len(members[0]):
         return None
     amounts = [member[column] for member in _without_subtotals([m for m in members if any(m)]) if member[column]]

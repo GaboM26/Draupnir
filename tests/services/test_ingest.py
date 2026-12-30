@@ -339,6 +339,18 @@ def test_split_sales_are_not_taken_for_the_total_when_they_may_be_a_part():
     assert _sales_stated_per_product(MTH_INCOME_STATEMENT, sic="6021") == []    # a bank's fees
 
 
+def test_tax_inclusive_revenue_is_not_loaded_for_a_bank():
+    def loaded(sic: str, *tags: str) -> list[float]:
+        facts = {"cik": 9, "facts": {"us-gaap": {tag: {"units": {"USD": [
+            _fact("2026-01-01", "2026-03-31", 7e6, "0009-26-000001", 2026, "Q1")]}} for tag in tags}}}
+        _, rows = ingest.parse_company({"cik": "9", "sic": sic}, facts, ingest.load_tag_map(), "abc")
+        return list(rows.loc[rows["tag_renamed"] == "Revenue From Contract With Customer Including Assessed Tax", "value"].unique())
+    sales = "RevenueFromContractWithCustomerIncludingAssessedTax"
+    assert loaded("6022", sales, "Deposits", "NetIncomeLoss") == []     # service fees only
+    assert loaded("6200", sales, "NetIncomeLoss") == [7e6]              # an exchange (Cboe): its sales
+    assert loaded("5651", sales, "Deposits") == [7e6]                   # a store's customer deposits
+
+
 def test_filing_with_a_debt_line_reads_no_balance_sheet_page():
     accn = "0007-26-000001"
     facts = {"cik": 7, "facts": {"us-gaap": {"LongTermDebtNoncurrent": {"units": {"USD": [

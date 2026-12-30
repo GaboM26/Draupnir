@@ -70,11 +70,17 @@ def test_trailing_sums_need_four_consecutive_quarters():
     assert by_name["P/B"].value == 2.0   # balance sheet ratios still work
 
 
-def test_trailing_sales_are_one_line_throughout_when_one_covers_the_year():
+def test_trailing_sales_are_not_cut_by_a_side_figure_or_a_partial_line():
     sales, other = "Revenue From Contract With Customer Including Assessed Tax", "Total Revenue"
     rows = financials([(s, sales if n == other else n, v) for s, n, v in PER_QUARTER])
     note = rows[(rows["tag_renamed"] == sales) & (rows["data_date"] == "20091231")].assign(tag_renamed=other, value=0.5)
     assert values(ratios.compute("abc", "2010Q2", pd.concat([rows, note]), 40.0, date(2026, 11, 30)))["P/S"] == 2.0
+    contracts = "Revenue From Contract With Customer Excluding Assessed Tax"        # part of the total, missing in a quarter
+    total = financials()
+    total = total[(total["tag_renamed"] != other) | (total["data_date"] != "20090930")]
+    part = financials([("IS", contracts, 60.0)], balance=[])
+    found = values(ratios.compute("abc", "2010Q2", pd.concat([total, part]), 40.0, date(2026, 11, 30)))
+    assert found["P/S"] == pytest.approx(800 / 360)
     changed = rows.copy()                                                       # a new tag from 2010: the two make the year
     changed.loc[(rows["tag_renamed"] == sales) & (rows["fy"] == "2009"), "tag_renamed"] = other
     assert values(ratios.compute("abc", "2010Q2", changed, 40.0, date(2026, 11, 30)))["P/S"] == 2.0

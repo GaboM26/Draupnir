@@ -13,6 +13,7 @@ export const RELEASES: Release[] = [
     notes: [
       "Some companies file a report under the wrong fiscal year. Salesforce's latest 10-K did, so its fourth quarter was worked out from the wrong year and its P/E in the key ratios read 12.6 instead of 13.9. Such reports are now numbered like the company's other recent ones.",
       "A company that changed how it numbers its fiscal years (TJX) now has every year numbered the way it does today.",
+      "The two P/Es now say which earnings they use: \"P/E (TTM)\" in the key ratios is on the last four quarters, \"Price/earnings (fiscal year)\" in Graham's comparison table on the last full year.",
     ],
   },
   {

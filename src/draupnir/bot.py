@@ -358,7 +358,7 @@ def _median_text(ratio) -> str:
 # ---- !explain -----------------------------------------------------------------------------------
 
 RATIO_ALIASES = {"earnedonbookvalue": "ROE", "ros": "Net / sales", "netmargin": "Net / sales",
-                 "pb": "P/B", "ps": "P/S", "pricetosales": "P/S", "ptb": "P/tangible book", "de": "Debt / equity", "pe3": "P/E (3-year avg EPS)",
+                 "pb": "P/B", "ps": "P/S", "pricetosales": "P/S", "ptb": "P/tangible book", "de": "Debt / equity", "pe": "P/E (TTM)", "pe3": "P/E (3-year avg EPS)",
                  "grahamnumber": "P/E x P/B"}
 
 
@@ -434,7 +434,7 @@ def _ratio_text(ratio) -> str:
 
 # ---- !summary -----------------------------------------------------------------------------------
 
-SUMMARY_RATIOS = ("EV/EBITDA", "P/E", "P/S", "PEG", "FCF yield", "ROE", "Net debt / EBITDA")   # a financial company adds its Financials group
+SUMMARY_RATIOS = ("EV/EBITDA", "P/E (TTM)", "P/S", "PEG", "FCF yield", "ROE", "Net debt / EBITDA")   # a financial company adds its Financials group
 
 SUMMARY_MODELS = ("dcf", "pe")     # Buffettology not yet (owner, 2026-12-21)
 
@@ -581,6 +581,7 @@ def _billions(value: float | None) -> str:
 COMPARE_LABEL_WIDTH = 26
 COMPARE_VALUE_WIDTH = 11
 SHORT_LABELS = {  # labels too long for a phone-width table
+    "pe": "P/E (fiscal year)",
     "eps_this_year": "EPS est., current year",
     "eps_next_year": "EPS est., next year",
     "shares_converted": "Shares if pref. converted",

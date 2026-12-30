@@ -7,7 +7,7 @@ Figures:
 
 Definitions (all TTM flows):
   Valuation
-    P/E                  price / diluted EPS
+    P/E (TTM)            price / diluted EPS
     PEG                  P/E / annual EPS growth in percent; growth measured from 10-K EPS (three-year
                          medians ten years apart, services/valuation/pe.py), not forecast
     P/E (3-year avg EPS) price / average annual diluted EPS over the last 12 quarters (Graham standard only)
@@ -125,7 +125,7 @@ NOT_GRAHAM_BANK = Benchmark("", "Not a Graham measure: his tests were written fo
 # Benchmarks by standard, then ratio name. A benchmark with no bound is a reference only (no pass/fail).
 BENCHMARKS = {
     MODERN: {
-        "P/E": Benchmark("about 20x or less", "The S&P 500's trailing P/E has mostly run 15-25x since the 1990s "
+        "P/E (TTM)": Benchmark("about 20x or less", "The S&P 500's trailing P/E has mostly run 15-25x since the 1990s "
                          "(long-run average since 1871 about 15-16x, Shiller's data); fast growers justify more, "
                          "which is why growth-adjusted measures such as PEG exist.", at_most=20),
         "PEG": Benchmark("at most 1.0", "Peter Lynch (One Up on Wall Street, 1989): a P/E about equal to the "
@@ -182,7 +182,7 @@ BENCHMARKS = {
                                        "about 8x rates AAA-like.", at_least=3.0),
     },
     GRAHAM: {
-        "P/E": Benchmark("", "Graham judged P/E on average earnings, not one year's: see the next line."),
+        "P/E (TTM)": Benchmark("", "Graham judged P/E on average earnings, not one year's: see the next line."),
         "PEG": Benchmark("", "Not a Graham measure, but his growth-stock formula makes the same link: a P/E of "
                          "8.5 + 2 x the growth rate (in percent) is fair, and he warned that high growth rates "
                          "rarely last (The Intelligent Investor, ch. 11)."),
@@ -306,7 +306,7 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
     fcf_in = _input("free cash flow", free_cash_flow, ("operating cash flow", operating_cash_flow), ("capital expenditures", capex))
     net_debt_in = _input("net debt", net_debt, ("debt", debt), ("cash", cash))
     valuation = RatioGroup("Valuation", (
-        _ratio("P/E", MULTIPLE, "price / diluted EPS (TTM)", price_in, ("EPS", eps), positive=True),
+        _ratio("P/E (TTM)", MULTIPLE, "price / diluted EPS (TTM)", price_in, ("EPS", eps), positive=True),
         _peg(price, eps, growth, growth_found),
         _ratio("P/E (3-year avg EPS)", MULTIPLE, "price / average annual diluted EPS, last 12 quarters", price_in,
                ("3-year EPS", eps3), positive=True),

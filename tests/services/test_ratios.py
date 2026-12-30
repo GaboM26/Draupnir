@@ -39,7 +39,7 @@ def test_worked_example():
     found = values(report)
     assert found.pop("PEG") is None            # no 10-K EPS, so no growth rate (see test_peg_on_past_eps_growth)
     assert found == pytest.approx({            # modern standard: no Graham-only lines
-        "P/E": 20.0, "P/B": 2.0, "Book value (NAV) / share": 20.0, "P/tangible book": 2.5,   # tangible (400-80)/20 = 16
+        "P/E (TTM)": 20.0, "P/B": 2.0, "Book value (NAV) / share": 20.0, "P/tangible book": 2.5,   # tangible (400-80)/20 = 16
         "EV/EBITDA": 8.7, "P/S": 2.0, "EV/Sales": 2.175, "FCF yield": 0.05, "Dividend yield": 0.025, "Payout ratio": 0.5,
         "Gross margin": 0.4, "Operating margin": 0.2, "Net / sales": 0.1, "ROE": 0.1, "ROA": 0.04,
         "Current ratio": 2.0, "Debt / equity": 0.3, "Net debt / EBITDA": 0.7, "Interest coverage": 10.0,
@@ -58,7 +58,7 @@ def test_loss_and_missing_lines_give_reasons_not_numbers():
     no_debt = [(n, v) for n, v in BALANCE if "Debt" not in n]
     report = ratios.compute("abc", "2010Q2", financials(loss, balance=no_debt), 40.0, date(2026, 11, 30))
     by_name = {r.name: r for g in report.groups for r in g.ratios}
-    assert by_name["P/E"].value is None and by_name["P/E"].missing == "EPS is negative"
+    assert by_name["P/E (TTM)"].value is None and by_name["P/E (TTM)"].missing == "EPS is negative"
     assert by_name["Net / sales"].value == pytest.approx(-0.1)
     assert by_name["Debt / equity"].value == 0.0 and "counted as zero debt" in report.notes[0]
 
@@ -66,7 +66,7 @@ def test_loss_and_missing_lines_give_reasons_not_numbers():
 def test_trailing_sums_need_four_consecutive_quarters():
     report = ratios.compute("abc", "2010Q2", financials(quarters=QUARTERS[1:]), 40.0, date(2026, 11, 30))
     by_name = {r.name: r for g in report.groups for r in g.ratios}
-    assert by_name["P/E"].value is None and by_name["P/E"].missing == "EPS not reported"
+    assert by_name["P/E (TTM)"].value is None and by_name["P/E (TTM)"].missing == "EPS not reported"
     assert by_name["P/B"].value == 2.0   # balance sheet ratios still work
 
 
@@ -91,7 +91,7 @@ def test_modern_benchmarks_are_the_default():
     report = ratios.compute("abc", "2010Q4", financials(quarters=THREE_YEARS), 40.0, date(2026, 11, 30))
     by_name = {r.name: r for g in report.groups for r in g.ratios}
     assert report.standard == "modern" and "P/E (3-year avg EPS)" not in by_name
-    assert (by_name["P/E"].benchmark, by_name["P/E"].meets) == ("about 20x or less", True)          # 40 / 2.0
+    assert (by_name["P/E (TTM)"].benchmark, by_name["P/E (TTM)"].meets) == ("about 20x or less", True)          # 40 / 2.0
     assert (by_name["Current ratio"].benchmark, by_name["Current ratio"].meets) == ("at least 1.0x", True)
     assert by_name["P/B"].meets is None and by_name["P/B"].literature                               # reference only
     with pytest.raises(AnalysisError, match="Unknown standard"):

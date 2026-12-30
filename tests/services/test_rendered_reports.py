@@ -11,6 +11,16 @@ def test_balance_sheet_file_skips_cover_and_parenthetical():
     assert rendered_reports.statement_file("<FilingSummary></FilingSummary>", rendered_reports.BALANCE_SHEET) is None
 
 
+def test_statement_file_skips_notes_named_after_the_statement():
+    def report(name, category, page):
+        return (f"<Report><MenuCategory>{category}</MenuCategory><HtmlFileName>{page}</HtmlFileName>"
+                f"<ShortName>{name}</ShortName></Report>")
+    note = report("Derivatives in the Condensed Consolidated Statements of Income", "Details", "R40.htm")
+    statement = report("CONSOLIDATED STATEMENTS OF NET (LOSS) INCOME", "Statements", "R5.htm")
+    assert rendered_reports.statement_file(note + statement, rendered_reports.INCOME_STATEMENT) == "R5.htm"
+    assert rendered_reports.statement_file(note, rendered_reports.INCOME_STATEMENT) is None
+
+
 def test_segment_totals_sum_one_axis_in_the_period_column():
     assert rendered_reports.segment_totals(BRK_BALANCE_SHEET, DEBT, "2026-09-30") == {
         "us-gaap_DebtAndCapitalLeaseObligations": 130_783e6}

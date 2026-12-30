@@ -319,7 +319,7 @@ def test_sales_stated_only_per_product_are_summed_from_the_rendered_income_state
 
 
 def test_split_sales_are_not_taken_for_the_total_when_they_may_be_a_part():
-    total = MTH_INCOME_STATEMENT.replace("us-gaap_SellingAndMarketingExpense", "us-gaap_RegulatedAndUnregulatedOperatingRevenue")
+    total = MTH_INCOME_STATEMENT.replace("us-gaap_SellingAndMarketingExpense", "duk_OperatingRevenue")
     assert _sales_stated_per_product(total) == []                           # a total under a tag we do not load
     assert _sales_stated_per_product(MTH_INCOME_STATEMENT, sic="6021") == []    # a bank's fees
 

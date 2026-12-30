@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from draupnir.models.graham import ListingHistory
-from draupnir.services import financial_summary
+from draupnir.services import financial_summary, ingest
 
 M = 1_000_000
 TODAY = date(2026, 12, 2)
@@ -49,6 +49,26 @@ def test_graham_chapter_18_table():
     assert (f["warrants"].value, f["warrants"].note) == (None, "none reported")
     assert f["net_for_common"].value == 120 * M
     assert len(financial_summary.rows([summary, summary])[0][1]) == 2
+
+
+def _sales(**lines):
+    """The summary's sales for a company whose 10-K states these revenue tags, in millions."""
+    names = ingest.load_tag_map().set_index("tag")["name"]
+    company = _company()
+    other = company[company["tag_renamed"] != "Total Revenue"]
+    revenue = pd.DataFrame([{"stmt": "IS", "tag_renamed": names[tag], "value": value * M, "fy": "2010", "fq": "FY",
+                             "qtrs": "4", "data_date": "20101231"} for tag, value in lines.items()])
+    summary = financial_summary.summarize("abc", "ABC CORP", pd.concat([other, revenue]), 30.0, TODAY)
+    return _figures(summary)["sales"].value / M
+
+
+def test_sales_are_the_company_total_whichever_tag_states_it():
+    excluding, including = (f"RevenueFromContractWithCustomer{x}AssessedTax" for x in ("Excluding", "Including"))
+    assert _sales(**{including: 60372}) == 60372                                               # TJX: the only one
+    assert _sales(**{including: 9756, excluding: 9139}) == 9139                                # Constellation: excise tax
+    assert _sales(**{including: 31741, "RegulatedAndUnregulatedOperatingRevenue": 32237}) == 32237       # Duke
+    assert _sales(**{excluding: 1351, "RegulatedAndUnregulatedOperatingRevenue": 2036}) == 2036          # New Jersey Resources
+    assert _sales(**{"Revenues": 4362, "RegulatedAndUnregulatedOperatingRevenue": 140}) == 4362          # Alliant
 
 
 @pytest.mark.parametrize("eps, note", [(-1.0, "FY2010, deficit"), (None, "FY2010, EPS not reported")])

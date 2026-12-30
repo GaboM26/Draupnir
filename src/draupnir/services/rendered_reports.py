@@ -42,7 +42,7 @@ class Statement:
 
 BALANCE_SHEET = Statement(re.compile("balance sheet|financial (position|condition)"), "R2.htm")   # after the cover page
 INCOME_STATEMENT = Statement(
-    re.compile(r"income statement|statements? of (consolidated |net )?(operations|income|earnings|loss)"), "R4.htm")
+    re.compile(r"income statement|statements? of (consolidated |net )?(\(loss\) )?(operations|income|earnings|loss)"), "R4.htm")
 
 
 @dataclass(frozen=True)
@@ -140,6 +140,9 @@ def statement_file(filing_summary: str, statement: Statement) -> str | None:
     for report in _REPORT.findall(filing_summary):
         name = re.search(r"<ShortName>(.*?)</ShortName>", report, re.S)
         page = re.search(r"<HtmlFileName>(.*?)</HtmlFileName>", report)
+        category = re.search(r"<MenuCategory>(.*?)</MenuCategory>", report)     # none in the oldest filings
+        if category and category.group(1) != "Statements":
+            continue                            # a note or schedule about the statement
         if page and name and _names(statement, html.unescape(name.group(1)).lower()):
             return page.group(1).strip()
     return None

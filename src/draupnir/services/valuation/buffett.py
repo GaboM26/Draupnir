@@ -75,7 +75,7 @@ from draupnir.services.growth import held
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
 from draupnir.services.returns import present_value, return_with_sale
 from draupnir.services.valuation.base import (DISCOUNT_LABEL, ValuationModel, dollars, growth_step, limited_from,
-                                             millions as _m, past_eps_growth, sale_pe_limit, whole_years)
+                                             millions as _m, past_eps_growth, sale_pe_limit, sale_pe_step, whole_years)
 from draupnir.utils.helpers import cents, parse_data_date
 
 HISTORY_YEARS = 10          # fiscal years looked back on, the last included
@@ -201,7 +201,7 @@ class BuffettModel(ValuationModel):
         steps.append(Step("Return on equity", roe, f"{_m(income_sum)} (net income"
                                                    f"{' for common' if any(common[y] != net_income[y] for y in used) else ''}"
                                                    f") / {_m(equity_sum)} "
-                                                   "(equity at the start of each year), millions", PERCENT))
+                                                   "(equity at the start of each year), millions", PERCENT, "return_on_equity"))
         if roe <= 0:
             raise AnalysisError(f"Net income over {span} adds up to a loss; Buffettology projects from a profit. "
                                 "Try the DCF.")
@@ -242,7 +242,7 @@ class BuffettModel(ValuationModel):
             payout, payout_formula = params["payout"], "given"
         else:
             payout, payout_formula, paid_last = _payout(annual, t, used, net_income, eps, start, shares, warnings)
-        steps.append(Step("Payout", payout, payout_formula, PERCENT))
+        steps.append(Step("Payout", payout, payout_formula, PERCENT, "payout"))
         if payout > 1:
             warnings.append(Caution(
                 "Pays out more than it earns",
@@ -262,7 +262,7 @@ class BuffettModel(ValuationModel):
         steps.append(growth_step(growth, how))
         if rates and rates[-1] != growth:
             steps.append(Step(f"Growth rate, year {years}", rates[-1],
-                              f"sliding from {growth} after year {growth_years} in equal steps", PERCENT))
+                              f"sliding from {growth} after year {growth_years} in equal steps", PERCENT, "final_growth"))
 
         # Step 5: EPS and dividends.
         steps += [Step("Equity", equity_now, equity_from, USD_MILLIONS),
@@ -282,10 +282,10 @@ class BuffettModel(ValuationModel):
                 previous, projected = projected, cents(projected * (1 + rates[y - 2]))
                 formula = f"{previous} x (1 + {rates[y - 2]})"
             dividends.append(cents(projected * payout))
-            steps.append(Step(f"EPS, year {y}", projected, formula))
+            steps.append(Step(f"EPS, year {y}", projected, formula, key="first_eps" if y == 1 else ""))
         steps.append(Step(f"Dividends, years 1-{years}", cents(sum(dividends)), f"each year's EPS x {payout}"))
-        steps.append(Step(DISCOUNT_LABEL, discount, "required annual return" + ("" if discount != REQUIRED_RETURN
-                                                                                else " (default)"), PERCENT))
+        steps.append(Step(f"{DISCOUNT_LABEL} (return you require)", discount,
+                          "required annual return" + ("" if discount != REQUIRED_RETURN else " (default)"), PERCENT, "discount"))
         dividends_value = cents(present_value(dividends, discount))
         steps.append(Step("Dividends, present value", dividends_value, f"each year's dividend / (1 + {discount})^year"))
 
@@ -293,6 +293,7 @@ class BuffettModel(ValuationModel):
         if exit_pe is not None:
             headline_pe = round(exit_pe, 2)
             multiples = [("Your exit P/E", headline_pe, "")]
+            steps.append(Step("P/E at the sale", headline_pe, "your exit P/E", key="sale_pe"))
         else:
             past = _past_pes(ticker, annual, window, eps, price, steps)
             if not past:
@@ -305,6 +306,7 @@ class BuffettModel(ValuationModel):
             steps.append(max_pe_step)
             typical = cents(median(past))
             headline_pe = min(typical, max_pe)
+            steps.append(sale_pe_step(headline_pe, typical))
             multiples = [("Median past P/E", headline_pe, limited_from(typical, max_pe))]
             if min(past) < max_pe:
                 multiples.insert(0, ("Low past P/E", min(past), ""))
@@ -320,6 +322,7 @@ class BuffettModel(ValuationModel):
                     "High past P/E looks like a one-off",
                     f"The high past P/E ({max(past)}) is over {PE_OFF_MEDIAN} times the median: that year's "
                     "earnings were likely a one-off low, so read the high scenario with care."))
+        steps.append(Step("Years until the sale", years, key="years"))
         scenarios = []
         for label, pe, limited in multiples:
             exit_price = cents(projected * pe)

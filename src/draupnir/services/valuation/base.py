@@ -120,14 +120,14 @@ def capm_discount(ticker: str, day, params: Mapping[str, float | None],
     """A model's discount rate, the steps that show where it came from and warnings: params["discount"]
     when given, else the CAPM cost of equity as of `day` (see `equity_cost`)."""
     if params["discount"] is not None:
-        return params["discount"], [Step(DISCOUNT_LABEL, params["discount"], "given", PERCENT)], []
-    rate, steps, _, warning = equity_cost(ticker, day, params["premium"], capm, DISCOUNT_LABEL)
+        return params["discount"], [Step(DISCOUNT_LABEL, params["discount"], "given", PERCENT, "discount")], []
+    rate, steps, _, warning = equity_cost(ticker, day, params["premium"], capm, DISCOUNT_LABEL, "discount")
     return rate, steps, [warning] if warning else []
 
 
 def equity_cost(ticker: str, day, premium: float, capm: CapmLookup | None,
-                label: str) -> tuple[float, list[Step], CapmInputs | None, Caution | None]:
-    """The CAPM cost of equity as of `day`, the steps that show it (the last one named `label`), the
+                label: str, key: str = "") -> tuple[float, list[Step], CapmInputs | None, Caution | None]:
+    """The CAPM cost of equity as of `day`, the steps that show it (the last one with `label` and `key`), the
     CAPM inputs and a warning; FALLBACK_DISCOUNT, no inputs and a warning saying why when CAPM has no prices."""
     if capm is None:
         reason = "no market prices on this server"
@@ -145,10 +145,10 @@ def equity_cost(ticker: str, day, premium: float, capm: CapmLookup | None,
                      f"2/3 x {beta.raw} (raw: {beta.months} monthly returns vs {beta.market}, "
                      f"{beta.first} to {beta.last}) + 1/3"),
                 Step("Equity risk premium", premium, "given" if premium != market.EQUITY_RISK_PREMIUM
-                     else "Kroll's recommended US premium", PERCENT),
-                Step(label, rate, f"{formula}; CAPM cost of equity", PERCENT),
+                     else "Kroll's recommended US premium", PERCENT, "premium"),
+                Step(label, rate, f"{formula}; CAPM cost of equity", PERCENT, key),
             ], inputs, None
-    return (FALLBACK_DISCOUNT, [Step(label, FALLBACK_DISCOUNT, f"{FALLBACK_DISCOUNT} (default): {reason}", PERCENT)], None,
+    return (FALLBACK_DISCOUNT, [Step(label, FALLBACK_DISCOUNT, f"{FALLBACK_DISCOUNT} (default): {reason}", PERCENT, key)], None,
             Caution(f"Cost of equity assumed at {FALLBACK_DISCOUNT:.0%}",
                     f"Cost of equity assumed at {FALLBACK_DISCOUNT:.0%}, not measured from the market: {reason}."))
 
@@ -165,7 +165,7 @@ def sale_pe_limit(params: Mapping[str, float | None], sic: int | None) -> tuple[
         limit, name = industry.pe_limit(sic)
         how = f"the limit for {name}, SEC code {sic}" if name else "the default; its industry has no limit of its own"
     limit = int(limit) if limit == int(limit) else limit
-    return limit, Step("Highest P/E for the sale", limit, how)
+    return limit, Step("Highest P/E for the sale", limit, how, key="max_pe")
 
 
 def limited_from(pe: float, limit: float) -> str:
@@ -181,7 +181,12 @@ def past_eps_growth(financials: pd.DataFrame, end: str) -> float | None:
 
 
 def growth_step(rate: float, how: str) -> Step:
-    return Step(GROWTH_LABEL, rate, how, PERCENT)
+    return Step(GROWTH_LABEL, rate, how, PERCENT, "growth")
+
+
+def sale_pe_step(sale_pe: float, typical: float) -> Step:
+    """The P/E a model sells at: its median past P/E, or the limit that holds it down."""
+    return Step("P/E at the sale", sale_pe, f"median past P/E{limited_from(typical, sale_pe)}", key="sale_pe")
 
 
 def dollars(amount: float) -> str:

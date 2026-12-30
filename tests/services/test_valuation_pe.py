@@ -43,6 +43,8 @@ def test_worked_example():
     assert steps["EPS, year 2"] == 3.63                    # 3.0 -> 3.3 -> 3.63
     assert steps["Value in 2 years"] == 32.27              # 3.63 * 8.89
     assert result.intrinsic_value == 26.67                 # 32.27 / 1.21
+    assert {s.key: s.value for s in result.steps if s.key} == {
+        "first_eps": 3.0, "growth": 0.1, "discount": 0.1, "max_pe": 25, "sale_pe": 8.89, "years": 2}
     assert len(calls) == 4                                 # current price + one per P/E quarter
     assert result.current_price == 20.0
 

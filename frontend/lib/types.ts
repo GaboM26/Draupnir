@@ -163,6 +163,7 @@ export interface Step {
   in_millions: boolean;
   formula: string;
   unit: string;
+  key: string; // on the inputs a value rests on: the setting's name when it is one ("discount"); "" on other steps
 }
 
 export interface ValuationModel {

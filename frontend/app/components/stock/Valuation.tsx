@@ -9,6 +9,7 @@ import type { Step, ValuationModel, ValuationPage } from "@/lib/types";
 import { useApi } from "@/lib/useApi";
 import Answer from "../Answer";
 import { verdictTone } from "../Badge";
+import Facts, { Fact } from "../Facts";
 import { useStock } from "./StockShell";
 import ValueScale from "./ValueScale";
 
@@ -21,6 +22,7 @@ export const MODELS = [
 
 const LABELS: Record<string, string> = { exit_pe: "Exit P/E", max_pe: "Max P/E" };
 const label = (key: string) => LABELS[key] ?? (key[0].toUpperCase() + key.slice(1)).replaceAll("_", " ");
+const PLAIN = ["years", "growth_years", "fade", "exit_pe", "max_pe", "sale_pe"]; // counts and multiples; the other settings are rates
 const returnText = (rate: number | null | undefined) => (rate == null ? "n/a" : percent(rate));
 
 /** A step's value with its unit: "111.29%", "$266,666.0 m", "24,186.0 m". */
@@ -108,20 +110,42 @@ function Valued({ model }: { model: ValuationModel }) {
         <Assumptions model={model} typed={typed} result={state.status === "done" ? state.data.result : null} />
       </section>
       <Answer state={state} retry={retry} loading="Valuing…">
-        {(page) => <Result page={page} label={model.label} />}
+        {(page) => <Result page={page} model={model} typed={typed} />}
       </Answer>
     </>
   );
 }
 
-function Result({ page: { result, quote }, label }: { page: ValuationPage; label: string }) {
+/** The inputs the value rests on: figures worked out for this company, and settings, saying which are defaults. */
+function ValuesUsed({ steps, model, typed }: { steps: Step[]; model: ValuationModel; typed: Record<string, string> }) {
+  function note({ key, formula }: Step): string | null {
+    if (key === "sale_pe") return formula;
+    const text = typed[key]?.trim();
+    const standard = model.params[key];
+    if (text && Number(text) !== standard) return "yours";
+    return standard == null ? null : "default";
+  }
+  return (
+    <section>
+      <h2>Values used</h2>
+      <Facts>
+        {steps.filter((step) => step.key).map((step) => (
+          <Fact key={step.key} label={step.label} note={note(step)}>{PLAIN.includes(step.key) ? step.shown_value : stepValue(step)}</Fact>
+        ))}
+      </Facts>
+      <p className="hint">Defaults are the same for every company; change them, or any other setting, under Settings.</p>
+    </section>
+  );
+}
+
+function Result({ page: { result, quote }, model, typed }: { page: ValuationPage; model: ValuationModel; typed: Record<string, string> }) {
   const today = "error" in quote ? null : quote;
   const verdict = (text: string) => text.replace(/\.$/, "");
   return (
     <>
       <section className="worth" aria-label="Value per share">
         <div>
-          <p className="muted">{label} value per share</p>
+          <p className="muted">{model.label} value per share</p>
           <p className="value">{amount(result.intrinsic_value, dollars)}</p>
           {today ? (
             <p className={`verdict ${verdictTone(today.verdict)}`}>{verdict(today.verdict)}</p>
@@ -139,6 +163,8 @@ function Result({ page: { result, quote }, label }: { page: ValuationPage; label
           </p>
         </div>
       </section>
+
+      <ValuesUsed steps={result.steps} model={model} typed={typed} />
 
       <div className="reading">
         {today?.assumes && <Assumes quote={{ ...today, assumes: today.assumes }} projection={result.projection} countsDividends={result.dividends.length > 0} />}
@@ -321,11 +347,6 @@ const MEANINGS: Record<string, { idea: string; settings: Record<string, string> 
   },
 };
 
-/** The step that shows what a setting left blank became (services/valuation). */
-const STEP_OF: Record<string, string> = {
-  growth: "Growth rate", payout: "Payout", discount: "Discount rate", max_pe: "Highest P/E for the sale",
-};
-const PLAIN = ["years", "growth_years", "fade", "exit_pe", "max_pe"]; // the other settings are rates
 
 /** Every setting in a bullet: the value used for this company, and what it does. */
 function Assumptions({ model, typed, result }: {
@@ -343,7 +364,7 @@ function Assumptions({ model, typed, result }: {
     const given = typed[key].trim() || model.params[key];
     if (given !== null) return shown(key, given);
     if (key === "exit_pe") return result && result.scenarios.map((scenario) => scenario.label).join("; ");
-    const step = result?.steps.find(({ label }) => label === STEP_OF[key]);
+    const step = result?.steps.find((step) => step.key === key);
     return step ? stepValue(step) : null;
   }
 

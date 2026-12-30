@@ -13,6 +13,8 @@ class Step:
     formula: str = ""
     unit: str = ""          # USD_MILLIONS / SHARES_MILLIONS: shown divided by a million; PERCENT: a
                             # fraction shown x 100; "" shown as is
+    key: str = ""           # set on the inputs a value rests on, listed beside it: the parameter's name when the step
+                            # is one ("discount"), else a name of its own ("return_on_equity")
 
     @property
     def in_millions(self) -> bool:

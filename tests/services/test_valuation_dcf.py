@@ -151,9 +151,12 @@ def test_growth_defaults_to_analysts_consensus_else_nine_percent():
 def test_fade_slides_growth_to_the_terminal_rate():
     no_fade = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, PARAMS)   # fade 0: the worked example
     assert not any(s.label.startswith("Post year") for s in no_fade.steps)
+    inputs = [s.key for s in no_fade.steps if s.key]
+    assert inputs == ["growth", "discount", "years", "decline", "terminal_growth", "free_cash_flow"]
 
     result = MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 50.0, {**PARAMS, "fade": 1})
     steps = {s.label: s for s in result.steps}
+    assert [s.key for s in result.steps if s.key] == [*inputs[:-1], "fade", "free_cash_flow"]
     # year 2 grew 5%; year 3 halfway to the terminal 0%: 92.4 x 1.025 = 94.71, / 1.1^3 = 71.16
     assert steps["Post year 2 present value"].value == 71.16
     assert "years 3-3: growth 2.50%" in steps["Post year 2 present value"].formula
@@ -220,6 +223,7 @@ def test_wacc_worked_example():
     assert steps["Cost of debt"].value == 0.1333                    # 4 / 30
     # 500 / 530 = 0.9434, 30 / 530 = 0.0566: 0.9434 x 0.1 + 0.0566 x 0.1333 x 0.8 = 0.1004
     assert steps["Discount rate"].value == 0.1004
+    assert (steps["Discount rate"].key, steps["Equity risk premium"].key, steps["Cost of equity"].key) == ("discount", "premium", "")
     assert steps["Discount rate"].formula.startswith("WACC: 0.9434 (equity weight) x 0.1 + 0.0566 (debt weight)")
     assert steps["Year 0 free cash flow"].value == 83.2             # 100 + 4 x (1 - 0.2) - 20
 

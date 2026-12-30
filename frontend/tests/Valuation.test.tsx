@@ -15,7 +15,7 @@ const page = {
   model, company: {},
   result: {
     fiscal_period: "2025Q4", price_date: "2025-12-31", current_price: 38, intrinsic_value: 31, verdict: "Overvalued by 22.58%.",
-    steps: [{ label: "Return on equity", shown_value: 20, in_millions: false, formula: "", unit: "%" }],
+    steps: [{ label: "Return on equity", shown_value: 20, in_millions: false, formula: "", unit: "%", key: "return_on_equity" }],
     warnings: [{ title: "Growth held to 20%", text: "Return on equity x share kept gives 30.00% a year; held to 20%." }],
     projection: { what: "EPS", start_from: "$2.20 in year 1", growth_years: 14, discount: 0.12, paid_out: 0.5, after: "a sale at 14.5 times earnings" },
     dividends: [1.1, 1.21],
@@ -107,7 +107,7 @@ describe("Valuation", () => {
   });
 
   it("explains every setting with the value used, typed, default or worked out", async () => {
-    const steps = [{ label: "Growth rate", shown_value: 10, in_millions: false, formula: "", unit: "%" }];
+    const steps = [{ label: "Growth rate", shown_value: 10, in_millions: false, formula: "", unit: "%", key: "growth" }];
     show("growth_years=15&payout=5%25", { ...page, result: { ...page.result, steps } });
     await screen.findByText("Growth: 10.00%");
     const items = [...screen.getByText("What the assumptions mean").closest("details")!.querySelectorAll("li")].map((li) => li.textContent!);
@@ -117,6 +117,19 @@ describe("Valuation", () => {
     expect(items.some((text) => text.startsWith("PayoutThe share"))).toBe(true);           // "5%" is no number: no value
     expect(items.some((text) => text.startsWith("Discount: 12.00%The"))).toBe(true);
     expect(items.some((text) => text.startsWith("Exit P/E: Low past P/E (10.0); Median"))).toBe(true);
+  });
+
+  it("shows the values used beside the value, saying which are defaults and which are typed", async () => {
+    const step = (key: string, label: string, shown_value: number, unit = "", formula = "") =>
+      ({ key, label, shown_value, unit, formula, in_millions: false });
+    const steps = [step("return_on_equity", "Return on equity", 20, "%"), step("", "EPS, year 2", 2.42), step("growth", "Growth rate", 10, "%"),
+                   step("discount", "Discount rate", 12, "%"), step("sale_pe", "P/E at the sale", 35, "", "median past P/E, limited from 131.72"),
+                   step("years", "Years until the sale", 10)];
+    show("years=10&discount=0.12", { ...page, result: { ...page.result, steps } });
+    const list = (await screen.findByRole("heading", { name: "Values used" })).parentElement!.querySelector("dl")!;
+    expect([...list.children].map((row) => row.textContent)).toEqual([
+      "Return on equity20.00%", "Growth rate10.00%", "Discount rate12.00%default",
+      "P/E at the sale35median past P/E, limited from 131.72", "Years until the sale10yours"]);
   });
 
   it("switches model keeping only the period", async () => {

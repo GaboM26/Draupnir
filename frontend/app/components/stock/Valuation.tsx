@@ -116,6 +116,7 @@ function Valued({ model }: { model: ValuationModel }) {
             </Field>
           ))}
           <button type="submit">Recalculate</button>
+          <p className="strip">Point at a setting, or click into it, to see what it is and the value used.</p>
         </Form>
         <Assumptions model={model} typed={typed} result={result} />
       </section>
@@ -133,7 +134,7 @@ function Valued({ model }: { model: ValuationModel }) {
   );
 }
 
-/** A labelled input whose hint shows while the pointer is over it or the input has the focus. */
+/** A labelled input whose hint shows, in the strip below the fields, while the pointer is over it or the input has the focus. */
 function Field({ label, hint, children }: { label: string; hint: ReactNode; children: (describedBy: string) => ReactNode }) {
   const id = useId();
   return (
@@ -461,8 +462,12 @@ function sourceOf(key: string, model: ValuationModel, typed: Record<string, stri
 function usedSetting(key: string, { model, typed, result }: Used): { value: string | null; source: string } | null {
   const step = result?.steps.find((step) => step.key === key);
   const source = sourceOf(key, model, typed, step);
-  if (result && !step && OPTIONAL.includes(key)) return { value: null, source };
-  const given = typed[key].trim() || model.params[key];
+  const setting = (name: string) => typed[name].trim() || model.params[name];
+  // growth that never slides, though its years end before the sale, is at or below the final growth already
+  const steady = key === "growth_years" && Number(setting(key)) < Number(setting("years"))
+    && !result?.steps.some((step) => step.key === "final_growth");
+  if (result && ((!step && OPTIONAL.includes(key)) || steady)) return { value: null, source };
+  const given = setting(key);
   if (given !== null) {
     const value = settingValue(key, given);
     return value === null ? null : { value, source };

@@ -140,14 +140,15 @@ describe("Valuation", () => {
     await screen.findByText("Growth: 10.00%");
     const hint = (name: string) => document.getElementById(screen.getByRole("textbox", { name }).getAttribute("aria-describedby")!)!.textContent;
     expect(hint("Years")).toBe("How long you hold the stock before selling it.10 · yours, default 15");
-    expect(hint("Growth years")).toContain("5 · default");
+    expect(hint("Growth years")).toContain("Not used in this valuation");                 // so its years change nothing
     expect(hint("Growth")).toBe("How fast EPS grows a year at first.10.00% · company specific");
     expect(hint("Max P/E")).toBe("The highest P/E to sell at.25 · default");               // no limit for its industry
     expect(hint("Final growth")).toContain("Not used in this valuation");
     cleanup();
-    show("years=10", { ...page, result: { ...page.result, steps: [step("max_pe", 35, "")] } });
+    show("years=10", { ...page, result: { ...page.result, steps: [step("max_pe", 35, ""), step("final_growth", 4, "%")] } });
     await screen.findByText("Max P/E: 35");
     expect(hint("Max P/E")).toContain("35 · industry specific");
+    expect(hint("Growth years")).toContain("5 · default");
     expect(hint("Fiscal period")).toContain("2025Q4 · the latest filed");
   });
 

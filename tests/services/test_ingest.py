@@ -318,6 +318,21 @@ def test_sales_stated_only_per_product_are_summed_from_the_rendered_income_state
     assert _sales_stated_per_product(MTH_INCOME_STATEMENT) == [("0", 1_175_930e3), ("3", 3_707_813e3)]
 
 
+def test_fourth_quarter_sales_come_from_the_split_year_less_the_split_nine_months():
+    nine_months = MTH_INCOME_STATEMENT
+    year = (nine_months.replace("9 Months Ended", "12 Months Ended").replace("Sep. 30, ", "Dec. 31, ")
+            .replace("3,658,085", "4,658,085").replace("3,686,247", "4,686,247"))           # homes sold: 1bn more
+    facts = {"cik": 8, "facts": {"us-gaap": {"NetIncomeLoss": {"units": {"USD": [
+        _fact("2026-01-01", "2026-09-30", 213.7e6, "0008-26-000001", 2026, "Q3"),
+        _fact("2026-01-01", "2026-12-31", 300e6, "0008-27-000001", 2026, "FY", form="10-K", filed="2027-02-10")]}}}}}
+    pages = {("0008-26-000001", "R4.htm"): nine_months, ("0008-27-000001", "R4.htm"): year}
+    _, rows = ingest.parse_company({"cik": "8", "sic": "1531"}, facts, ingest.load_tag_map(), "mth",
+                                   filing_file=lambda accn, name: pages.get((accn, name)))
+    sales = rows[rows["tag_renamed"] == "Revenue From Contract With Customer Excluding Assessed Tax"]
+    by_period = {(fq, qtrs): value for fq, qtrs, value in zip(sales["fq"], sales["qtrs"], sales["value"])}
+    assert by_period[("FY", "4")] == 4_707_813e3 and by_period[("Q4", "0")] == 1_000_000e3
+
+
 def test_split_sales_are_not_taken_for_the_total_when_they_may_be_a_part():
     total = MTH_INCOME_STATEMENT.replace("us-gaap_SellingAndMarketingExpense", "duk_OperatingRevenue")
     assert _sales_stated_per_product(total) == []                           # a total under a tag we do not load

@@ -287,16 +287,16 @@ def _segment_sales(entries: pd.DataFrame, tag_map: pd.DataFrame,
                    filing_file: Callable[[str, str], str | None]) -> pd.DataFrame:
     """Sales that filings state only per product or segment (Meritage since 2018: homebuilding and financial services,
     no total), for the year to date and, in a 10-Q, the quarter. Choice: only when a single tag is split and no revenue
-    line covers the whole company; otherwise the parts are not all of its sales."""
+    line covers the whole company (`states_sales_by_part_only`); otherwise the parts are not all of its sales. A filing
+    that states a total for homebuilding alone (Meritage's 10-Q for June 2022) keeps it, 0.4% short."""
     def read(accn: str, fp: str, end: str) -> dict[tuple[str, str], float]:
         page = _rendered_statement(filing_file, accn, rendered_reports.INCOME_STATEMENT)
-        if not page or rendered_reports.states_undivided_sales(page):
+        if not page or not rendered_reports.states_sales_by_part_only(page):
             return {}
         found = {}
         for qtrs in sorted({"1", _year_to_date(fp)} if fp != "FY" else {_year_to_date(fp)}):
             totals = rendered_reports.segment_totals(page, _concepts(sales_tags), end, months=3 * int(qtrs))
-            if len(totals) == 1:
-                found.update({(concept, qtrs): value for concept, value in totals.items()})
+            found.update({(concept, qtrs): value for concept, value in totals.items()})
         return found
     sales_tags = list(tag_map.loc[(tag_map["stmt"] == "IS") & tag_map["name"].isin(figures.SALES), "tag"])
     return _segment_sums(entries, tag_map, "IS", sales_tags, read)

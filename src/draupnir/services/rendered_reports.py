@@ -27,6 +27,7 @@ _REF = re.compile(r"defref_([\w.:=-]+)")
 _REPORT = re.compile(r"<Report\b.*?</Report>", re.S)
 _DATE = re.compile(r"[A-Z][a-z]{2,4}\.? \d{1,2}, \d{4}")
 _NUMBER = re.compile(r"(\()?\s*(\d[\d,]*(?:\.\d+)?)\)?(?:\s|$)")
+MOST_PARTS = 12                             # more could not be told from subtotals: some would add up by chance
 _MONTHS = re.compile(r"(\d+) Months Ended")
 _SPAN = re.compile(r'colspan="(\d+)"')
 _SALES_CONCEPT = re.compile(r"^(?!.*Cost)(?=.*(Revenue|LeaseIncome|_Sales))")
@@ -115,19 +116,21 @@ def column_dates(page: str) -> list[date | None]:
 
 
 def column_months(page: str) -> list[int | None]:
-    """Months each value column covers, in order, from the headings above the dates ("3 Months Ended" over two
-    columns); [] when no heading gives one, as on a balance sheet."""
+    """Months each of `column_dates`' columns covers, from the headings above the dates ("3 Months Ended" over two
+    columns); [] when no heading gives one, as on a balance sheet, or they do not line up with the dates."""
+    months: list[int | None] = []       # per column of the table, footnote markers' columns included
+    starts: list[int] = []              # where each date's column starts among them
     for attributes, row in _ROW.findall(_report_table(page)):
         if not row.lstrip().startswith("<th"):
             break
-        months: list[int | None] = []
-        for a, c in _CELL.findall(row):
-            if 'class="th"' in a:
-                found, span = _MONTHS.search(text_of(c)), _SPAN.search(a)
-                months += [int(found.group(1)) if found else None] * (int(span.group(1)) if span else 1)
-        if any(months):
-            return months
-    return []
+        headings = [(text_of(c), int(span.group(1)) if (span := _SPAN.search(a)) else 1)
+                    for a, c in _CELL.findall(row) if 'class="th"' in a]
+        if any(_date(text) for text, _ in headings):
+            starts = [sum(span for _, span in headings[:k]) for k in range(len(headings) + 1)]
+        elif any(_MONTHS.search(text) for text, _ in headings):
+            months = [int(found.group(1)) if (found := _MONTHS.search(text)) else None
+                      for text, span in headings for _ in range(span)]
+    return [months[start] for start in starts[:-1]] if months and starts and starts[-1] == len(months) else []
 
 
 def is_statement(page: str, statement: Statement) -> bool:
@@ -158,7 +161,7 @@ def segment_totals(page: str, concepts: Collection[str], period_end: str, months
     single axis (Berkshire's debt per ProductOrServiceAxis segment) takes the members' sum, without the members that
     are themselves subtotals of others (Meritage's homebuilding = home closings + land).
     Choice: members of several axes, or of the co-registrant axis, are not summed: they need not add
-    up to the filer's total."""
+    up to the filer's total. Nor are members of which one may be a subtotal, but not surely."""
     durations = column_months(page)
     end = _iso_date(period_end)
     column = next((i for i, day in enumerate(column_dates(page))
@@ -167,48 +170,76 @@ def segment_totals(page: str, concepts: Collection[str], period_end: str, months
         return {}
     factor = scale(page, "$")
     undivided: dict[str, float] = {}
-    parts: dict[str, dict[str, list[float | None]]] = {}     # concept -> section -> its value in every column
+    parts: dict[str, dict[str, list[float]]] = {}       # concept -> section -> its value in every column, 0 when blank
     axes: dict[str, set[str]] = {}
     for row in rows(page):
         if row.concept not in concepts:
             continue
         numbers = [number(text) for text in values(row)]
-        if column >= len(numbers) or numbers[column] is None:
-            continue
-        if not row.section:
-            undivided.setdefault(row.concept, numbers[column] * factor)
-        else:
-            parts.setdefault(row.concept, {}).setdefault(row.section, numbers)
+        if row.section:
+            parts.setdefault(row.concept, {}).setdefault(row.section, [value or 0 for value in numbers])
             axes.setdefault(row.concept, set()).add(row.section_ref.split("=")[0])
+        elif column < len(numbers) and numbers[column] is not None:
+            undivided.setdefault(row.concept, numbers[column] * factor)
     totals = dict(undivided)
     for concept, by_section in parts.items():
         concept_axes = axes[concept]
-        if concept not in totals and len(concept_axes) == 1 and not concept_axes & set(IGNORED_AXES):
-            totals[concept] = sum(member[column] for member in _without_subtotals(list(by_section.values()))) * factor
+        if concept not in totals and len(concept_axes) == 1 and not concept_axes & set(IGNORED_AXES) and _side_by_side(by_section):
+            total = _sum_of_parts(list(by_section.values()), column)
+            if total is not None:
+                totals[concept] = total * factor
     return totals
 
 
-def _without_subtotals(members: list[list[float | None]]) -> list[list[float | None]]:
-    """The members, each a row of values, less those equal to the sum of two or more rows right after or right before
-    them. Choice: that must hold in every column, to within the rounding of the figures shown, and over at least two
-    columns: in one alone, small figures can add up by chance."""
+def _side_by_side(sections: Collection[str]) -> bool:
+    """The sections differ in one member only: "Operating Segments | Automotive" and "Operating Segments | Ford Credit",
+    but not "Operating Segments" and one of its parts."""
+    captions = [section.split(" | ") for section in sections]
+    return len({len(caption) for caption in captions}) == 1 and sum(len(set(part)) > 1 for part in zip(*captions)) <= 1
+
+
+def _sum_of_parts(members: list[list[float]], column: int) -> float | None:
+    """The members' total in `column`, each member a row of values, without those that are subtotals. None when there is
+    nothing to add, or when one left equals another or the sum of others there: it may be a subtotal whose parts are not
+    where `_without_subtotals` finds them, and a doubled total is worse than none."""
+    if len({len(member) for member in members}) != 1 or column >= len(members[0]):
+        return None
+    amounts = [member[column] for member in _without_subtotals([m for m in members if any(m)]) if member[column]]
+    if not amounts or len(amounts) > MOST_PARTS:
+        return None
+    for i, amount in enumerate(amounts):
+        sums = [0.0]
+        for other in amounts[:i] + amounts[i + 1:]:
+            sums += [total + other for total in sums]
+        if any(_same(amount, total) for total in sums[1:]):
+            return None
+    return sum(amounts)
+
+
+def _without_subtotals(members: list[list[float]]) -> list[list[float]]:
+    """The members less those equal to the sum of two or more rows right after or right before them, in every column
+    and over at least two: in one alone, figures can add up by chance."""
     def is_subtotal(i: int) -> bool:
         runs = [members[i + 1:stop] for stop in range(i + 3, len(members) + 1)]
         runs += [members[start:i] for start in range(i - 1)]
-        return any(len(members[i]) > 1 and any(members[i])
-                   and all(abs((total or 0) - sum(value or 0 for value in column)) <= 1
-                           for total, column in zip(members[i], zip(*run)))
-                   for run in runs)
+        return len(members[i]) > 1 and any(
+            all(_same(total, sum(parts)) for total, parts in zip(members[i], zip(*run))) for run in runs)
     for i in range(len(members)):
         if is_subtotal(i):
             return _without_subtotals(members[:i] + members[i + 1:])
     return members
 
 
-def states_undivided_sales(page: str) -> bool:
-    """The page has a revenue line for the whole company, under whichever tag: any split one is only a part of it."""
-    return any(not row.section and _SALES_CONCEPT.search(row.concept) and any(number(text) for text in values(row))
-               for row in rows(page))
+def _same(total: float, parts: float) -> bool:
+    return abs(total - parts) <= 1      # the figures shown are rounded
+
+
+def states_sales_by_part_only(page: str) -> bool:
+    """The page's revenue lines, under whichever tags, are all one tag split by member: with a line for the whole
+    company, a single part, or parts under a second tag, the split one is not all of its sales."""
+    lines = [row for row in rows(page) if _SALES_CONCEPT.search(row.concept) and any(number(text) for text in values(row))]
+    return (all(row.section for row in lines) and len({row.concept for row in lines}) == 1
+            and len({row.section for row in lines}) > 1)
 
 
 def _report_table(page: str) -> str:

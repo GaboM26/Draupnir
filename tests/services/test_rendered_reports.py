@@ -39,25 +39,63 @@ def test_segment_totals_take_the_column_of_the_duration_and_leave_out_subtotals(
     assert rendered_reports.segment_totals(page, {SALES}, "2026-09-30", 12) == {}                    # no such column
 
 
-def test_subtotals_are_found_before_or_after_their_parts_and_nested():
-    def left(*members):
-        return rendered_reports._without_subtotals([list(m) for m in members])
-    home, land, finance = [30, 50], [5, 7], [2, 3]
-    assert left([35, 57], home, land, finance) == [home, land, finance]
-    assert left(home, land, [35, 57], finance) == [home, land, finance]
-    assert left([35, 57], home, land, finance, [37, 60]) == [home, land, finance]
-    assert left([36, 57], home, land) == [home, land]                       # rounding
-    assert left([35, 60], home, land) == [[35, 60], home, land]             # adds up in one column only
-    assert left([35], [30], [5]) == [[35], [30], [5]]                       # a single column could be chance
-    assert left([5, 7], [5, 7]) == [[5, 7], [5, 7]]
+def test_a_blank_or_missing_part_does_not_double_the_total():
+    blank = MTH_INCOME_STATEMENT.replace("6,081<", "<").replace("1,162,352", "1,168,433")     # no land sold in the quarter
+    assert rendered_reports.segment_totals(blank, {SALES}, "2026-09-30", 3) == {SALES: 1_175_930e3}
+    start = MTH_INCOME_STATEMENT.index('<tr class="rh"', MTH_INCOME_STATEMENT.index("HomeBuildingMember"))
+    end = MTH_INCOME_STATEMENT.index('<tr class="rh"', start + 1)
+    no_land = (MTH_INCOME_STATEMENT[:start] + MTH_INCOME_STATEMENT[end:]).replace("1,162,352", "1,168,433")
+    assert "LandMember" not in no_land
+    assert rendered_reports.segment_totals(no_land, {SALES}, "2026-09-30", 3) == {}
 
 
-def test_an_undivided_revenue_line_is_told_from_split_ones_and_costs():
-    assert not rendered_reports.states_undivided_sales(MTH_INCOME_STATEMENT)
+def test_parts_are_added_up_without_subtotals_and_not_at_all_when_unsure():
+    def total(*members):
+        return rendered_reports._sum_of_parts([list(m) for m in members], 0)
+    home, land, finance = [30, 50], [8, 7], [2, 3]
+    assert total(home, land, finance) == 40
+    assert total([38, 57], home, land, finance) == 40                       # subtotal before its parts
+    assert total(home, land, [38, 57], finance) == 40                       # and after them
+    assert total([38, 57], home, land, finance, [40, 60]) == 40             # nested
+    assert total([39, 57], home, land, finance) == 40                       # rounded
+    assert total([38, 57], home, finance, land) is None                     # its parts are apart
+    assert total([38, 50], home, land, finance) is None                     # a part is missing in the other column
+    assert total([38], [30], [8]) is None                                   # one column: may be chance
+    assert total([30, 50], home, finance) is None                           # its only part, or an equal member
+    assert total([0, 5], [0, 3]) is None                                    # nothing in the column
+    assert total([30, 50], [8]) is None                                     # columns that do not line up
+
+
+def test_only_members_at_the_same_level_are_summed():
+    first, second = "Insurance and Other [Member]", "Railroad, Utilities and Energy [Member]"
+    mixed = BRK_BALANCE_SHEET.replace(first, f"Operating Segments | {first}")
+    assert rendered_reports.segment_totals(mixed, DEBT, "2026-09-30") == {}
+    alike = mixed.replace(second, f"Operating Segments | {second}")                             # as Ford's
+    assert rendered_reports.segment_totals(alike, DEBT, "2026-09-30") == {
+        "us-gaap_DebtAndCapitalLeaseObligations": 130_783e6}
+    assert rendered_reports.segment_totals(mixed.replace(second, f"Eliminations | {second}"), DEBT, "2026-09-30") == {}
+
+
+def test_months_are_those_over_each_date_with_footnote_columns_between():
+    page = MTH_INCOME_STATEMENT.replace('colspan="2">3 Months', 'colspan="3">3 Months').replace(
+        '<th class="th">Sep. 30, 2025</th><th class="th">Sep. 30, 2026</th>',
+        '<th class="th" colspan="2">Sep. 30, 2025</th><th class="th">Sep. 30, 2026</th>')
+    assert rendered_reports.column_months(MTH_INCOME_STATEMENT) == rendered_reports.column_months(page) == [3, 3, 9, 9]
+    assert rendered_reports.column_months(MTH_INCOME_STATEMENT.replace('colspan="2">3', 'colspan="3">3')) == []
+    assert rendered_reports.column_months(BRK_BALANCE_SHEET) == []
+
+
+def test_sales_are_stated_by_part_only_when_no_other_line_has_some():
+    page, by_part_only = MTH_INCOME_STATEMENT, rendered_reports.states_sales_by_part_only
     cost = "defref_us-gaap_SellingAndMarketingExpense"
-    assert not rendered_reports.states_undivided_sales(MTH_INCOME_STATEMENT.replace(cost, "defref_us-gaap_CostOfRevenue"))
-    assert rendered_reports.states_undivided_sales(
-        MTH_INCOME_STATEMENT.replace(cost, "defref_us-gaap_RevenueFromContractWithCustomerIncludingAssessedTax"))
+    assert by_part_only(page) and by_part_only(page.replace(cost, "defref_us-gaap_CostOfRevenue"))
+    assert not by_part_only(page.replace(cost, "defref_us-gaap_RevenueFromContractWithCustomerIncludingAssessedTax"))
+    assert not by_part_only(page.replace(cost, "defref_us-gaap_SalesRevenueNet"))
+    finance = page.rindex(f"defref_{SALES}")
+    assert not by_part_only(page[:finance] + page[finance:].replace(SALES, "us-gaap_OperatingLeaseLeaseIncome"))
+    assert not by_part_only(BRK_BALANCE_SHEET)
+    second = page.index('<tr class="rh"', page.index("us-gaap_RealEstateMember"))
+    assert not by_part_only(page[:second] + "</table>")                     # homebuilding alone
 
 
 def test_co_registrant_members_are_not_summed():

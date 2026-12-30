@@ -1,8 +1,8 @@
 "use client";
 import Form from "next/form";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useState, type FormEvent } from "react";
 import { amount, dollars, longDate, number, percent } from "@/lib/format";
 import { securityHref } from "@/lib/tools";
 import type { Step, ValuationModel, ValuationPage } from "@/lib/types";
@@ -19,6 +19,9 @@ export const MODELS = [
   { name: "dcf", label: "Discounted cash flow" },
   { name: "pe", label: "Price / earnings" },
 ];
+
+/** The model whose discount is the return the investor expects, asked for beside the value and not among the settings. */
+const RETURN_MODEL = "buffett";
 
 const LABELS: Record<string, string> = { exit_pe: "Exit P/E", max_pe: "Max P/E" };
 const label = (key: string) => LABELS[key] ?? (key[0].toUpperCase() + key.slice(1)).replaceAll("_", " ");
@@ -70,9 +73,11 @@ function Valued({ model }: { model: ValuationModel }) {
   const query = useSearchParams();
   const typed = Object.fromEntries(["period", ...Object.keys(model.params)].map((key) => [key, query.get(key) ?? ""]));
   const [state, retry] = useApi<ValuationPage>(`valuation/${model.name}`, { ticker, ...typed });
+  const asksReturn = model.name === RETURN_MODEL;
+  const settings = Object.entries(model.params).filter(([key]) => !(asksReturn && key === "discount"));
   // open when the address has a setting that differs from its default (a Recalculate writes them all)
   const [open, setOpen] = useState(() =>
-    Object.entries(model.params).some(([key, value]) => typed[key] !== "" && typed[key] !== String(value ?? "")),
+    settings.some(([key, value]) => typed[key] !== "" && typed[key] !== String(value ?? "")),
   );
   return (
     <>
@@ -89,11 +94,12 @@ function Valued({ model }: { model: ValuationModel }) {
         {/* keyed so the inputs follow the address */}
         <Form key={query.toString()} action={securityHref("stock", ticker, "valuation")} className="params">
           <input type="hidden" name="model" value={model.name} />
+          {asksReturn && typed.discount && <input type="hidden" name="discount" value={typed.discount} />}
           <label>
             Fiscal period
             <input name="period" defaultValue={typed.period} pattern="\d{4}[Qq][1-4]" placeholder="latest" />
           </label>
-          {Object.entries(model.params).map(([key, value]) => (
+          {settings.map(([key, value]) => (
             <label key={key}>
               {label(key)}
               <input
@@ -109,10 +115,49 @@ function Valued({ model }: { model: ValuationModel }) {
         </Form>
         <Assumptions model={model} typed={typed} result={state.status === "done" ? state.data.result : null} />
       </section>
+      {asksReturn && (
+        <ExpectedReturn
+          key={typed.discount}
+          rate={typed.discount || String(model.params.discount)}
+          years={typed.years || String(model.params.years)}
+        />
+      )}
       <Answer state={state} retry={retry} loading="Valuing…">
         {(page) => <Result page={page} model={model} typed={typed} />}
       </Answer>
     </>
+  );
+}
+
+/** Asks for the yearly return the investor expects, in percent; the address keeps it as the fraction `discount`. */
+function ExpectedReturn({ rate, years }: { rate: string; years: string }) {
+  const { ticker } = useStock();
+  const router = useRouter();
+  const query = useSearchParams();
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const percentage = Number(new FormData(event.currentTarget).get("return"));
+    const next = new URLSearchParams(query.toString());
+    next.set("model", RETURN_MODEL);
+    next.set("discount", String(Number((percentage / 100).toFixed(6))));
+    router.push(`${securityHref("stock", ticker, "valuation")}?${next}`);
+  }
+
+  const percentage = Number((Number(rate) * 100).toFixed(4));
+  return (
+    <form className="expected-return" onSubmit={submit}>
+      <label htmlFor="expected-return">Expected return</label>
+      <span>
+        <input id="expected-return" name="return" type="number" min="0" max="100" step="any" required
+               defaultValue={Number.isFinite(percentage) ? percentage : ""} aria-describedby="expected-return-meaning" />{" "}
+        % a year for the next {years} years
+      </span>
+      <button type="submit">Recalculate</button>
+      <p id="expected-return-meaning" className="hint">
+        What you want to earn each year by holding the stock. The value below is the most you can pay and still earn it.
+      </p>
+    </form>
   );
 }
 
@@ -129,7 +174,7 @@ function ValuesUsed({ steps, model, typed }: { steps: Step[]; model: ValuationMo
     <section>
       <h2>Values used</h2>
       <Facts>
-        {steps.filter((step) => step.key).map((step) => (
+        {steps.filter(({ key }) => key && !(model.name === RETURN_MODEL && key === "discount")).map((step) => (
           <Fact key={step.key} label={step.label} note={note(step)}>{PLAIN.includes(step.key) ? step.shown_value : stepValue(step)}</Fact>
         ))}
       </Facts>
@@ -289,7 +334,7 @@ function Assumes({ quote, projection, countsDividends }: {
       </dl>
       <p className="hint">
         {earns
-          ? `Buy at ${dollars(quote.price)} and you earn ${rate} (the discount rate) if ${pace}`
+          ? `Buy at ${dollars(quote.price)} and you earn ${rate} if ${pace}`
           : `${dollars(quote.price)} is a fair price at a ${percent(projection.discount)} discount rate if ${pace}`}{" "}
         for {projection.growth_years} year{projection.growth_years > 1 && "s"} from {projection.start_from}, then{" "}
         {projection.after}. {earns ? "Anything better earns you more, anything worse less." : "Anything better makes it cheap, anything worse expensive."}
@@ -314,7 +359,7 @@ const MEANINGS: Record<string, { idea: string; settings: Record<string, string> 
     idea: "Buffettology treats the company's equity like a bond whose interest is its return on equity: the earnings it keeps earn that return again, so they grow. You collect the dividends and sell at the end. The first year's earnings are what today's equity earns at that return, or last year's EPS when a very high return would more than double it. Years that started with negative equity are left out. No taxes are taken off.",
     settings: {
       years: "How long you hold the stock before selling it.",
-      discount: "The yearly return you require. The value is the most you can pay and still earn it.",
+      discount: "The Expected return typed above the value: what you want to earn a year until the sale.",
       exit_pe: "The P/E you sell at. Blank uses the company's own low, median and high of up to ten fiscal years (year-end price / that year's EPS), none over Max P/E; the median gives the headline value. A typed one is used as it is, whatever Max P/E says.",
       max_pe: MAX_PE,
       growth: "How fast EPS grows a year at first. Blank is return on equity x the share of earnings kept, held to 0-20%.",
@@ -380,7 +425,7 @@ function Assumptions({ model, typed, result }: {
           const note = standard === null ? !text && "left blank" : text && Number(text) !== standard && `default ${shown(key, standard)}`;
           return (
             <li key={key}>
-              <strong>{label(key)}{value && `: ${value}`}</strong>
+              <strong>{key === "discount" && model.name === RETURN_MODEL ? "Expected return" : label(key)}{value && `: ${value}`}</strong>
               {value && note && ` (${note})`}
               <br />
               {meaning.settings[key]}

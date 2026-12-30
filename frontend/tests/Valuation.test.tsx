@@ -46,7 +46,7 @@ describe("Valuation", () => {
     show("period=2025Q4");
     const box = (await screen.findByRole("heading", { name: "What today's price assumes" })).parentElement!;
     expect(box.textContent).toContain("Yearly EPS growth needed to earn 12.00% a year9.12%");
-    expect(box.textContent).toContain("Buy at $31.00 and you earn 12.00% a year (the discount rate) if EPS grows 9.12% a year for 14 years from $2.20 in year 1, then a sale at 14.5 times earnings.");
+    expect(box.textContent).toContain("Buy at $31.00 and you earn 12.00% a year if EPS grows 9.12% a year for 14 years from $2.20 in year 1, then a sale at 14.5 times earnings.");
     expect(box.textContent).not.toContain("Past EPS growth");
   });
 
@@ -115,7 +115,7 @@ describe("Valuation", () => {
     expect(items.find((text) => text.startsWith("Growth years: 15 (default 5)"))).toContain("growth slows toward Final growth");
     expect(items.some((text) => text.startsWith("Growth: 10.00% (left blank)"))).toBe(true);
     expect(items.some((text) => text.startsWith("PayoutThe share"))).toBe(true);           // "5%" is no number: no value
-    expect(items.some((text) => text.startsWith("Discount: 12.00%The"))).toBe(true);
+    expect(items.some((text) => text.startsWith("Expected return: 12.00%The"))).toBe(true);
     expect(items.some((text) => text.startsWith("Exit P/E: Low past P/E (10.0); Median"))).toBe(true);
   });
 
@@ -128,8 +128,26 @@ describe("Valuation", () => {
     show("years=10&discount=0.12", { ...page, result: { ...page.result, steps } });
     const list = (await screen.findByRole("heading", { name: "Values used" })).parentElement!.querySelector("dl")!;
     expect([...list.children].map((row) => row.textContent)).toEqual([
-      "Return on equity20.00%", "Growth rate10.00%", "Discount rate12.00%default",
+      "Return on equity20.00%", "Growth rate10.00%",
       "P/E at the sale35median past P/E, limited from 131.72", "Years until the sale10yours"]);
+  });
+
+  it("asks Buffettology's expected return in percent beside the value, not among the settings", async () => {
+    show("period=2025Q4&years=10");
+    const field = (await screen.findByRole("spinbutton", { name: "Expected return" })) as HTMLInputElement;
+    expect(field.value).toBe("12");
+    expect(field.closest("form")!.textContent).toContain("% a year for the next 10 years");
+    expect(screen.queryByRole("textbox", { name: "Discount" })).toBeNull();
+    fireEvent.change(field, { target: { value: "14.5" } });
+    fireEvent.submit(field.closest("form")!);
+    expect(navigation.push).toHaveBeenCalledWith("/stock/ko/valuation?period=2025Q4&years=10&model=buffett&discount=0.145");
+  });
+
+  it("keeps a typed expected return when the settings are recalculated, without opening them", async () => {
+    show("discount=0.145");
+    expect(((await screen.findByRole("spinbutton", { name: "Expected return" })) as HTMLInputElement).value).toBe("14.5");
+    expect(screen.getByRole("button", { name: /Settings/ }).getAttribute("aria-expanded")).toBe("false");
+    expect((document.querySelector("#valuation-settings input[name=discount]") as HTMLInputElement).value).toBe("0.145");
   });
 
   it("switches model keeping only the period", async () => {

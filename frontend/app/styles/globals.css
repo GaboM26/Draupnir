@@ -142,6 +142,10 @@
   /* Valuation: the value first, then what it rests on */
   .valuation { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
   .valuation > :not(nav, .settings-toggle) { flex: 1 0 100%; min-width: 0; margin-top: 0; }
+  .expected-return { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+  .expected-return label { font-weight: 600; }
+  .expected-return input { width: 6em; background: var(--page); }
+  .expected-return .hint { flex-basis: 100%; margin: 0; }
   .settings { padding: 20px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); }
   .settings[hidden] { display: none; }
   .settings > details { margin-top: 16px; }

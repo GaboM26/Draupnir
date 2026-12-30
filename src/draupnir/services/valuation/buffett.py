@@ -44,7 +44,7 @@ dividends along the way and sells at a past P/E at the end. The method, step by 
      once. A typed `exit_pe` (your fair multiple) is the only scenario instead, and has no limit.
          exit_price = eps[years] x pe
 
-  7. The most to pay for the required return `discount` (default 12% a year): dividends and sale discounted back,
+  7. The most to pay for the return the investor expects each year until the sale, `discount` (default 12%): dividends and sale discounted back,
          value = sum(dividend[y] / (1 + discount)^y) + exit_price / (1 + discount)^years
      The headline value is the median P/E's (or your multiple's).
 
@@ -74,7 +74,7 @@ from draupnir.services.figures import (DILUTED_SHARES, DIVIDENDS_PAID, DIVIDENDS
 from draupnir.services.growth import held
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
 from draupnir.services.returns import present_value, return_with_sale
-from draupnir.services.valuation.base import (DISCOUNT_LABEL, ValuationModel, dollars, growth_step, limited_from,
+from draupnir.services.valuation.base import (ValuationModel, dollars, growth_step, limited_from,
                                              millions as _m, past_eps_growth, sale_pe_limit, sale_pe_step, whole_years)
 from draupnir.utils.helpers import cents, parse_data_date
 
@@ -284,8 +284,8 @@ class BuffettModel(ValuationModel):
             dividends.append(cents(projected * payout))
             steps.append(Step(f"EPS, year {y}", projected, formula, key="first_eps" if y == 1 else ""))
         steps.append(Step(f"Dividends, years 1-{years}", cents(sum(dividends)), f"each year's EPS x {payout}"))
-        steps.append(Step(f"{DISCOUNT_LABEL} (return you require)", discount,
-                          "required annual return" + ("" if discount != REQUIRED_RETURN else " (default)"), PERCENT, "discount"))
+        steps.append(Step(f"Expected yearly return, {years} year{'s' if years > 1 else ''}", discount,
+                          "the discount rate" + ("" if discount != REQUIRED_RETURN else " (default)"), PERCENT, "discount"))
         dividends_value = cents(present_value(dividends, discount))
         steps.append(Step("Dividends, present value", dividends_value, f"each year's dividend / (1 + {discount})^year"))
 

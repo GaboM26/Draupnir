@@ -11,8 +11,8 @@ export const RELEASES: Release[] = [
     date: "2026-12-29",
     title: "The values behind a valuation",
     notes: [
-      "The Valuation page now lists the values it used right under the result: growth, discount rate, starting earnings, the P/E at the sale and more, in all three models. Each says whether it is a default, or one you typed.",
-      "Buffettology's 12% discount rate is the yearly return you require, a default that is the same for every company. Change it under Settings.",
+      "The Valuation page now lists the values it used right under the result: growth, discount rate, starting earnings or cash flow, the P/E at the sale and more, in all three models. Each says whether it is a default, or one you typed.",
+      "Buffettology now asks for your Expected return above the value: what you want to earn a year until the sale. It was the discount in the settings, and still starts at 12% for every company.",
     ],
   },
   {

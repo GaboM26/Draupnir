@@ -263,7 +263,7 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
     single_quarter = financials[(financials["qtrs"] == "0") & financials["value"].notna()]
     end = period_end(single_quarter, year, quarter)
     balance = _BalanceSheet(financials, end)
-    flows = _Trailing(single_quarter, end)
+    flows = _Trailing(figures.without_partial_utility_sales(single_quarter), end)
     notes = []
     warrants = (graham.warrant_adjustment(ticker, financials, price, warrant_price)
                 if standard == GRAHAM and warrant_price is not None and price is not None else None)

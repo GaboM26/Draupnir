@@ -86,6 +86,17 @@ def test_trailing_sales_are_not_cut_by_a_side_figure_or_a_partial_line():
     assert values(ratios.compute("abc", "2010Q2", changed, 40.0, date(2026, 11, 30)))["P/S"] == 2.0
 
 
+def test_a_utility_total_smaller_than_contract_revenue_is_no_total():
+    utility, contracts = "Regulated And Unregulated Operating Revenue", "Revenue From Contract With Customer Excluding Assessed Tax"
+    rows = financials([(s, utility if n == "Total Revenue" else n, v) for s, n, v in PER_QUARTER] + [("IS", contracts, 95.0)])
+    def price_to_sales(financials):
+        return values(ratios.compute("abc", "2010Q2", financials, 40.0, date(2026, 11, 30)))["P/S"]
+    assert price_to_sales(rows) == 2.0                                          # the total before contract revenue
+    fourth = (rows["tag_renamed"] == utility) & (rows["data_date"] == "20091231")
+    rows.loc[fourth, "value"] = -290.0                                          # 10 in the 10-K less nine months of 300
+    assert price_to_sales(rows) == pytest.approx(800 / 395)
+
+
 THREE_YEARS = tuple((str(y), f"Q{q + 1}", f"{y}{('0331', '0630', '0930', '1231')[q]}") for y in (2008, 2009, 2010) for q in range(4))
 
 

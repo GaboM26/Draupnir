@@ -195,11 +195,11 @@ class DcfModel(ValuationModel):
         if discount_rate <= terminal_growth:
             raise AnalysisError(f"The discount rate ({discount_rate}) must exceed the terminal growth rate "
                                 f"({terminal_growth}).")
-        growth_rate, how = params["growth"], "given"
+        growth_rate, how, growth_assumed = params["growth"], "given", False
         if growth_rate is None:
             growth_rate, how = consensus_growth(ticker, financials, inputs.period_end, consensus)
             if growth_rate is None:
-                growth_rate, how = FALLBACK_GROWTH, f"{FALLBACK_GROWTH} (default): {how}"
+                growth_rate, how, growth_assumed = FALLBACK_GROWTH, f"{FALLBACK_GROWTH} (default): {how}", True
         steps = [
             Step("Cash and cash equivalents", inputs.cash, unit=USD_MILLIONS),
             Step("Debt (short- and long-term)", inputs.debt, unit=USD_MILLIONS),
@@ -210,7 +210,7 @@ class DcfModel(ValuationModel):
                  inputs.interest_expense[1] if inputs.interest_expense
                  else "not reported for each of the four quarters: none added back", USD_MILLIONS),
             tax_step,
-            growth_step(growth_rate, how),
+            growth_step(growth_rate, how, growth_assumed),
             *discount_steps,
             Step("Years projected", years, key="years"),
             Step("Decline of growth a year", growth_decline, unit=PERCENT, key="decline"),
@@ -352,7 +352,7 @@ def _wacc(ticker: str, day, params: Mapping[str, float | None], capm: CapmLookup
     equity = cents(price * inputs.shares_outstanding)
     steps.append(Step("Equity at market value", equity, f"{price} (price) x {m(inputs.shares_outstanding)} (shares)", USD_MILLIONS))
     if debt <= 0:
-        steps.append(Step(DISCOUNT_LABEL, equity_rate, "no debt: WACC = cost of equity", PERCENT, "discount"))
+        steps.append(Step(DISCOUNT_LABEL, equity_rate, "no debt: WACC = cost of equity", PERCENT, "discount", fallback=warning is not None))
         return equity_rate, steps, warnings
     measured = round(interest / debt, 4)
     if 0 < measured <= MAX_DEBT_RATE:

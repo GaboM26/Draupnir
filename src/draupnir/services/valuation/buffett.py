@@ -44,7 +44,8 @@ dividends along the way and sells at a past P/E at the end. The method, step by 
      once. A typed `exit_pe` (your fair multiple) is the only scenario instead, and has no limit.
          exit_price = eps[years] x pe
 
-  7. The most to pay for the return the investor expects each year until the sale, `discount` (default 12%): dividends and sale discounted back,
+  7. The most to pay for the return the investor expects each year until the sale, `discount` (default 12%):
+     dividends and sale discounted back,
          value = sum(dividend[y] / (1 + discount)^y) + exit_price / (1 + discount)^years
      The headline value is the median P/E's (or your multiple's).
 

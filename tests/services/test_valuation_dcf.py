@@ -141,10 +141,11 @@ def test_growth_defaults_to_analysts_consensus_else_nine_percent():
     params = {**PARAMS, "growth": None}
     consensus = lambda ticker: EpsConsensus(last_year_eps=4.0, next_year_eps=4.84, analysts=12)
     steps = {s.label: s for s in MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 1.0, params, consensus).steps}
+    assert not steps["Growth rate"].fallback
     assert steps["Growth rate"].value == 0.1 and "12 analysts" in steps["Growth rate"].formula
     assert steps["Year 1 free cash flow"].value == 88.0                     # 80 * 1.1, as in the worked example
     steps = {s.label: s for s in MODELS["dcf"].calculate("abc", "2010Q2", FINANCIALS, lambda t, d: 1.0, params).steps}
-    assert steps["Growth rate"].value == 0.09 and "default" in steps["Growth rate"].formula
+    assert steps["Growth rate"].value == 0.09 and steps["Growth rate"].fallback and "default" in steps["Growth rate"].formula
     assert MODELS["dcf"].default_params()["growth"] is None
 
 

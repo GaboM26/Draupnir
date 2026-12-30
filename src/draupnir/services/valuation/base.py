@@ -148,7 +148,7 @@ def equity_cost(ticker: str, day, premium: float, capm: CapmLookup | None,
                      else "Kroll's recommended US premium", PERCENT, "premium"),
                 Step(label, rate, f"{formula}; CAPM cost of equity", PERCENT, key),
             ], inputs, None
-    return (FALLBACK_DISCOUNT, [Step(label, FALLBACK_DISCOUNT, f"{FALLBACK_DISCOUNT} (default): {reason}", PERCENT, key)], None,
+    return (FALLBACK_DISCOUNT, [Step(label, FALLBACK_DISCOUNT, f"{FALLBACK_DISCOUNT} (default): {reason}", PERCENT, key, True)], None,
             Caution(f"Cost of equity assumed at {FALLBACK_DISCOUNT:.0%}",
                     f"Cost of equity assumed at {FALLBACK_DISCOUNT:.0%}, not measured from the market: {reason}."))
 
@@ -160,12 +160,13 @@ def sale_pe_limit(params: Mapping[str, float | None], sic: int | None) -> tuple[
     if given is not None:
         if cents(given) <= 0:
             raise AnalysisError(f"max_pe must be positive, got {given}.")
-        limit, how = cents(given), "the max P/E given"
+        limit, how, fallback = cents(given), "the max P/E given", False
     else:
         limit, name = industry.pe_limit(sic)
+        fallback = name is None
         how = f"the limit for {name}, SEC code {sic}" if name else "the default; its industry has no limit of its own"
     limit = int(limit) if limit == int(limit) else limit
-    return limit, Step("Highest P/E for the sale", limit, how, key="max_pe")
+    return limit, Step("Highest P/E for the sale", limit, how, key="max_pe", fallback=fallback)
 
 
 def limited_from(pe: float, limit: float) -> str:
@@ -180,8 +181,8 @@ def past_eps_growth(financials: pd.DataFrame, end: str) -> float | None:
     return None if rate is None or rate <= -1 else rate
 
 
-def growth_step(rate: float, how: str) -> Step:
-    return Step(GROWTH_LABEL, rate, how, PERCENT, "growth")
+def growth_step(rate: float, how: str, fallback: bool = False) -> Step:
+    return Step(GROWTH_LABEL, rate, how, PERCENT, "growth", fallback)
 
 
 def sale_pe_step(sale_pe: float, typical: float) -> Step:

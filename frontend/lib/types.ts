@@ -164,6 +164,7 @@ export interface Step {
   formula: string;
   unit: string;
   key: string; // on the inputs a value rests on: the setting's name when it is one ("discount"); "" on other steps
+  fallback: boolean; // a general figure, used because the company's own could not be worked out
 }
 
 export interface ValuationModel {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import StockShell from "@/app/components/stock/StockShell";
 import Valuation from "@/app/components/stock/Valuation";
@@ -107,15 +107,15 @@ describe("Valuation", () => {
   });
 
   it("explains every setting with the value used, typed, default or worked out", async () => {
-    const steps = [{ label: "Growth rate", shown_value: 10, in_millions: false, formula: "", unit: "%", key: "growth" }];
+    const steps = [{ label: "Growth rate", shown_value: 10, in_millions: false, formula: "", unit: "%", key: "growth", fallback: false }];
     show("growth_years=15&payout=5%25", { ...page, result: { ...page.result, steps } });
     await screen.findByText("Growth: 10.00%");
     const items = [...screen.getByText("What the assumptions mean").closest("details")!.querySelectorAll("li")].map((li) => li.textContent!);
     expect(items.length).toBe(Object.keys(model.params).length);
-    expect(items.find((text) => text.startsWith("Growth years: 15 (default 5)"))).toContain("growth slows toward Final growth");
-    expect(items.some((text) => text.startsWith("Growth: 10.00% (left blank)"))).toBe(true);
+    expect(items.find((text) => text.startsWith("Growth years: 15 (yours, default 5)"))).toContain("growth slows toward Final growth");
+    expect(items.some((text) => text.startsWith("Growth: 10.00% (company specific)"))).toBe(true);
     expect(items.some((text) => text.startsWith("PayoutThe share"))).toBe(true);           // "5%" is no number: no value
-    expect(items.some((text) => text.startsWith("Expected return: 12.00%The"))).toBe(true);
+    expect(items.some((text) => text.startsWith("Expected return: 12.00% (default)The"))).toBe(true);
     expect(items.some((text) => text.startsWith("Exit P/E: Low past P/E (10.0); Median"))).toBe(true);
   });
 
@@ -125,11 +125,26 @@ describe("Valuation", () => {
     const steps = [step("return_on_equity", "Return on equity", 20, "%"), step("", "EPS, year 2", 2.42), step("growth", "Growth rate", 10, "%"),
                    step("discount", "Discount rate", 12, "%"), step("sale_pe", "P/E at the sale", 35, "", "median past P/E, limited from 131.72"),
                    step("years", "Years until the sale", 10)];
-    show("years=10&discount=0.12", { ...page, result: { ...page.result, steps } });
+    show("discount=0.12", { ...page, result: { ...page.result, steps } });
     const list = (await screen.findByRole("heading", { name: "Values used" })).parentElement!.querySelector("dl")!;
     expect([...list.children].map((row) => row.textContent)).toEqual([
       "Return on equity20.00%", "Growth rate10.00%",
-      "P/E at the sale35median past P/E, limited from 131.72", "Years until the sale10yours"]);
+      "P/E at the sale35median past P/E, limited from 131.72"]);
+  });
+
+  it("describes each setting on hover: what it is, the value used and where it came from", async () => {
+    const step = (key: string, shown_value: number, unit: string, fallback = false) =>
+      ({ key, label: key, shown_value, unit, formula: "", in_millions: false, fallback });
+    const steps = [step("growth", 10, "%"), step("max_pe", 25, "", true)];                 // no final_growth: it never slides
+    show("years=10", { ...page, result: { ...page.result, steps } });
+    await screen.findByText("Growth: 10.00%");
+    const hint = (name: string) => document.getElementById(screen.getByRole("textbox", { name }).getAttribute("aria-describedby")!)!.textContent;
+    expect(hint("Years")).toBe("How long you hold the stock before selling it.10 · yours, default 15");
+    expect(hint("Growth years")).toContain("5 · default");
+    expect(hint("Growth")).toBe("How fast EPS grows a year at first.10.00% · company specific");
+    expect(hint("Max P/E")).toBe("The highest P/E to sell at.25 · default");               // no limit for its industry
+    expect(hint("Final growth")).toContain("Not used in this valuation");
+    expect(hint("Fiscal period")).toContain("2025Q4 · the latest filed");
   });
 
   it("asks Buffettology's expected return in percent beside the value, not among the settings", async () => {
@@ -141,6 +156,25 @@ describe("Valuation", () => {
     fireEvent.change(field, { target: { value: "14.5" } });
     fireEvent.submit(field.closest("form")!);
     expect(navigation.push).toHaveBeenCalledWith("/stock/ko/valuation?period=2025Q4&years=10&model=buffett&discount=0.145");
+  });
+
+  it("words a horizon of one year, and one that is no number", async () => {
+    show("years=1");
+    expect((await screen.findByRole("spinbutton", { name: "Expected return" })).closest("form")!.textContent).toContain("% a year for the next year");
+    cleanup();
+    show("years=abc");
+    expect((await screen.findByRole("spinbutton", { name: "Expected return" })).closest("form")!.textContent).toContain("% a year until the sale");
+  });
+
+  it("drops an expected return that was not submitted when the settings are recalculated", async () => {
+    show("");
+    cleanup();
+    const shell = () => <StockShell ticker="ko"><Valuation /></StockShell>;
+    const { rerender } = render(shell());
+    fireEvent.change(await screen.findByRole("spinbutton", { name: "Expected return" }), { target: { value: "15" } });
+    navigation.query = "years=10";
+    rerender(shell());
+    expect(((await screen.findByRole("spinbutton", { name: "Expected return" })) as HTMLInputElement).value).toBe("12");
   });
 
   it("keeps a typed expected return when the settings are recalculated, without opening them", async () => {

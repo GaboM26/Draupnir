@@ -2,7 +2,7 @@
 import Form from "next/form";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { amount, dollars, longDate, number, percent } from "@/lib/format";
 import { securityHref } from "@/lib/tools";
 import type { Step, ValuationModel, ValuationPage } from "@/lib/types";
@@ -73,6 +73,7 @@ function Valued({ model }: { model: ValuationModel }) {
   const query = useSearchParams();
   const typed = Object.fromEntries(["period", ...Object.keys(model.params)].map((key) => [key, query.get(key) ?? ""]));
   const [state, retry] = useApi<ValuationPage>(`valuation/${model.name}`, { ticker, ...typed });
+  const result = state.status === "done" ? state.data.result : null;
   const asksReturn = model.name === RETURN_MODEL;
   const settings = Object.entries(model.params).filter(([key]) => !(asksReturn && key === "discount"));
   // open when the address has a setting that differs from its default (a Recalculate writes them all)
@@ -95,29 +96,32 @@ function Valued({ model }: { model: ValuationModel }) {
         <Form key={query.toString()} action={securityHref("stock", ticker, "valuation")} className="params">
           <input type="hidden" name="model" value={model.name} />
           {asksReturn && typed.discount && <input type="hidden" name="discount" value={typed.discount} />}
-          <label>
-            Fiscal period
-            <input name="period" defaultValue={typed.period} pattern="\d{4}[Qq][1-4]" placeholder="latest" />
-          </label>
+          <Field label="Fiscal period" hint={<PeriodHint typed={typed.period} result={result} />}>
+            {(describedBy) => (
+              <input name="period" defaultValue={typed.period} pattern="\d{4}[Qq][1-4]" placeholder="latest" aria-describedby={describedBy} />
+            )}
+          </Field>
           {settings.map(([key, value]) => (
-            <label key={key}>
-              {label(key)}
-              <input
-                name={key}
-                defaultValue={typed[key] || (value ?? "")}
-                inputMode="decimal"
-                required={value !== null}
-                placeholder={value === null ? (model.blank[key] ?? "from history") : undefined}
-              />
-            </label>
+            <Field key={key} label={label(key)} hint={<SettingHint setting={key} model={model} typed={typed} result={result} />}>
+              {(describedBy) => (
+                <input
+                  name={key}
+                  defaultValue={typed[key] || (value ?? "")}
+                  inputMode="decimal"
+                  required={value !== null}
+                  placeholder={value === null ? (model.blank[key] ?? "from history") : undefined}
+                  aria-describedby={describedBy}
+                />
+              )}
+            </Field>
           ))}
           <button type="submit">Recalculate</button>
         </Form>
-        <Assumptions model={model} typed={typed} result={state.status === "done" ? state.data.result : null} />
+        <Assumptions model={model} typed={typed} result={result} />
       </section>
       {asksReturn && (
         <ExpectedReturn
-          key={typed.discount}
+          key={query.toString()}
           rate={typed.discount || String(model.params.discount)}
           years={typed.years || String(model.params.years)}
         />
@@ -125,6 +129,40 @@ function Valued({ model }: { model: ValuationModel }) {
       <Answer state={state} retry={retry} loading="Valuing…">
         {(page) => <Result page={page} model={model} typed={typed} />}
       </Answer>
+    </>
+  );
+}
+
+/** A labelled input whose hint shows while the pointer is over it or the input has the focus. */
+function Field({ label, hint, children }: { label: string; hint: ReactNode; children: (describedBy: string) => ReactNode }) {
+  const id = useId();
+  return (
+    <div className="field">
+      <label>
+        {label}
+        {children(id)}
+      </label>
+      <div id={id} role="tooltip">{hint}</div>
+    </div>
+  );
+}
+
+function PeriodHint({ typed, result }: { typed: string; result: ValuationPage["result"] | null }) {
+  return (
+    <>
+      <p>The fiscal quarter whose figures are valued, such as 2025Q4.</p>
+      {result && <p><strong>{result.fiscal_period}</strong> · {typed.trim() ? "yours" : "the latest filed"}</p>}
+    </>
+  );
+}
+
+/** What a setting is, in the first sentence of its meaning, the value used and where that came from. */
+function SettingHint({ setting, model, typed, result }: { setting: string } & Used) {
+  const used = usedSetting(setting, { model, typed, result });
+  return (
+    <>
+      <p>{MEANINGS[model.name]?.settings[setting]?.split(/(?<=\.)\s/)[0]}</p>
+      {used && <p>{used.value ? <><strong>{used.value}</strong> · {used.source}</> : "Not used in this valuation"}</p>}
     </>
   );
 }
@@ -145,13 +183,15 @@ function ExpectedReturn({ rate, years }: { rate: string; years: string }) {
   }
 
   const percentage = Number((Number(rate) * 100).toFixed(4));
+  const horizon = Number(years);
+  const until = Number.isInteger(horizon) && horizon > 0 ? `for the next ${horizon === 1 ? "year" : `${horizon} years`}` : "until the sale";
   return (
     <form className="expected-return" onSubmit={submit}>
       <label htmlFor="expected-return">Expected return</label>
       <span>
         <input id="expected-return" name="return" type="number" min="0" max="100" step="any" required
                defaultValue={Number.isFinite(percentage) ? percentage : ""} aria-describedby="expected-return-meaning" />{" "}
-        % a year for the next {years} years
+        % a year {until}
       </span>
       <button type="submit">Recalculate</button>
       <p id="expected-return-meaning" className="hint">
@@ -163,18 +203,18 @@ function ExpectedReturn({ rate, years }: { rate: string; years: string }) {
 
 /** The inputs the value rests on: figures worked out for this company, and settings, saying which are defaults. */
 function ValuesUsed({ steps, model, typed }: { steps: Step[]; model: ValuationModel; typed: Record<string, string> }) {
-  function note({ key, formula }: Step): string | null {
-    if (key === "sale_pe") return formula;
-    const text = typed[key]?.trim();
-    const standard = model.params[key];
-    if (text && Number(text) !== standard) return "yours";
-    return standard == null ? null : "default";
+  function note(step: Step): string | null {
+    if (step.key === "sale_pe") return step.formula;
+    const source = step.key in model.params ? sourceOf(step.key, model, typed, step) : COMPANY;
+    return source === COMPANY ? null : source;
   }
+  // shown elsewhere: the limit in the sale P/E's note, Buffettology's return and years in the form above the value
+  const elsewhere = model.name === RETURN_MODEL ? ["max_pe", "discount", "years"] : ["max_pe"];
   return (
     <section>
       <h2>Values used</h2>
       <Facts>
-        {steps.filter(({ key }) => key && !(model.name === RETURN_MODEL && key === "discount")).map((step) => (
+        {steps.filter(({ key }) => key && !elsewhere.includes(key)).map((step) => (
           <Fact key={step.key} label={step.label} note={note(step)}>{PLAIN.includes(step.key) ? step.shown_value : stepValue(step)}</Fact>
         ))}
       </Facts>
@@ -393,40 +433,61 @@ const MEANINGS: Record<string, { idea: string; settings: Record<string, string> 
 };
 
 
-/** Every setting in a bullet: the value used for this company, and what it does. */
-function Assumptions({ model, typed, result }: {
+/** What says which settings a valuation used: the model, what was typed and, once worked out, the result. */
+interface Used {
   model: ValuationModel;
   typed: Record<string, string>;
   result: ValuationPage["result"] | null;
-}) {
+}
+
+const COMPANY = "company specific";
+/** Settings that some valuations do without: used only when the result has their step. */
+const OPTIONAL = ["premium", "final_growth", "max_pe"];
+
+const settingValue = (key: string, value: string | number) =>
+  Number.isFinite(Number(value)) ? (PLAIN.includes(key) ? String(value) : percent(Number(value))) : null;
+
+/** Where a setting's value came from: typed, the default for every company, or this company's own figures. */
+function sourceOf(key: string, model: ValuationModel, typed: Record<string, string>, step?: Step): string {
+  const text = typed[key].trim();
+  const standard = model.params[key];
+  if (text && Number(text) !== standard) return standard === null ? "yours" : `yours, default ${settingValue(key, standard)}`;
+  return standard !== null || step?.fallback ? "default" : COMPANY;
+}
+
+/** The value used for a setting (null: this valuation does without it) and its source; null while that is not known. */
+function usedSetting(key: string, { model, typed, result }: Used): { value: string | null; source: string } | null {
+  const step = result?.steps.find((step) => step.key === key);
+  const source = sourceOf(key, model, typed, step);
+  if (result && !step && OPTIONAL.includes(key)) return { value: null, source };
+  const given = typed[key].trim() || model.params[key];
+  if (given !== null) {
+    const value = settingValue(key, given);
+    return value === null ? null : { value, source };
+  }
+  if (!result) return null;
+  if (key === "exit_pe") return { value: result.scenarios.map((scenario) => scenario.label).join("; "), source };
+  return step ? { value: PLAIN.includes(key) ? String(step.shown_value) : stepValue(step), source } : null;
+}
+
+/** Every setting in a bullet: the value used for this company, and what it does. */
+function Assumptions({ model, typed, result }: Used) {
   const meaning = MEANINGS[model.name];
   if (!meaning) return null;
-
-  const shown = (key: string, value: string | number) =>
-    Number.isFinite(Number(value)) ? (PLAIN.includes(key) ? String(value) : percent(Number(value))) : null;
-
-  function used(key: string): string | null {
-    const given = typed[key].trim() || model.params[key];
-    if (given !== null) return shown(key, given);
-    if (key === "exit_pe") return result && result.scenarios.map((scenario) => scenario.label).join("; ");
-    const step = result?.steps.find((step) => step.key === key);
-    return step ? stepValue(step) : null;
-  }
-
   return (
     <details className="hint">
       <summary>What the assumptions mean</summary>
       <p>{meaning.idea}</p>
       <ul>
         {Object.keys(model.params).map((key) => {
-          const value = used(key);
-          const standard = model.params[key];
-          const text = typed[key].trim();
-          const note = standard === null ? !text && "left blank" : text && Number(text) !== standard && `default ${shown(key, standard)}`;
+          const used = usedSetting(key, { model, typed, result });
           return (
             <li key={key}>
-              <strong>{key === "discount" && model.name === RETURN_MODEL ? "Expected return" : label(key)}{value && `: ${value}`}</strong>
-              {value && note && ` (${note})`}
+              <strong>
+                {key === "discount" && model.name === RETURN_MODEL ? "Expected return" : label(key)}
+                {used?.value && `: ${used.value}`}
+              </strong>
+              {used && ` (${used.value ? used.source : "not used in this valuation"})`}
               <br />
               {meaning.settings[key]}
             </li>

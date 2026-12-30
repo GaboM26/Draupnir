@@ -50,6 +50,7 @@ Earnings and the P/E history are reported figures from SEC filings, restated for
 """
 
 from collections.abc import Mapping
+from dataclasses import replace
 from statistics import median
 
 import pandas as pd
@@ -148,10 +149,12 @@ class PeModel(ValuationModel):
             growth_rate, how = consensus_growth(ticker, financials, end, consensus)
             if growth_rate is None:
                 growth_rate, history = historical_growth(financials, end)
-                how = f"{history.formula} (history used: {how})"
+                steps.append(replace(history, formula=f"{history.formula} (history used: {how})"))
+            else:
+                steps.append(growth_step(growth_rate, how))
         else:
-            growth_rate, how = params["growth"], "given"
-        steps.append(growth_step(growth_rate, how))
+            growth_rate = params["growth"]
+            steps.append(growth_step(growth_rate, "given"))
 
         # Step 4: project EPS.
         yearly = annual_eps(quarters, 0, span)
@@ -191,7 +194,7 @@ def historical_growth(financials: pd.DataFrame, end: str) -> tuple[float, Step]:
     FALLBACK_GROWTH when it cannot be measured."""
     measured, how = measured_growth(financials, end)
     if measured is None:
-        return FALLBACK_GROWTH, growth_step(FALLBACK_GROWTH, f"{FALLBACK_GROWTH} (default): {how}")
+        return FALLBACK_GROWTH, growth_step(FALLBACK_GROWTH, f"{FALLBACK_GROWTH} (default): {how}", fallback=True)
     rate, how = held(measured, how)
     return rate, growth_step(rate, how)
 

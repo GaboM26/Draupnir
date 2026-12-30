@@ -270,7 +270,7 @@ def test_financial_summary():
     client = app.test_client()
     data = client.get("/api/financial_summary?tickers=abc zzz").get_json()
     assert [s["ticker"] for s in data["summaries"]] == ["abc"] and "ZZZ is not in SEC" in data["errors"][0]
-    row = next(i for i, row in enumerate(data["rows"]) if row["label"] == "Price/earnings")
+    row = next(i for i, row in enumerate(data["rows"]) if row["label"] == "Price/earnings (fiscal year)")
     assert data["summaries"][0]["figures"][row]["value"] == pytest.approx(30.0)      # 60 / 2.0
     assert client.get("/api/financial_summary?tickers=zzz").status_code == 404
     assert client.get("/api/financial_summary").status_code == 400

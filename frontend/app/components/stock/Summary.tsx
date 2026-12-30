@@ -87,6 +87,10 @@ export default function Summary() {
             </div>
             <ul className="hint">
               {summaries.flatMap((s) => s.notes.map((note) => <li key={`${s.ticker} ${note}`}>{s.ticker.toUpperCase()}: {note}</li>))}
+              <li>
+                Price/earnings is on the last full fiscal year&apos;s earnings, as in Graham&apos;s table. The Key ratios page uses the
+                last four quarters (TTM), so the two differ when earnings have moved since.
+              </li>
               <li>Balance-sheet and per-share figures are at the end of the fiscal year shown. Debt is short- plus long-term borrowings.</li>
               <li>
                 With warrants outstanding, P/E and price/book use the price adjusted for warrants (Graham, Table 18-7).

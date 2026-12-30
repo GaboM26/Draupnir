@@ -37,7 +37,7 @@ def test_graham_chapter_18_table():
     assert f["capitalization"].value == 3100 * M and f["book_per_share"].value == 10.0
     assert [f[k].value for k in ("eps_0", "eps_5", "eps_10")] == pytest.approx([4.8, 3.8, 2.8])
     assert f["dividends_since"].value == 1991                     # the run after the 1990 gap
-    assert f["pe"].value == pytest.approx(30 / 4.8) and f["pb"].value == pytest.approx(3.0)
+    assert (f["pe"].value, f["pe"].note) == (pytest.approx(30 / 4.8), "FY2010") and f["pb"].value == pytest.approx(3.0)
     assert f["yield"].value == pytest.approx(0.5 / 30) and f["net_sales"].value == pytest.approx(0.12)
     assert f["earnings_book"].value == pytest.approx(0.12) and f["current_ratio"].value == pytest.approx(400 / 150)
     assert f["working_capital_debt"].value == pytest.approx(2.5)
@@ -51,6 +51,15 @@ def test_graham_chapter_18_table():
     assert len(financial_summary.rows([summary, summary])[0][1]) == 2
 
 
+@pytest.mark.parametrize("eps, note", [(-1.0, "FY2010, deficit"), (None, "FY2010, EPS not reported")])
+def test_no_price_earnings_says_why(eps, note):
+    rows = _company()
+    latest = (rows["tag_renamed"] == "EPS (Diluted)") & (rows["fy"] == "2010")
+    rows = rows[~latest] if eps is None else rows.assign(value=rows["value"].mask(latest, eps))
+    pe = _figures(financial_summary.summarize("abc", "ABC CORP", rows, 30.0, TODAY))["pe"]
+    assert (pe.value, pe.note) == (None, note)
+
+
 def test_warrants_and_preferred_as_in_table_18_7():
     rows = _company({"Warrants Outstanding": 10 * M, "Preferred Stock": 50 * M})
     summary = financial_summary.summarize("abc", "ABC CORP", rows, 30.0, TODAY, None,
@@ -59,7 +68,7 @@ def test_warrants_and_preferred_as_in_table_18_7():
     assert f["warrants"].value == 50 * M and f["common_and_warrants"].value == 3050 * M
     assert f["capitalization"].value == 3050 * M + 100 * M + 50 * M
     assert f["adjusted_price"].value == pytest.approx(30.5)
-    assert f["pe"].value == pytest.approx(30.5 / 4.8) and "warrants" in f["pe"].note
+    assert f["pe"].value == pytest.approx(30.5 / 4.8) and f["pe"].note == "FY2010, on the price adjusted for warrants"
     assert f["yield"].value == pytest.approx(0.5 / 30)            # on the quoted price, as Graham
     # No Yahoo record: SEC's fiscal years, where the fixture files a dividend line only for FY2010.
     assert (f["dividends_since"].value, f["dividends_since"].note) == (2010, "SEC fiscal years, from 2009")

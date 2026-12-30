@@ -105,6 +105,7 @@ def test_explain_one_ratio():
     reply = text(respond(sources(), "!explain abc EV/EBITDA graham"))
     assert "Graham evaluation" in reply and "Not a Graham measure" in reply
     assert "ROE" in text(respond(sources(), "!explain abc earned on book value"))      # alias
+    assert "P/E (TTM)" in text(respond(sources(), "!explain abc p/e"))                 # alias
     reply = text(respond(sources(), "!explain abc pe3"))                                # Graham-only line
     assert "No ratio" in reply and "add `graham`" in reply
     assert "Usage" in text(respond(sources(), "!explain abc"))
@@ -152,6 +153,7 @@ def test_compare_sets_a_ticker_beside_its_related_company():
     reply = text(respond(compare_sources(), "!compare KO"))
     assert "COCA COLA CO" in reply and "PEPSICO INC" in reply and "closest in size to KO in Beverages" in reply
     assert "Total capitalization" in reply and "Ratios:" in reply and "30.0x" in reply    # P/E = 60 / 2
+    assert "P/E (fiscal year)" in reply
     assert "10.0m" in reply                                                                # shares in millions
 
 

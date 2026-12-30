@@ -13,6 +13,10 @@ class Step:
     formula: str = ""
     unit: str = ""          # USD_MILLIONS / SHARES_MILLIONS: shown divided by a million; PERCENT: a
                             # fraction shown x 100; "" shown as is
+    key: str = ""           # set on the inputs a value rests on, listed beside it: the parameter's name when the step
+                            # is one ("discount"), else a name of its own ("return_on_equity")
+    fallback: bool = False  # a general figure, used because the company's own could not be worked out; not on
+                            # a WACC, whose weights are the company's own even where a rate in it is assumed (a warning says so)
 
     @property
     def in_millions(self) -> bool:

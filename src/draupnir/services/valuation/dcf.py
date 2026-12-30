@@ -187,7 +187,7 @@ class DcfModel(ValuationModel):
                 "added back, so the free cash flow is understated."))
         if params["discount"] is not None:
             discount_rate = params["discount"]
-            discount_steps = [Step(DISCOUNT_LABEL, discount_rate, "given (used as the WACC)", PERCENT)]
+            discount_steps = [Step(DISCOUNT_LABEL, discount_rate, "given (used as the WACC)", PERCENT, "discount")]
         else:
             discount_rate, discount_steps, wacc_warnings = _wacc(ticker, price_date, params, capm, inputs, current_price,
                                                                  interest, tax_rate)
@@ -195,11 +195,11 @@ class DcfModel(ValuationModel):
         if discount_rate <= terminal_growth:
             raise AnalysisError(f"The discount rate ({discount_rate}) must exceed the terminal growth rate "
                                 f"({terminal_growth}).")
-        growth_rate, how = params["growth"], "given"
+        growth_rate, how, growth_assumed = params["growth"], "given", False
         if growth_rate is None:
             growth_rate, how = consensus_growth(ticker, financials, inputs.period_end, consensus)
             if growth_rate is None:
-                growth_rate, how = FALLBACK_GROWTH, f"{FALLBACK_GROWTH} (default): {how}"
+                growth_rate, how, growth_assumed = FALLBACK_GROWTH, f"{FALLBACK_GROWTH} (default): {how}", True
         steps = [
             Step("Cash and cash equivalents", inputs.cash, unit=USD_MILLIONS),
             Step("Debt (short- and long-term)", inputs.debt, unit=USD_MILLIONS),
@@ -210,16 +210,21 @@ class DcfModel(ValuationModel):
                  inputs.interest_expense[1] if inputs.interest_expense
                  else "not reported for each of the four quarters: none added back", USD_MILLIONS),
             tax_step,
-            growth_step(growth_rate, how),
+            growth_step(growth_rate, how, growth_assumed),
             *discount_steps,
+            Step("Years projected", years, key="years"),
+            Step("Decline of growth a year", growth_decline, unit=PERCENT, key="decline"),
+            Step("Terminal growth", terminal_growth, unit=PERCENT, key="terminal_growth"),
         ]
+        if fade:
+            steps.append(Step("Years sliding to terminal growth", fade, key="fade"))
 
         # Step 1: trailing-twelve-month free cash flow to the firm (after-tax interest added back).
         after_tax_interest = cents(interest * (1 - tax_rate))
         fcf = cents(inputs.operating_cash_flow + after_tax_interest - inputs.capital_expenditures)
         steps.append(Step("Year 0 free cash flow", fcf,
                           f"{m(inputs.operating_cash_flow)} + {m(interest)} x (1 - {tax_rate}) (after-tax interest) "
-                          f"- {m(inputs.capital_expenditures)}", USD_MILLIONS))
+                          f"- {m(inputs.capital_expenditures)}", USD_MILLIONS, "free_cash_flow"))
         if fcf <= 0:
             warnings.append(Caution(
                 f"Free cash flow is {'negative' if fcf < 0 else 'zero'}",
@@ -347,7 +352,7 @@ def _wacc(ticker: str, day, params: Mapping[str, float | None], capm: CapmLookup
     equity = cents(price * inputs.shares_outstanding)
     steps.append(Step("Equity at market value", equity, f"{price} (price) x {m(inputs.shares_outstanding)} (shares)", USD_MILLIONS))
     if debt <= 0:
-        steps.append(Step(DISCOUNT_LABEL, equity_rate, "no debt: WACC = cost of equity", PERCENT))
+        steps.append(Step(DISCOUNT_LABEL, equity_rate, "no debt: WACC = cost of equity", PERCENT, "discount", fallback=warning is not None))
         return equity_rate, steps, warnings
     measured = round(interest / debt, 4)
     if 0 < measured <= MAX_DEBT_RATE:
@@ -365,7 +370,7 @@ def _wacc(ticker: str, day, params: Mapping[str, float | None], capm: CapmLookup
             f"Cost of debt assumed at {debt_rate:.2%}, not measured: {reason}."))
     steps.append(Step("Cost of debt", debt_rate, how, PERCENT))
     rate, formula = market.wacc(equity, debt, equity_rate, debt_rate, tax_rate)
-    steps.append(Step(DISCOUNT_LABEL, rate, f"WACC: {formula}", PERCENT))
+    steps.append(Step(DISCOUNT_LABEL, rate, f"WACC: {formula}", PERCENT, "discount"))
     return rate, steps, warnings
 
 

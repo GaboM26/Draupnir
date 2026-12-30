@@ -71,6 +71,20 @@ def test_worked_example():
     assert result.warnings == ()
 
 
+def test_the_inputs_are_marked_for_the_page():
+    def inputs(**given):
+        return {s.key: s.value for s in _value(_company(), **given).steps if s.key}
+    assert inputs() == {"return_on_equity": 0.2, "payout": 0.5, "growth": 0.1, "final_growth": 0.04, "first_eps": 2.2,
+                        "discount": 0.12, "max_pe": 25, "sale_pe": 14.5, "years": 15}
+    typed = inputs(discount=0.1, exit_pe=40, growth=0.03, payout=0.2, years=2)
+    assert typed == {"return_on_equity": 0.2, "payout": 0.2, "growth": 0.03, "first_eps": 2.2, "discount": 0.1,
+                     "sale_pe": 40, "years": 2}
+    limited = next(s for s in _value(_company(), max_pe=12).steps if s.key == "sale_pe")
+    max_pe = {sic: next(s for s in _value(_company(), sic=sic).steps if s.key == "max_pe") for sic in (None, 6021)}
+    assert max_pe[None].fallback and not max_pe[6021].fallback                 # no industry known: the general limit
+    assert (limited.value, limited.formula) == (12, "median past P/E, limited from 14.5")
+
+
 def test_default_horizon_is_fifteen_years_and_ten_can_be_typed():
     assert len(_value(_company()).dividends) == 15
     assert len(_value(_company(), years=10).dividends) == 10

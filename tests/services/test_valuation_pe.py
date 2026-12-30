@@ -43,6 +43,8 @@ def test_worked_example():
     assert steps["EPS, year 2"] == 3.63                    # 3.0 -> 3.3 -> 3.63
     assert steps["Value in 2 years"] == 32.27              # 3.63 * 8.89
     assert result.intrinsic_value == 26.67                 # 32.27 / 1.21
+    assert {s.key: s.value for s in result.steps if s.key} == {
+        "first_eps": 3.0, "growth": 0.1, "discount": 0.1, "max_pe": 25, "sale_pe": 8.89, "years": 2}
     assert len(calls) == 4                                 # current price + one per P/E quarter
     assert result.current_price == 20.0
 
@@ -98,7 +100,7 @@ def test_growth_from_history_is_held_to_limits_and_falls_back():
     assert "held to" in steps["Growth rate"].formula
     short = _years_of_quarters(2016, 2020, tenfold)                          # five years: not measurable
     steps = {s.label: s for s in MODELS["pe"].calculate("abc", "2020Q4", short, lambda t, d: 40.0, params).steps}
-    assert steps["Growth rate"].value == 0.09
+    assert steps["Growth rate"].value == 0.09 and steps["Growth rate"].fallback
     assert "default" in steps["Growth rate"].formula
 
 
@@ -153,7 +155,7 @@ def test_blank_discount_is_the_capm_cost_of_equity():
     no_prices = MODELS["pe"].calculate("abc", "2010Q4", FINANCIALS, lambda t, d: 20.0,
                                        {**MODELS["pe"].default_params(), "years": 2, "growth": 0.1})
     assert no_prices.intrinsic_value == 27.16              # 32.27 / 1.09^2
-    assert next(s for s in no_prices.steps if s.label == "Discount rate").value == 0.09
+    assert next(s for s in no_prices.steps if s.label == "Discount rate" and s.fallback).value == 0.09
 
 
 def test_warning_when_cost_of_equity_is_assumed():

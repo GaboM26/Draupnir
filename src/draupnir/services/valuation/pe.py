@@ -50,6 +50,7 @@ Earnings and the P/E history are reported figures from SEC filings, restated for
 """
 
 from collections.abc import Mapping
+from dataclasses import replace
 from statistics import median
 
 import pandas as pd
@@ -60,7 +61,7 @@ from draupnir.services.eps import QUARTERS_PER_YEAR, annual_eps, average, measur
 from draupnir.services.growth import held
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup
 from draupnir.services.valuation.base import (EQUITY_RISK_PREMIUM, ValuationModel, capm_discount, consensus_growth, dollars, growth_step,
-                                             limited_from, past_eps_growth, sale_pe_limit, whole_years)
+                                             limited_from, past_eps_growth, sale_pe_limit, sale_pe_step, whole_years)
 from draupnir.utils.helpers import cents, parse_data_date
 
 AVERAGE_YEARS = 3               # Graham's average earnings
@@ -136,6 +137,7 @@ class PeModel(ValuationModel):
         steps.append(Step("Median P/E", typical_pe, f"median of {len(pe_ratios)} quarters"))
         steps.append(max_pe_step)
         sale_pe, limited = min(typical_pe, max_pe), limited_from(typical_pe, max_pe)
+        steps.append(sale_pe_step(sale_pe, typical_pe))
         if limited:
             warnings.append(Caution(
                 f"Sale limited to {max_pe} times earnings",
@@ -147,17 +149,19 @@ class PeModel(ValuationModel):
             growth_rate, how = consensus_growth(ticker, financials, end, consensus)
             if growth_rate is None:
                 growth_rate, history = historical_growth(financials, end)
-                how = f"{history.formula} (history used: {how})"
-            steps.append(growth_step(growth_rate, how))
+                steps.append(replace(history, formula=f"{history.formula} (history used: {how})"))
+            else:
+                steps.append(growth_step(growth_rate, how))
         else:
             growth_rate = params["growth"]
+            steps.append(growth_step(growth_rate, "given"))
 
         # Step 4: project EPS.
         yearly = annual_eps(quarters, 0, span)
         ends = [quarters["fy"].iloc[k * QUARTERS_PER_YEAR] + quarters["fq"].iloc[k * QUARTERS_PER_YEAR] for k in range(span)]
         steps.append(Step(
             f"Average EPS, {_years(span)} (year 0)", average_eps,
-            f"({' + '.join(str(v) for v in yearly)}) / {span} (diluted EPS, 4 quarters to {', '.join(ends)})",
+            f"({' + '.join(str(v) for v in yearly)}) / {span} (diluted EPS, 4 quarters to {', '.join(ends)})", key="first_eps",
         ))
         eps = average_eps
         for year in range(1, years + 1):
@@ -169,6 +173,7 @@ class PeModel(ValuationModel):
         future_value = cents(eps * sale_pe)
         value_per_share = cents(future_value / (1 + discount_rate) ** years)
         steps.extend(discount_steps)
+        steps.append(Step("Years until the sale", years, key="years"))
         steps.append(Step(f"Value in {years} years", future_value, f"{eps} (EPS) * {sale_pe} (median P/E{limited})"))
         steps.append(Step("Present value", value_per_share, f"{future_value} / (1 + {discount_rate})^{years}"))
 
@@ -189,7 +194,7 @@ def historical_growth(financials: pd.DataFrame, end: str) -> tuple[float, Step]:
     FALLBACK_GROWTH when it cannot be measured."""
     measured, how = measured_growth(financials, end)
     if measured is None:
-        return FALLBACK_GROWTH, growth_step(FALLBACK_GROWTH, f"{FALLBACK_GROWTH} (default): {how}")
+        return FALLBACK_GROWTH, growth_step(FALLBACK_GROWTH, f"{FALLBACK_GROWTH} (default): {how}", fallback=True)
     rate, how = held(measured, how)
     return rate, growth_step(rate, how)
 

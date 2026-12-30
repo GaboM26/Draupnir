@@ -9,6 +9,15 @@ export interface Release {
 export const RELEASES: Release[] = [
   {
     date: "2026-12-29",
+    title: "The values behind a valuation",
+    notes: [
+      "The Valuation page now lists the values it used right under the result: growth, starting earnings or cash flow, the P/E at the sale and more, in all three models. Those marked default are the same for every company; those marked yours you typed.",
+      "Buffettology now asks for your Expected return above the value: what you want to earn a year until the sale. It was the discount in the settings, and still starts at 12% for every company.",
+      "Hover over a setting, or click into it, to see what it is, the value used, and whether that is a default, specific to the company or its industry, or yours.",
+    ],
+  },
+  {
+    date: "2026-12-29",
     title: "Fiscal years corrected",
     notes: [
       "Some companies file a report under the wrong fiscal year. Salesforce's latest 10-K did, so its fourth quarter was worked out from the wrong year and its P/E in the key ratios read 12.6 instead of 13.9. Such reports are now numbered like the company's other recent ones.",

@@ -4,7 +4,8 @@
   to_quarterly    single-quarter values from cumulative ones
 
 companyfacts holds every value a company tagged in its 10-K/10-Q filings, consolidated figures only
-(segment and co-registrant values are not in it). Each value carries the filing it came from (`accn`)
+(segment and co-registrant values are not in it; debt and sales stated only per segment are read from the
+filing's rendered statements, `_segment_sums`). Each value carries the filing it came from (`accn`)
 and that filing's fiscal year and period (`fy`, `fp`). For every filing we keep the values for the
 period the filing covers, mirroring how a single filing's statements read, then derive
 single-quarter values across filings. Choice: a value a filing does not report for its own period
@@ -32,11 +33,11 @@ from typing import TypeVar
 import pandas as pd
 
 from draupnir.models.financial import FINANCIAL_COLUMNS
-from draupnir.services import industry, rendered_reports, share_classes
+from draupnir.services import figures, industry, rendered_reports, share_classes
 from draupnir.utils.helpers import data_file
 
 FORMS = ("10-K", "10-Q")
-FILE_WORKERS = 8        # filing files fetched at once (cover pages, balance sheets)
+FILE_WORKERS = 8        # filing files fetched at once (cover pages, statements)
 T = TypeVar("T")
 SHARES_TAG = "EntityCommonStockSharesOutstanding"   # dei cover-page fact
 BALANCE_SHEET_SHARES_TAG = "CommonStockSharesOutstanding"   # us-gaap fallback, all classes together
@@ -77,12 +78,15 @@ def parse_company(submissions: dict, facts: dict, tag_map: pd.DataFrame, ticker:
     `filing_file` gives a file of a filing's folder (accession number, file name; None when SEC has
     none), `class_price` today's price of a ticker. With them, a company with several classes of
     common stock gets its share counts from each filing's cover page, in units of `ticker`'s class
-    (services/share_classes.py), and debt stated only per segment comes from the rendered balance sheet.
+    (services/share_classes.py), and debt and sales stated only per segment come from the rendered statements.
     """
     cik = int(submissions["cik"])
     entries = _current_period_entries(facts, tag_map)
     if filing_file:
-        entries = pd.concat([entries, _segment_debt(entries, tag_map, filing_file)], ignore_index=True)
+        filled = [_segment_debt(entries, tag_map, filing_file)]
+        if industry.classification(submissions).sector != industry.FINANCIALS:     # a bank's split fees are not its sales
+            filled.append(_segment_sales(entries, tag_map, filing_file))
+        entries = pd.concat([entries, *filled], ignore_index=True)
     shares = _shares(facts, entries)
     classes = _share_classes(entries, filing_file) if filing_file else None
     weights: dict[str, float] = {}
@@ -189,6 +193,11 @@ def _quarters(start: str | None, end: str) -> str | None:
     return str(quarters) if 1 <= quarters <= 4 else None
 
 
+def _year_to_date(fp: str) -> str:
+    """The quarters a filing's fiscal period has run: "4" for FY, "3" for Q3."""
+    return "4" if fp == "FY" else fp[1]
+
+
 def _kept(stmt: str, fp: str, qtrs: str | None) -> bool:
     """The durations a filing's statement keeps: balance sheet instants; income statement for the
     quarter and year to date; cash flow year to date (plus instants such as ending cash)."""
@@ -196,7 +205,7 @@ def _kept(stmt: str, fp: str, qtrs: str | None) -> bool:
         return False
     if stmt == "BS":
         return qtrs == "0"
-    year_to_date = "4" if fp == "FY" else fp[1]
+    year_to_date = _year_to_date(fp)
     if stmt == "IS":
         return qtrs == year_to_date or (fp != "FY" and qtrs == "1")
     return qtrs in (year_to_date, "0")
@@ -251,6 +260,8 @@ def _share_classes(entries: pd.DataFrame,
     return {latest: latest_classes, **dict(zip(others, _each_filing(read, others)))}
 
 
+STATEMENT_NAMES = {"BS": "balance sheet", "IS": "income statement"}
+
 # Balance-sheet debt tags; a filing with none of them in companyfacts may state its debt per segment.
 DEBT_TAGS = (
     "LongTermDebtCurrent", "ShortTermBorrowings", "CommercialPaper", "DebtCurrent",
@@ -263,39 +274,73 @@ DEBT_TAGS = (
 def _segment_debt(entries: pd.DataFrame, tag_map: pd.DataFrame,
                   filing_file: Callable[[str, str], str | None]) -> pd.DataFrame:
     """Debt that filings state only per segment (Berkshire: notes payable for Insurance and Other and
-    for Railroad, Utilities and Energy, no total), which companyfacts leaves out: the members' sum from
-    each filing's rendered balance sheet, as entries for the filing's period end.
-    Like share classes, the latest filing decides: only when its balance sheet yields such debt are the
-    other filings without a debt line read too (one request each; two when the balance sheet is not R2)."""
+    for Railroad, Utilities and Energy, no total)."""
+    def read(accn: str, fp: str, end: str) -> dict[tuple[str, str], float]:
+        page = _rendered_statement(filing_file, accn, rendered_reports.BALANCE_SHEET)
+        totals = rendered_reports.segment_totals(page, _concepts(debt_tags), end) if page else {}
+        return {(concept, "0"): value for concept, value in totals.items()}
+    debt_tags = [t for t in DEBT_TAGS if t in set(tag_map["tag"])]
+    return _segment_sums(entries, tag_map, "BS", debt_tags, read)
+
+
+def _segment_sales(entries: pd.DataFrame, tag_map: pd.DataFrame,
+                   filing_file: Callable[[str, str], str | None]) -> pd.DataFrame:
+    """Sales that filings state only per product or segment (Meritage since 2018: homebuilding and financial services,
+    no total), for the year to date and, in a 10-Q, the quarter. Choice: only when a single tag is split and no revenue
+    line covers the whole company; otherwise the parts are not all of its sales."""
+    def read(accn: str, fp: str, end: str) -> dict[tuple[str, str], float]:
+        page = _rendered_statement(filing_file, accn, rendered_reports.INCOME_STATEMENT)
+        if not page or rendered_reports.states_undivided_sales(page):
+            return {}
+        found = {}
+        for qtrs in sorted({"1", _year_to_date(fp)} if fp != "FY" else {_year_to_date(fp)}):
+            totals = rendered_reports.segment_totals(page, _concepts(sales_tags), end, months=3 * int(qtrs))
+            if len(totals) == 1:
+                found.update({(concept, qtrs): value for concept, value in totals.items()})
+        return found
+    sales_tags = list(tag_map.loc[(tag_map["stmt"] == "IS") & tag_map["name"].isin(figures.SALES), "tag"])
+    return _segment_sums(entries, tag_map, "IS", sales_tags, read)
+
+
+def _concepts(tags: Sequence[str]) -> set[str]:
+    return {f"us-gaap_{tag}" for tag in tags}
+
+
+def _segment_sums(entries: pd.DataFrame, tag_map: pd.DataFrame, stmt: str, tags: Sequence[str],
+                  read: Callable[[str, str, str], dict[tuple[str, str], float]]) -> pd.DataFrame:
+    """What companyfacts leaves out because filings state it only per segment: the members' sums from each filing's
+    rendered statement, as entries for the period the filing covers. `read` gives them for a filing (accession number,
+    fiscal period, period end), by concept and duration in quarters.
+    Like share classes, the latest filing decides: only when its statement yields such a sum are the other filings
+    without any of the `tags` read too (one request each; two or three when the statement is not on its usual page)."""
     if entries.empty:
         return entries.iloc[0:0]
-    debt_tags = [t for t in DEBT_TAGS if t in set(tag_map["tag"])]
-    with_debt = set(entries.loc[(entries["stmt"] == "BS") & entries["tag"].isin(debt_tags), "accn"])
+    stated = set(entries.loc[(entries["stmt"] == stmt) & entries["tag"].isin(tags), "accn"])
     filings = entries.sort_values("filed", ascending=False, kind="stable").drop_duplicates("accn")
-    filings = filings[~filings["accn"].isin(with_debt)]
+    filings = filings[~filings["accn"].isin(stated)]
     period_end = entries.groupby("accn")["end"].max()
-    concepts = {f"us-gaap_{t}": t for t in debt_tags}
     mapped = tag_map.reset_index().set_index("tag")
     latest = _latest_accn(entries)
     if filings.empty or filings["accn"].iloc[0] != latest:
-        return entries.iloc[0:0]                # the latest filing reports its debt: nothing to fill
-    def read(accn: str) -> dict[str, float]:
-        return _rendered_balance_sheet(filing_file, accn, concepts, period_end[accn])
-    latest_totals = read(latest)
-    if not latest_totals:
+        return entries.iloc[0:0]                # the latest filing reports it: nothing to fill
+    fiscal_period = filings.set_index("accn")["fp"]
+    def read_filing(accn: str) -> dict[tuple[str, str], float]:
+        return read(accn, fiscal_period[accn], period_end[accn])
+    latest_sums = read_filing(latest)
+    if not latest_sums:
         return entries.iloc[0:0]
-    others = filings.iloc[1:]
-    totals_by_filing = [latest_totals, *_each_filing(read, list(others["accn"]))]
+    sums_by_filing = [latest_sums, *_each_filing(read_filing, list(filings["accn"].iloc[1:]))]
     records = []
-    for filing, totals in zip(filings.itertuples(index=False), totals_by_filing):
-        for concept, value in totals.items():
-            line = mapped.loc[concepts[concept]]
+    for filing, sums in zip(filings.itertuples(index=False), sums_by_filing):
+        for (concept, qtrs), value in sums.items():
+            tag = concept.removeprefix("us-gaap_")
+            line = mapped.loc[tag]
             records.append({
                 "accn": filing.accn, "form": filing.form, "filed": filing.filed, "fy": filing.fy, "fp": filing.fp,
                 "start": None, "end": period_end[filing.accn], "val": value, "uom": "USD",
-                "tag": concepts[concept], "label": f"{line['name']} (sum of segments, rendered balance sheet)",
-                "stmt": "BS", "name": line["name"], "line_item": line["line_item"], "line": f"{line['index']:03d}",
-                "qtrs": "0", "value_filed": filing.filed,
+                "tag": tag, "label": f"{line['name']} (sum of segments, rendered {STATEMENT_NAMES[stmt]})",
+                "stmt": stmt, "name": line["name"], "line_item": line["line_item"], "line": f"{line['index']:03d}",
+                "qtrs": qtrs, "value_filed": filing.filed,
             })
     return pd.DataFrame(records, columns=entries.columns)
 
@@ -308,14 +353,14 @@ def _each_filing(read: Callable[[str], T], accessions: list[str]) -> list[T]:
         return list(pool.map(read, accessions))
 
 
-def _rendered_balance_sheet(filing_file: Callable[[str, str], str | None], accn: str,
-                            concepts: dict[str, str], end: str) -> dict[str, float]:
-    page = filing_file(accn, rendered_reports.USUAL_BALANCE_SHEET)
-    if not page or not rendered_reports.is_balance_sheet(page):
-        summary = filing_file(accn, rendered_reports.FILING_SUMMARY)
-        name = rendered_reports.balance_sheet_file(summary) if summary else None
-        page = filing_file(accn, name) if name and name != rendered_reports.USUAL_BALANCE_SHEET else None
-    return rendered_reports.segment_totals(page, concepts, end) if page else {}
+def _rendered_statement(filing_file: Callable[[str, str], str | None], accn: str,
+                        statement: rendered_reports.Statement) -> str | None:
+    page = filing_file(accn, statement.usual_file)
+    if page and rendered_reports.is_statement(page, statement):
+        return page
+    summary = filing_file(accn, rendered_reports.FILING_SUMMARY)
+    name = rendered_reports.statement_file(summary, statement) if summary else None
+    return filing_file(accn, name) if name and name != statement.usual_file else None
 
 
 def _class_shares(classes: dict[str, tuple[share_classes.ShareClass, ...]],

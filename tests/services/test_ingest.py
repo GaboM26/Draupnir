@@ -275,7 +275,53 @@ def test_debt_stated_only_per_segment_is_summed_from_the_rendered_balance_sheet(
     files["R2.htm"] = BRK_BALANCE_SHEET                                                   # the usual place: one request
     asked.clear()
     ingest.parse_company({"cik": "6"}, facts, ingest.load_tag_map(), "brk.b", filing_file=filing_file)
-    assert asked[0] == "R2.htm" and "FilingSummary.xml" not in asked
+    assert asked[:2] == ["R2.htm", "R4.htm"]                    # then the income statement: this company states no sales
+
+
+def _income_statement_row(tag: str, *values: str) -> str:
+    cells = "".join(f'<td class="nump">{value}<span></span></td>' for value in values)
+    return f'<tr class="re"><td class="pl"><a onclick="Show.showAR( this, \'defref_{tag}\', window );">x</a></td>{cells}</tr>'
+
+
+def _member_row(member: str) -> str:
+    return ('<tr class="rh"><td class="pl"><a onclick="Show.showAR( this, '
+            f'\'defref_srt_ProductOrServiceAxis={member}\', window );">{member}</a></td><td class="text"></td></tr>')
+
+
+_REVENUE = "us-gaap_RevenueFromContractWithCustomerExcludingAssessedTax"
+MTH_INCOME_STATEMENT = (    # Meritage's 10-Q of October 2026: sales only per product, homebuilding being homes + land
+    '<table class="report"><tr><th class="tl" colspan="1" rowspan="2"><strong>UNAUDITED CONSOLIDATED INCOME STATEMENTS - USD ($)'
+    '<br> shares in Thousands, $ in Thousands</strong></th><th class="th" colspan="2">3 Months Ended</th>'
+    '<th class="th" colspan="2">9 Months Ended</th></tr>'
+    '<tr><th class="th">Sep. 30, 2026</th><th class="th">Sep. 30, 2025</th>'
+    '<th class="th">Sep. 30, 2026</th><th class="th">Sep. 30, 2025</th></tr>'
+    + _income_statement_row("us-gaap_SellingAndMarketingExpense", "$ (82,441)", "$ (99,722)", "$ (253,718)", "$ (303,272)")
+    + _member_row("us-gaap_RealEstateMember")
+    + _income_statement_row(_REVENUE, "$ 1,168,433", "$ 1,415,403", "$ 3,686,247", "$ 4,396,914")
+    + _member_row("us-gaap_HomeBuildingMember") + _income_statement_row(_REVENUE, "1,162,352", "1,399,335", "3,658,085", "4,357,148")
+    + _member_row("us-gaap_LandMember") + _income_statement_row(_REVENUE, "6,081", "16,068", "28,162", "39,766")
+    + _member_row("us-gaap_FinancialServiceMember") + _income_statement_row(_REVENUE, "7,497", "8,460", "21,566", "24,967")
+    + '</table>')
+
+
+def _sales_stated_per_product(page: str, sic: str = "1531") -> list[tuple[str, float]]:
+    facts = {"cik": 8, "facts": {"us-gaap": {"NetIncomeLoss": {"units": {"USD": [
+        _fact("2026-07-01", "2026-09-30", 67.8e6, "0008-26-000001", 2026, "Q3"),
+        _fact("2026-01-01", "2026-09-30", 213.7e6, "0008-26-000001", 2026, "Q3")]}}}}}
+    _, rows = ingest.parse_company({"cik": "8", "sic": sic}, facts, ingest.load_tag_map(), "mth",
+                                   filing_file=lambda accn, name: page if name == "R4.htm" else None)
+    sales = rows[rows["tag_renamed"] == "Revenue From Contract With Customer Excluding Assessed Tax"]
+    return sorted(zip(sales["qtrs"], sales["value"]))
+
+
+def test_sales_stated_only_per_product_are_summed_from_the_rendered_income_statement():
+    assert _sales_stated_per_product(MTH_INCOME_STATEMENT) == [("0", 1_175_930e3), ("3", 3_707_813e3)]
+
+
+def test_split_sales_are_not_taken_for_the_total_when_they_may_be_a_part():
+    total = MTH_INCOME_STATEMENT.replace("us-gaap_SellingAndMarketingExpense", "us-gaap_RegulatedAndUnregulatedOperatingRevenue")
+    assert _sales_stated_per_product(total) == []                           # a total under a tag we do not load
+    assert _sales_stated_per_product(MTH_INCOME_STATEMENT, sic="6021") == []    # a bank's fees
 
 
 def test_filing_with_a_debt_line_reads_no_balance_sheet_page():
@@ -285,7 +331,7 @@ def test_filing_with_a_debt_line_reads_no_balance_sheet_page():
     asked = []
     ingest.parse_company({"cik": "7"}, facts, ingest.load_tag_map(), "one",
                          filing_file=lambda a, name: asked.append(name))
-    assert asked == ["R1.htm"]           # the cover page only
+    assert "R2.htm" not in asked
 
 
 def test_amounts_in_other_currencies_are_not_loaded():

@@ -16,10 +16,8 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 COVER_PAGE = "R1.htm"
-USUAL_BALANCE_SHEET = "R2.htm"              # the statement after the cover page, in most filings
 FILING_SUMMARY = "FilingSummary.xml"
 SCALES = {"thousands": 1e3, "millions": 1e6, "billions": 1e9}   # "$ in Millions", "(USD $) In Millions", "shares in Thousands"
-BALANCE_SHEET_NAMES = ("balance sheet", "financial position", "financial condition")
 IGNORED_AXES = ("dei_LegalEntityAxis",)     # co-registrants: their figures are not parts of the filer's
 
 _ROW = re.compile(r"<tr([^>]*)>(.*?)</tr>", re.S)
@@ -29,7 +27,22 @@ _REF = re.compile(r"defref_([\w.:=-]+)")
 _REPORT = re.compile(r"<Report\b.*?</Report>", re.S)
 _DATE = re.compile(r"[A-Z][a-z]{2,4}\.? \d{1,2}, \d{4}")
 _NUMBER = re.compile(r"(\()?\s*(\d[\d,]*(?:\.\d+)?)\)?(?:\s|$)")
+_MONTHS = re.compile(r"(\d+) Months Ended")
+_SPAN = re.compile(r'colspan="(\d+)"')
+_SALES_CONCEPT = re.compile(r"^(?!.*Cost)(?=.*(Revenue|LeaseIncome|_Sales))")
 NOT_VALUES = ('class="th"', 'class="fn"')  # a row's footnote-marker cells, between its values
+
+
+@dataclass(frozen=True)
+class Statement:
+    """How to find one of a filing's statements among its R pages."""
+    heading: re.Pattern[str]    # in its title, lower case
+    usual_file: str             # where most filings have it
+
+
+BALANCE_SHEET = Statement(re.compile("balance sheet|financial (position|condition)"), "R2.htm")   # after the cover page
+INCOME_STATEMENT = Statement(
+    re.compile(r"income statement|statements? of (consolidated |net )?(operations|income|earnings|loss)"), "R4.htm")
 
 
 @dataclass(frozen=True)
@@ -101,55 +114,98 @@ def column_dates(page: str) -> list[date | None]:
     return dates
 
 
-def is_balance_sheet(page: str) -> bool:
-    heading = title(page)
-    return "parenthetical" not in heading and any(w in heading for w in BALANCE_SHEET_NAMES)
+def column_months(page: str) -> list[int | None]:
+    """Months each value column covers, in order, from the headings above the dates ("3 Months Ended" over two
+    columns); [] when no heading gives one, as on a balance sheet."""
+    for attributes, row in _ROW.findall(_report_table(page)):
+        if not row.lstrip().startswith("<th"):
+            break
+        months: list[int | None] = []
+        for a, c in _CELL.findall(row):
+            if 'class="th"' in a:
+                found, span = _MONTHS.search(text_of(c)), _SPAN.search(a)
+                months += [int(found.group(1)) if found else None] * (int(span.group(1)) if span else 1)
+        if any(months):
+            return months
+    return []
 
 
-def balance_sheet_file(filing_summary: str) -> str | None:
-    """The R page holding the balance sheet, from FilingSummary.xml; None when it lists none as HTML
+def is_statement(page: str, statement: Statement) -> bool:
+    return _names(statement, title(page))
+
+
+def statement_file(filing_summary: str, statement: Statement) -> str | None:
+    """The R page holding the statement, from FilingSummary.xml; None when it lists none as HTML
     (filings before about 2011 were rendered as XML)."""
     for report in _REPORT.findall(filing_summary):
         name = re.search(r"<ShortName>(.*?)</ShortName>", report, re.S)
         page = re.search(r"<HtmlFileName>(.*?)</HtmlFileName>", report)
-        short = html.unescape(name.group(1)).lower() if name else ""
-        if page and "parenthetical" not in short and any(w in short for w in BALANCE_SHEET_NAMES):
+        if page and name and _names(statement, html.unescape(name.group(1)).lower()):
             return page.group(1).strip()
     return None
 
 
-def segment_totals(page: str, concepts: Collection[str], period_end: str) -> dict[str, float]:
-    """concept -> its USD value at `period_end` (YYYY-MM-DD) on a rendered statement, for the
-    `concepts` the page states. A concept stated undivided takes that value; one stated only per
-    member of a single axis (Berkshire's debt per ProductOrServiceAxis segment) takes the members' sum.
+def _names(statement: Statement, heading: str) -> bool:
+    return "parenthetical" not in heading and bool(statement.heading.search(heading))
+
+
+def segment_totals(page: str, concepts: Collection[str], period_end: str, months: int | None = None) -> dict[str, float]:
+    """concept -> its USD value at `period_end` (YYYY-MM-DD) on a rendered statement, over the `months` to it when given,
+    for the `concepts` the page states. A concept stated undivided takes that value; one stated only per member of a
+    single axis (Berkshire's debt per ProductOrServiceAxis segment) takes the members' sum, without the members that
+    are themselves subtotals of others (Meritage's homebuilding = home closings + land).
     Choice: members of several axes, or of the co-registrant axis, are not summed: they need not add
     up to the filer's total."""
-    try:
-        column = column_dates(page).index(datetime.strptime(period_end, "%Y-%m-%d").date())
-    except ValueError:
+    durations = column_months(page)
+    end = _iso_date(period_end)
+    column = next((i for i, day in enumerate(column_dates(page))
+                   if day == end and (months is None or durations[i:i + 1] == [months])), None)
+    if column is None:
         return {}
     factor = scale(page, "$")
     undivided: dict[str, float] = {}
-    parts: dict[str, dict[str, float]] = {}     # concept -> section -> value
+    parts: dict[str, dict[str, list[float | None]]] = {}     # concept -> section -> its value in every column
     axes: dict[str, set[str]] = {}
     for row in rows(page):
         if row.concept not in concepts:
             continue
-        texts = values(row)
-        value = number(texts[column]) if column < len(texts) else None
-        if value is None:
+        numbers = [number(text) for text in values(row)]
+        if column >= len(numbers) or numbers[column] is None:
             continue
         if not row.section:
-            undivided.setdefault(row.concept, value * factor)
+            undivided.setdefault(row.concept, numbers[column] * factor)
         else:
-            parts.setdefault(row.concept, {}).setdefault(row.section, value * factor)
+            parts.setdefault(row.concept, {}).setdefault(row.section, numbers)
             axes.setdefault(row.concept, set()).add(row.section_ref.split("=")[0])
     totals = dict(undivided)
     for concept, by_section in parts.items():
         concept_axes = axes[concept]
         if concept not in totals and len(concept_axes) == 1 and not concept_axes & set(IGNORED_AXES):
-            totals[concept] = sum(by_section.values())
+            totals[concept] = sum(member[column] for member in _without_subtotals(list(by_section.values()))) * factor
     return totals
+
+
+def _without_subtotals(members: list[list[float | None]]) -> list[list[float | None]]:
+    """The members, each a row of values, less those equal to the sum of two or more rows right after or right before
+    them. Choice: that must hold in every column, to within the rounding of the figures shown, and over at least two
+    columns: in one alone, small figures can add up by chance."""
+    def is_subtotal(i: int) -> bool:
+        runs = [members[i + 1:stop] for stop in range(i + 3, len(members) + 1)]
+        runs += [members[start:i] for start in range(i - 1)]
+        return any(len(members[i]) > 1 and any(members[i])
+                   and all(abs((total or 0) - sum(value or 0 for value in column)) <= 1
+                           for total, column in zip(members[i], zip(*run)))
+                   for run in runs)
+    for i in range(len(members)):
+        if is_subtotal(i):
+            return _without_subtotals(members[:i] + members[i + 1:])
+    return members
+
+
+def states_undivided_sales(page: str) -> bool:
+    """The page has a revenue line for the whole company, under whichever tag: any split one is only a part of it."""
+    return any(not row.section and _SALES_CONCEPT.search(row.concept) and any(number(text) for text in values(row))
+               for row in rows(page))
 
 
 def _report_table(page: str) -> str:
@@ -157,6 +213,10 @@ def _report_table(page: str) -> str:
     start = page.find("<table")
     end = page.find("</table>", start)
     return page[start:end] if start >= 0 and end >= 0 else page
+
+
+def _iso_date(text: str) -> date:
+    return datetime.strptime(text, "%Y-%m-%d").date()
 
 
 def _date(text: str) -> date | None:

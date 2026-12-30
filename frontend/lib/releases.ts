@@ -8,6 +8,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    date: "2026-12-30",
+    title: "Sales reported only by product",
+    notes: [
+      "Some companies report sales for each product or business but no total, so theirs were missing from the Graham comparison and the key ratios. Meritage Homes (MTH) has done so since 2018. The parts are now added up from the income statement, without counting subtotals twice.",
+    ],
+  },
+  {
     date: "2026-12-29",
     title: "The values behind a valuation",
     notes: [

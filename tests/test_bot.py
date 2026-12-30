@@ -153,6 +153,7 @@ def test_compare_sets_a_ticker_beside_its_related_company():
     reply = text(respond(compare_sources(), "!compare KO"))
     assert "COCA COLA CO" in reply and "PEPSICO INC" in reply and "closest in size to KO in Beverages" in reply
     assert "Total capitalization" in reply and "Ratios:" in reply and "30.0x" in reply    # P/E = 60 / 2
+    assert "P/E (fiscal year)" in reply
     assert "10.0m" in reply                                                                # shares in millions
 
 

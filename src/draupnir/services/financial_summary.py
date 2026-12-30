@@ -153,7 +153,7 @@ def summarize(ticker: str, company_name: str, financials: pd.DataFrame, price: f
         Figure("dividend_rate", "Current dividend rate", dividend_rate, PRICE, note=f"FY{t}"),
         Figure("dividends_since", "Dividends since", since, YEAR, note=since_note),
         Figure("pe", "Price/earnings (fiscal year)", _positive_base(judged_price, eps.get(t)), MULTIPLE, RATIOS,
-               note=", ".join(filter(None, (f"FY{t}", adjusted_note if (eps.get(t) or 0) > 0 else "deficit")))),
+               note=", ".join(filter(None, (f"FY{t}", _earnings_note(eps.get(t)) or adjusted_note)))),
         Figure("pb", "Price/book value", _positive_base(judged_price, book_per_share), PERCENT, RATIOS,
                note=adjusted_note if (book_per_share or 0) > 0 else "negative book value"),
         Figure("ps", "Price/sales", _positive_base(common_and_warrants, sales), MULTIPLE, RATIOS,
@@ -294,6 +294,13 @@ def _growth(latest: float | None, base: float | None) -> float | None:
     if latest is None or base is None or base <= 0:
         return None
     return latest / base - 1
+
+
+def _earnings_note(eps: float | None) -> str:
+    """Why there is no price/earnings; "" when there is one."""
+    if eps is None:
+        return "EPS not reported"
+    return "deficit" if eps <= 0 else ""
 
 
 def _growth_note(latest: float | None, base: float | None) -> str:

@@ -126,8 +126,8 @@ NOT_GRAHAM_BANK = Benchmark("", "Not a Graham measure: his tests were written fo
 BENCHMARKS = {
     MODERN: {
         "P/E (TTM)": Benchmark("about 20x or less", "The S&P 500's trailing P/E has mostly run 15-25x since the 1990s "
-                         "(long-run average since 1871 about 15-16x, Shiller's data); fast growers justify more, "
-                         "which is why growth-adjusted measures such as PEG exist.", at_most=20),
+                               "(long-run average since 1871 about 15-16x, Shiller's data); fast growers justify more, "
+                               "which is why growth-adjusted measures such as PEG exist.", at_most=20),
         "PEG": Benchmark("at most 1.0", "Peter Lynch (One Up on Wall Street, 1989): a P/E about equal to the "
                          "growth rate is fairly priced, half of it very attractive, twice it expensive. Lynch "
                          "used expected growth; this uses past EPS growth, which may not continue.", at_most=1.0),

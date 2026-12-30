@@ -51,6 +51,15 @@ def test_graham_chapter_18_table():
     assert len(financial_summary.rows([summary, summary])[0][1]) == 2
 
 
+@pytest.mark.parametrize("eps, note", [(-1.0, "FY2010, deficit"), (None, "FY2010, EPS not reported")])
+def test_no_price_earnings_says_why(eps, note):
+    rows = _company()
+    latest = (rows["tag_renamed"] == "EPS (Diluted)") & (rows["fy"] == "2010")
+    rows = rows[~latest] if eps is None else rows.assign(value=rows["value"].mask(latest, eps))
+    pe = _figures(financial_summary.summarize("abc", "ABC CORP", rows, 30.0, TODAY))["pe"]
+    assert (pe.value, pe.note) == (None, note)
+
+
 def test_warrants_and_preferred_as_in_table_18_7():
     rows = _company({"Warrants Outstanding": 10 * M, "Preferred Stock": 50 * M})
     summary = financial_summary.summarize("abc", "ABC CORP", rows, 30.0, TODAY, None,

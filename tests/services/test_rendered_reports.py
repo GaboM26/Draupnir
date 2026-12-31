@@ -21,6 +21,14 @@ def test_statement_file_skips_notes_named_after_the_statement():
     assert rendered_reports.statement_file(note, rendered_reports.INCOME_STATEMENT) is None
 
 
+def test_a_combined_statement_is_used_when_there_is_no_income_statement():
+    report = "<Report><ShortName>{}</ShortName><HtmlFileName>{}</HtmlFileName><MenuCategory>Statements</MenuCategory></Report>"
+    combined = report.format("CONSOLIDATED STATEMENTS OF COMPREHENSIVE INCOME", "R4.htm")
+    income = rendered_reports.INCOME_STATEMENT
+    assert rendered_reports.statement_file(combined, income) == "R4.htm"
+    assert rendered_reports.statement_file(combined + report.format("CONSOLIDATED STATEMENTS OF INCOME", "R5.htm"), income) == "R5.htm"
+
+
 def test_segment_totals_sum_one_axis_in_the_period_column():
     assert rendered_reports.segment_totals(BRK_BALANCE_SHEET, DEBT, "2026-09-30") == {
         "us-gaap_DebtAndCapitalLeaseObligations": 130_783e6}
@@ -96,6 +104,19 @@ def test_sales_are_stated_by_part_only_when_no_other_line_has_some():
     assert not by_part_only(BRK_BALANCE_SHEET)
     second = page.index('<tr class="rh"', page.index("us-gaap_RealEstateMember"))
     assert not by_part_only(page[:second] + "</table>")                     # homebuilding alone
+
+
+def test_split_sales_with_their_total_count_beside_a_slightly_larger_line_of_other_income():
+    def page(total: str, with_other_income: str) -> str:            # APA's 10-K for 2025
+        line = '<tr><td class="pl"><a onclick="defref_{}">x</a></td><td class="nump">{}</td></tr>'
+        parts = "".join(f'<tr class="rh"><td class="pl"><a onclick="defref_srt_ProductOrServiceAxis=apa_{member}">{member}</a></td></tr>'
+                        + line.format("us-gaap_Revenues", amount)
+                        for member, amount in (("OilAndGas", total), ("Produced", "7,229"), ("Purchased", "1,691")))
+        return ('<table><tr><th class="tl">Statement of Operations - USD ($)</th><th class="th">Dec. 31, 2025</th></tr>'
+                + line.format("apa_RevenuesAndOther", with_other_income) + parts + "</table>")
+    assert rendered_reports.states_sales_by_part_only(page("8,920", "9,220"))
+    assert not rendered_reports.states_sales_by_part_only(page("8,920", "12,000"))      # sales the parts leave out
+    assert not rendered_reports.states_sales_by_part_only(page("8,000", "9,220"))       # no total among the parts
 
 
 def test_co_registrant_members_are_not_summed():

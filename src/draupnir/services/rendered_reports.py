@@ -30,6 +30,7 @@ _NUMBER = re.compile(r"(\()?\s*(\d[\d,]*(?:\.\d+)?)\)?(?:\s|$)")
 MOST_PARTS = 12                             # more could not be told from subtotals: some would add up by chance
 _MONTHS = re.compile(r"(\d+) Months Ended")
 _SPAN = re.compile(r'colspan="(\d+)"')
+_WITH_OTHER_INCOME = 1.1
 _SALES_CONCEPT = re.compile(r"^(?!.*Cost)(?=.*(Revenue|LeaseIncome|_Sales))")
 NOT_VALUES = ('class="th"', 'class="fn"')  # a row's footnote-marker cells, between its values
 
@@ -39,11 +40,13 @@ class Statement:
     """How to find one of a filing's statements among its R pages."""
     heading: re.Pattern[str]    # in its title, lower case
     usual_file: str             # where most filings have it
+    combined: re.Pattern[str] | None = None     # in the title of one that takes its place, looked for after it
 
 
 BALANCE_SHEET = Statement(re.compile("balance sheet|financial (position|condition)"), "R2.htm")   # after the cover page
 INCOME_STATEMENT = Statement(
-    re.compile(r"income statement|statements? of (consolidated |net )?(\(loss\) )?(operations|income|earnings|loss)"), "R4.htm")
+    re.compile(r"income statement|statements? of (consolidated |net )?(\(loss\) )?(operations|income|earnings|loss)"), "R4.htm",
+    re.compile(r"statements? of (consolidated )?comprehensive (income|loss|\(loss\))"))    # Constellation, Cooper-Standard
 
 
 @dataclass(frozen=True)
@@ -140,15 +143,21 @@ def is_statement(page: str, statement: Statement) -> bool:
 def statement_file(filing_summary: str, statement: Statement) -> str | None:
     """The R page holding the statement, from FilingSummary.xml; None when it lists none as HTML
     (filings before about 2011 were rendered as XML)."""
+    combined = None
     for report in _REPORT.findall(filing_summary):
         name = re.search(r"<ShortName>(.*?)</ShortName>", report, re.S)
         page = re.search(r"<HtmlFileName>(.*?)</HtmlFileName>", report)
         category = re.search(r"<MenuCategory>(.*?)</MenuCategory>", report)     # none in the oldest filings
         if category and category.group(1) != "Statements":
             continue                            # a note or schedule about the statement
-        if page and name and _names(statement, html.unescape(name.group(1)).lower()):
+        if not page or not name:
+            continue
+        heading = html.unescape(name.group(1)).lower()
+        if _names(statement, heading):
             return page.group(1).strip()
-    return None
+        if combined is None and statement.combined and "parenthetical" not in heading and statement.combined.search(heading):
+            combined = page.group(1).strip()
+    return combined
 
 
 def _names(statement: Statement, heading: str) -> bool:
@@ -235,12 +244,28 @@ def _same(total: float, parts: float) -> bool:
     return abs(total - parts) <= 1      # the figures shown are rounded
 
 
+def undivided(page: str, concepts: Collection[str]) -> set[str]:
+    """Those of `concepts` that a rendered statement gives an amount for the whole company."""
+    return {row.concept for row in rows(page)
+            if row.concept in concepts and not row.section and any(number(text) is not None for text in values(row))}
+
+
 def states_sales_by_part_only(page: str) -> bool:
-    """The page's revenue lines, under whichever tags, are all one tag split by member: with a line for the whole
-    company, a single part, or parts under a second tag, the split one is not all of its sales."""
-    lines = [row for row in rows(page) if _SALES_CONCEPT.search(row.concept) and any(number(text) for text in values(row))]
-    return (all(row.section for row in lines) and len({row.concept for row in lines}) == 1
-            and len({row.section for row in lines}) > 1)
+    """The page's sales are one tag split by member. With a second split tag, a single part, or a revenue line for the
+    whole company, the split one is not all of its sales; unless that line is the company's own total of sales and other
+    income, up to a tenth larger (APA's "Total revenues and other", with gains on sales of assets)."""
+    lines = [(row, amounts) for row in rows(page) if _SALES_CONCEPT.search(row.concept)
+             and any(amounts := [number(text) or 0 for text in values(row)])]
+    split = [(row, amounts) for row, amounts in lines if row.section]
+    if len({row.concept for row, _ in split}) != 1 or len({row.section for row, _ in split}) < 2:
+        return False
+    whole = [amounts for row, amounts in lines if not row.section]
+    if not whole:
+        return True
+    largest = max(split, key=lambda line: line[1][0])[1]        # a total among the members (APA's "Oil and gas")
+    others = [amounts for _, amounts in split if amounts is not largest]
+    return (all(_same(total, sum(parts)) for total, parts in zip(largest, zip(*others)))
+            and all(line[0] <= largest[0] * _WITH_OTHER_INCOME for line in whole))
 
 
 def _report_table(page: str) -> str:

@@ -12,14 +12,14 @@ from draupnir.utils.helpers import parse_data_date
 # By display name (data/tag_map.csv, else the SEC tag split into words). For each year the first
 # name in a list that has a value is used.
 
-UTILITY_SALES = "Regulated And Unregulated Operating Revenue"
-CONTRACT_SALES = "Revenue From Contract With Customer Excluding Assessed Tax"
-# A utility's total before its contract revenue, which leaves out other revenue; revenue including the taxes collected
-# from customers (excise) only when it is the one stated.
-SALES = ("Total Revenue", "Net Sales", UTILITY_SALES, CONTRACT_SALES,
+# A bank's revenue is net of its interest expense. A utility's total comes before its contract revenue, which leaves out
+# other revenue; revenue including the taxes collected from customers (excise) counts only when it is the one stated, and
+# so does regulated revenue, all there is at some utilities (Southwest Gas).
+SALES = ("Total Revenue", "Revenues Net Of Interest Expense", "Net Sales", "Regulated And Unregulated Operating Revenue",
+         "Revenue From Contract With Customer Excluding Assessed Tax",
          "Sales Revenue Goods Net", "Sales Revenue Services Net",
          "Real Estate Revenue", "Homebuilding Revenue",
-         "Revenue From Contract With Customer Including Assessed Tax")                                 # IS
+         "Revenue From Contract With Customer Including Assessed Tax", "Regulated Operating Revenue")  # IS
 NET_INCOME_COMMON = ("Net Income Loss Available To Common Stockholders Basic",)                    # IS
 PREFERRED_DIVIDENDS = ("Preferred Dividends", "Preferred Dividends Declared",
                        "Preferred Dividends And Other Adjustments")                               # IS
@@ -92,14 +92,6 @@ def trailing_capex(single_quarter: pd.DataFrame, end: str) -> tuple[list[float] 
     if not whole.empty and ((total - whole.iloc[0]).abs() > PARTS_OFF_WHOLE * whole.iloc[0].abs()).any():
         return None, not main.empty
     return [float(v) for v in total], not main.empty
-
-
-def without_partial_utility_sales(rows: pd.DataFrame) -> pd.DataFrame:
-    """Single-quarter rows less the utility total of a quarter whose contract revenue, a part of it, is larger: it is not
-    the total there. Alliant uses the tag for all its sales in a 10-Q but for a small part in the 10-K, which makes the
-    fourth quarter (year less nine months) about -$3 billion."""
-    contracts = rows[rows["tag_renamed"] == CONTRACT_SALES].groupby("data_date")["value"].max()
-    return rows[(rows["tag_renamed"] != UTILITY_SALES) | ~(rows["data_date"].map(contracts) > rows["value"])]
 
 
 class AnnualFigures:

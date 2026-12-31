@@ -41,9 +41,11 @@ FILE_WORKERS = 8        # filing files fetched at once (cover pages, statements)
 T = TypeVar("T")
 SHARES_TAG = "EntityCommonStockSharesOutstanding"   # dei cover-page fact
 BALANCE_SHEET_SHARES_TAG = "CommonStockSharesOutstanding"   # us-gaap fallback, all classes together
-# The sales of many companies (TJX), but at a bank, a financial company that takes deposits, only its service fees.
-TAX_INCLUSIVE_SALES_TAG = "RevenueFromContractWithCustomerIncludingAssessedTax"
+CONTRACT_SALES_TAGS = ("RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax")
 DEPOSITS_TAG = "Deposits"
+BANK_SALES_TAG = "RevenuesNetOfInterestExpense"
+BANK_SALES_PARTS = ("InterestIncomeExpenseNet", "NoninterestIncome")
+_SAME_SALES = 0.005             # relative: two tags this close state the same sales, rounded
 SHARES_TAG_SEC = "Entity Common Stock Shares Outstanding"
 SHARES_NAME = "Shares Outstanding"
 NON_ADDITIVE_IS_TAGS = (  # Q4 values of these are never derived by subtracting Q3
@@ -57,6 +59,7 @@ _CAMEL = re.compile(r"([a-z])([A-Z])")
 _DAYS_PER_QUARTER = 91.3
 _FP_ORDER = {"Q1": 1, "Q2": 2, "Q3": 3, "FY": 4}
 _NUMBERING_FILINGS = 12         # latest filings (three years) that show how a company numbers its fiscal years now
+_YEAR_EARLIER_DAYS = (350, 380) # a year before the period end, in 52/53-week calendars too
 _WHOLE_YEAR_TOLERANCE = 0.1     # years: 52/53-week calendars and uneven quarters move a period end by days
 
 
@@ -85,10 +88,11 @@ def parse_company(submissions: dict, facts: dict, tag_map: pd.DataFrame, ticker:
     """
     cik = int(submissions["cik"])
     sector = industry.classification(submissions).sector
-    if sector == industry.FINANCIALS and DEPOSITS_TAG in facts.get("facts", {}).get("us-gaap", {}):
-        tag_map = tag_map[tag_map["tag"] != TAX_INCLUSIVE_SALES_TAG]
-    entries = _current_period_entries(facts, tag_map)
+    if sector == industry.FINANCIALS:
+        facts = _with_bank_sales(facts)
+    entries, year_earlier = (_without_zero_sales(found, tag_map) for found in _current_period_entries(facts, tag_map))
     if filing_file:
+        entries, year_earlier = _without_side_sales(entries, year_earlier, tag_map, filing_file)
         filled = [_segment_debt(entries, tag_map, filing_file)]
         if sector != industry.FINANCIALS:     # a bank's split fees are not its sales
             filled.append(_segment_sales(entries, tag_map, filing_file))
@@ -99,17 +103,44 @@ def parse_company(submissions: dict, facts: dict, tag_map: pd.DataFrame, ticker:
     if classes:
         weights = share_classes.class_weights(classes[_latest_accn(entries)], ticker, class_price) if class_price else {}
         shares = _class_shares(classes, weights)
+    earlier_rows = _financial_rows(year_earlier, {}, cik)[list(FINANCIAL_COLUMNS)]
     rows = _financial_rows(entries, shares, cik)
     if classes:
         rows = _derive_eps(rows, shares, tag_map, replace_filed=bool(weights))
     rows = _restate_for_splits(rows, splits)
     financials = _quarterly(rows.drop(columns="_filed", errors="ignore"))
+    if not earlier_rows.empty:
+        financials = pd.concat([financials, earlier_rows], ignore_index=True)
     company = _company_row(submissions, ticker, entries)
     return company, financials
 
 
-def _current_period_entries(facts: dict, tag_map: pd.DataFrame) -> pd.DataFrame:
-    """Mapped 10-K/10-Q values dated on their filing's period end, one filing per fiscal period."""
+def _with_bank_sales(facts: dict) -> dict:
+    """`facts` with a bank's revenue, net of interest expense, as banks state it: net interest income + noninterest income
+    where the filing gives no total. A bank is a financial company that takes deposits; others are returned as they are.
+    Its contract revenue is left out, being service fees only, and so is a "Revenues" below that sum."""
+    gaap = facts.get("facts", {}).get("us-gaap", {})
+    if DEPOSITS_TAG not in gaap:
+        return facts
+    def usd(tag: str) -> list[dict]:
+        return gaap.get(tag, {}).get("units", {}).get("USD", [])
+    def period(value: dict) -> tuple:
+        return value.get("accn"), value.get("start"), value["end"]
+    interest, other = ({period(v): v for v in usd(tag)} for tag in BANK_SALES_PARTS)
+    sums = {key: {**interest[key], "val": interest[key]["val"] + other[key]["val"]} for key in interest.keys() & other.keys()}
+    stated = usd(BANK_SALES_TAG)
+    filled = stated + [sums[key] for key in sums.keys() - {period(v) for v in stated}]
+    revenues = [v for v in usd("Revenues") if period(v) not in sums or v["val"] >= sums[period(v)]["val"] * (1 - _SAME_SALES)]
+    gaap = {tag: fact for tag, fact in gaap.items() if tag not in (*CONTRACT_SALES_TAGS, "Revenues")}
+    for tag, values in ((BANK_SALES_TAG, filled), ("Revenues", revenues)):
+        if values:
+            gaap[tag] = {"label": None, "units": {"USD": values}}
+    return {**facts, "facts": {**facts["facts"], "us-gaap": gaap}}
+
+
+def _current_period_entries(facts: dict, tag_map: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(entries, year-earlier entries): mapped 10-K/10-Q values dated on their filing's period end, one filing per fiscal
+    period, and what those 10-Qs give for the year to the same date a year earlier (income statement and cash flow)."""
     gaap = facts.get("facts", {}).get("us-gaap", {})
     records = []
     for line, mapped in enumerate(tag_map.itertuples(index=False)):
@@ -130,7 +161,7 @@ def _current_period_entries(facts: dict, tag_map: pd.DataFrame) -> pd.DataFrame:
                     })
     entries = pd.DataFrame(records)
     if entries.empty:
-        return entries
+        return entries, entries
     entries["qtrs"] = [_quarters(start, end) for start, end in zip(entries["start"], entries["end"])]
     entries["value_filed"] = entries["filed"]   # when the value itself was filed (differs for comparatives)
 
@@ -153,7 +184,10 @@ def _current_period_entries(facts: dict, tag_map: pd.DataFrame) -> pd.DataFrame:
     current, comparatives = entries[is_current], entries[~is_current]
     # One filing per fiscal period: an amended or re-filed report replaces the earlier one.
     latest_accn = current.sort_values("filed", kind="stable").groupby(["fy", "fp"])["accn"].last()
-    current = current[current["accn"].isin(set(latest_accn))]
+    current = _with_misdated_years(current[current["accn"].isin(set(latest_accn))])
+    before = (pd.to_datetime(period_end) - pd.to_datetime(entries["end"])).dt.days
+    year_earlier = entries[before.between(*_YEAR_EARLIER_DAYS) & entries["accn"].isin(set(latest_accn)) & (entries["fp"] != "FY")
+                           & entries["stmt"].isin(["IS", "CF"]) & (entries["qtrs"] == entries["fp"].map(_year_to_date))]
 
     # Values a filing lacks, from later filings' comparatives for the same period (earliest first).
     filings = current.drop_duplicates("accn")[["accn", "form", "filed", "fy", "fp", "end"]]
@@ -161,7 +195,20 @@ def _current_period_entries(facts: dict, tag_map: pd.DataFrame) -> pd.DataFrame:
     fills = fills[fills["value_filed"] > fills["filed"]].sort_values("value_filed", kind="stable")
     entries = pd.concat([current, fills], ignore_index=True)
     entries = entries[[_kept(stmt, fp, qtrs) for stmt, fp, qtrs in zip(entries["stmt"], entries["fp"], entries["qtrs"])]]
-    return entries.drop_duplicates(["accn", "stmt", "tag", "qtrs"])
+    key = ["accn", "stmt", "tag", "qtrs"]
+    return entries.drop_duplicates(key), year_earlier.drop_duplicates(key)
+
+
+def _with_misdated_years(current: pd.DataFrame) -> pd.DataFrame:
+    """A 10-K's income statement amounts dated as one quarter that are the year's (L3Harris's sales for 2025): the filing
+    gives none for the year, and the amount is larger than the nine months before."""
+    income = current[(current["stmt"] == "IS") & (current["uom"] == "USD")]
+    nine_months = income[(income["fp"] == "Q3") & (income["qtrs"] == "3")].drop_duplicates(["fy", "tag"]).set_index(["fy", "tag"])["val"]
+    years = income[(income["fp"] == "FY")]
+    given = set(zip(*(years.loc[years["qtrs"] == "4", column] for column in ("accn", "tag"))))
+    misdated = [row.Index for row in years[years["qtrs"] == "1"].itertuples()
+                if (row.accn, row.tag) not in given and 0 < nine_months.get((row.fy, row.tag), float("inf")) < row.val]
+    return current.assign(qtrs=current["qtrs"].where(~current.index.isin(misdated), "4"))
 
 
 def _fiscal_years(filings: pd.DataFrame) -> dict[str, str]:
@@ -289,11 +336,65 @@ def _segment_debt(entries: pd.DataFrame, tag_map: pd.DataFrame,
     return _segment_sums(entries, tag_map, "BS", debt_tags, read)
 
 
+def _sales_tags(tag_map: pd.DataFrame) -> list[str]:
+    return list(tag_map.loc[(tag_map["stmt"] == "IS") & tag_map["name"].isin(figures.SALES), "tag"])
+
+
+def _without_zero_sales(entries: pd.DataFrame, tag_map: pd.DataFrame) -> pd.DataFrame:
+    """`entries` without the sales of $0 under one tag for a period that has some under another (Cooper-Standard's
+    "Revenues", in a note)."""
+    if entries.empty:
+        return entries
+    sales = entries[(entries["stmt"] == "IS") & entries["tag"].isin(_sales_tags(tag_map))]
+    some = sales.groupby(["accn", "qtrs"])["val"].transform("max") > 0
+    return entries.drop(index=sales.index[some & (sales["val"] == 0)])
+
+
+def _without_side_sales(entries: pd.DataFrame, year_earlier: pd.DataFrame, tag_map: pd.DataFrame,
+                        filing_file: Callable[[str, str], str | None]) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """`entries` and `year_earlier` without the sales a filing states only in its notes. When it gives different amounts under several sales
+    tags, those on its income statement count: EnerSys's "Revenues" is one product line, Hasbro's the total before sales
+    between its segments are taken out. A filing whose statement cannot be read, or has none of the tags, keeps all.
+    Only what the filing itself states is judged, not what later filings filled in.
+    Choice: between two filings whose statements use the same tags, those of the filings in between are taken to be the
+    same and not read: a company may have dozens of such filings, and seldom changes its tags."""
+    if entries.empty:
+        return entries, year_earlier
+    own = entries[(entries["stmt"] == "IS") & entries["tag"].isin(_sales_tags(tag_map)) & (entries["value_filed"] == entries["filed"])]
+    amounts = own.groupby(["accn", "qtrs"])["val"].agg(["min", "max"])
+    unclear = set(amounts[amounts["max"] - amounts["min"] > _SAME_SALES * amounts["max"].abs()].reset_index()["accn"])
+    accessions = list(own[own["accn"].isin(unclear)].sort_values("end", kind="stable")["accn"].drop_duplicates())
+    concepts = _concepts(_sales_tags(tag_map))
+    def read(accn: str) -> frozenset[str]:
+        page = _rendered_statement(filing_file, accn, rendered_reports.INCOME_STATEMENT)
+        return frozenset(rendered_reports.undivided(page, concepts)) if page else frozenset()
+    stated: dict[str, frozenset[str]] = {}
+    spans = [(0, len(accessions) - 1)] if accessions else []
+    while spans:
+        wanted = [accn for accn in dict.fromkeys(accessions[i] for span in spans for i in span) if accn not in stated]
+        stated.update(zip(wanted, _each_filing(read, wanted)))
+        halves = []
+        for first, last in spans:
+            if stated[accessions[first]] == stated[accessions[last]]:
+                stated.update(dict.fromkeys(accessions[first:last + 1], stated[accessions[first]]))
+            elif last - first > 1:
+                middle = (first + last) // 2
+                halves += [(first, middle), (middle, last)]
+        spans = halves
+    on_statement = pd.Series([f"us-gaap_{tag}" in stated.get(accn, ()) for accn, tag in zip(own["accn"], own["tag"])],
+                             index=own.index, dtype=bool)
+    found = on_statement.groupby(own["accn"]).transform("any")
+    side = own[found & ~on_statement]
+    left_out = set(zip(side["accn"], side["tag"]))
+    earlier = [(accn, tag) in left_out for accn, tag in zip(year_earlier["accn"], year_earlier["tag"])]
+    return entries.drop(index=side.index), year_earlier.drop(index=year_earlier.index[earlier])
+
+
 def _segment_sales(entries: pd.DataFrame, tag_map: pd.DataFrame,
                    filing_file: Callable[[str, str], str | None]) -> pd.DataFrame:
     """Sales that filings state only per product or segment (Meritage since 2018: homebuilding and financial services,
     no total), for the year to date and, in a 10-Q, the quarter. Choice: only when a single tag is split and no revenue
-    line covers the whole company (`states_sales_by_part_only`); otherwise the parts are not all of its sales. A filing
+    line covers the whole company, or none much larger (`states_sales_by_part_only`); otherwise the parts are not all of its sales. A filing
     that states a total for homebuilding alone (Meritage's 10-Q for June 2022) keeps it, 0.4% short."""
     def read(accn: str, fp: str, end: str) -> dict[tuple[str, str], float]:
         page = _rendered_statement(filing_file, accn, rendered_reports.INCOME_STATEMENT)
@@ -304,7 +405,7 @@ def _segment_sales(entries: pd.DataFrame, tag_map: pd.DataFrame,
             totals = rendered_reports.segment_totals(page, _concepts(sales_tags), end, months=3 * int(qtrs))
             found.update({(concept, qtrs): value for concept, value in totals.items()})
         return found
-    sales_tags = list(tag_map.loc[(tag_map["stmt"] == "IS") & tag_map["name"].isin(figures.SALES), "tag"])
+    sales_tags = _sales_tags(tag_map)
     return _segment_sums(entries, tag_map, "IS", sales_tags, read)
 
 
@@ -366,7 +467,7 @@ def _rendered_statement(filing_file: Callable[[str, str], str | None], accn: str
         return page
     summary = filing_file(accn, rendered_reports.FILING_SUMMARY)
     name = rendered_reports.statement_file(summary, statement) if summary else None
-    return filing_file(accn, name) if name and name != statement.usual_file else None
+    return (page if name == statement.usual_file else filing_file(accn, name)) if name else None
 
 
 def _class_shares(classes: dict[str, tuple[share_classes.ShareClass, ...]],

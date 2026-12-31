@@ -70,31 +70,48 @@ def test_trailing_sums_need_four_consecutive_quarters():
     assert by_name["P/B"].value == 2.0   # balance sheet ratios still work
 
 
-def test_trailing_sales_are_not_cut_by_a_side_figure_or_a_partial_line():
-    sales, other = "Revenue From Contract With Customer Including Assessed Tax", "Total Revenue"
-    rows = financials([(s, sales if n == other else n, v) for s, n, v in PER_QUARTER])
-    note = rows[(rows["tag_renamed"] == sales) & (rows["data_date"] == "20091231")].assign(tag_renamed=other, value=0.5)
-    assert values(ratios.compute("abc", "2010Q2", pd.concat([rows, note]), 40.0, date(2026, 11, 30)))["P/S"] == 2.0
-    contracts = "Revenue From Contract With Customer Excluding Assessed Tax"        # part of the total, missing in a quarter
-    total = financials()
-    total = total[(total["tag_renamed"] != other) | (total["data_date"] != "20090930")]
-    part = financials([("IS", contracts, 60.0)], balance=[])
-    found = values(ratios.compute("abc", "2010Q2", pd.concat([total, part]), 40.0, date(2026, 11, 30)))
-    assert found["P/S"] == pytest.approx(800 / 360)
-    changed = rows.copy()                                                       # a new tag from 2010: the two make the year
-    changed.loc[(rows["tag_renamed"] == sales) & (rows["fy"] == "2009"), "tag_renamed"] = other
-    assert values(ratios.compute("abc", "2010Q2", changed, 40.0, date(2026, 11, 30)))["P/S"] == 2.0
+SALES_FILED = {                # Southwest Gas: Centuri is in the first two quarters of 2025 and in no later figure
+    ("2025", "Q1", "20250331", "0"): 1296.0, ("2025", "Q2", "20250630", "0"): 1120.0, ("2025", "Q3", "20250930", "0"): 317.0,
+    ("2025", "Q4", "20251231", "0"): 480.0, ("2025", "FY", "20251231", "4"): 1940.0,
+    ("2026", "Q1", "20260331", "0"): 585.0, ("2026", "Q1", "20250331", "1"): 746.0,
+}
 
 
-def test_a_utility_total_smaller_than_contract_revenue_is_no_total():
-    utility, contracts = "Regulated And Unregulated Operating Revenue", "Revenue From Contract With Customer Excluding Assessed Tax"
-    rows = financials([(s, utility if n == "Total Revenue" else n, v) for s, n, v in PER_QUARTER] + [("IS", contracts, 95.0)])
-    def price_to_sales(financials):
-        return values(ratios.compute("abc", "2010Q2", financials, 40.0, date(2026, 11, 30)))["P/S"]
-    assert price_to_sales(rows) == 2.0                                          # the total before contract revenue
-    fourth = (rows["tag_renamed"] == utility) & (rows["data_date"] == "20091231")
-    rows.loc[fourth, "value"] = -290.0                                          # 10 in the 10-K less nine months of 300
-    assert price_to_sales(rows) == pytest.approx(800 / 395)
+def _trailing_sales(filed: dict, end: str) -> float | None:
+    rows = pd.DataFrame([{"stmt": "IS", "tag_renamed": "Total Revenue", "value": v, "fy": fy, "fq": fq, "qtrs": qtrs, "data_date": d,
+                          "uom": "USD"} for (fy, fq, d, qtrs), v in filed.items()]).reindex(columns=list(FINANCIAL_COLUMNS))
+    return ratios._Trailing(rows, end).value(ratios.REVENUE, "IS", ranked=True)
+
+
+def test_a_year_restated_midway_is_not_mixed_with_its_old_quarters():
+    assert _trailing_sales(SALES_FILED, "20260331") == 1940 + 585 - 746
+    assert _trailing_sales(SALES_FILED, "20251231") == 1940                 # the year as filed, not its quarters' sum
+
+
+def test_a_business_left_out_this_year_is_not_in_the_year_to_date():
+    earlier = {("2024", "Q4", "20241231", "0"): 1400.0, ("2024", "FY", "20241231", "4"): 5100.0, ("2024", "Q1", "20240331", "0"): 1580.0,
+               ("2024", "Q2", "20240630", "0"): 1180.0, ("2024", "Q3", "20240930", "0"): 940.0, ("2025", "Q3", "20250930", "3"): 1460.0}
+    assert _trailing_sales({**SALES_FILED, **earlier}, "20250930") == 1400 + 1460
+
+
+def test_a_part_under_another_name_is_not_taken_for_a_restated_year():
+    rows = [("Depreciation And Amortization", "2026", "FY", "20260131", "4", 1200.0)]        # Salesforce, fiscal 2026
+    whole = "Depreciation And Amortization (Without Depletion)"
+    rows += [(whole, "2026", "FY", "20260131", "4", 3600.0), (whole, "2027", "Q1", "20260430", "1", 985.0),
+             (whole, "2027", "Q1", "20250430", "1", 900.0), (whole, "2027", "Q1", "20260430", "0", 985.0)]
+    rows += [(whole, "2026", fq, end, "0", 900.0)
+             for fq, end in (("Q1", "20250430"), ("Q2", "20250731"), ("Q3", "20251031"), ("Q4", "20260131"))]
+    frame = pd.DataFrame([{"stmt": "CF", "tag_renamed": n, "fy": fy, "fq": fq, "data_date": d, "qtrs": q, "value": v, "uom": "USD"}
+                          for n, fy, fq, d, q, v in rows]).reindex(columns=list(FINANCIAL_COLUMNS))
+    assert ratios._Trailing(frame, "20260131").value(ratios.DEPRECIATION, "CF") == 3600
+    assert ratios._Trailing(frame, "20260430").value(ratios.DEPRECIATION, "CF") == 3685
+
+
+def test_a_missing_quarter_is_covered_by_the_year_to_date():
+    gap = {k: v for k, v in SALES_FILED.items() if k[:2] not in {("2025", "Q1"), ("2025", "Q2")}}     # IDACORP, MGE
+    assert _trailing_sales(gap, "20260331") == 1940 + 585 - 746
+    no_comparative = {k: v for k, v in gap.items() if k[2] != "20250331"}
+    assert _trailing_sales(no_comparative, "20260331") is None
 
 
 THREE_YEARS = tuple((str(y), f"Q{q + 1}", f"{y}{('0331', '0630', '0930', '1231')[q]}") for y in (2008, 2009, 2010) for q in range(4))

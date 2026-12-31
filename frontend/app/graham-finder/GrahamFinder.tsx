@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import Badge from "@/app/components/Badge";
-import { dollars, longDate, number } from "@/lib/format";
+import { dollars, number } from "@/lib/format";
 import { securityHref } from "@/lib/tools";
 import type { FinderReport, FinderStatus, GrahamMatch } from "@/lib/types";
 import { useGrahamFinder } from "@/lib/useGrahamFinder";
@@ -39,8 +39,14 @@ function Search({ status: { running, checked, total, found, error, report }, sta
         <p role="status">
           {total === null
             ? "Searching: ruling out companies by the figures SEC publishes for all of them…"
-            : `Searching: ${number(checked, 0)} of ${number(total, 0)} companies rated, ${number(found, 0)} found.`}
+            : "Searching: rating the companies that are left."}
         </p>
+        {/* outside the status, which a screen reader reads out at every change */}
+        {total !== null && (
+          <p>
+            {number(checked, 0)} of {number(total, 0)} companies rated, {number(found, 0)} found.
+          </p>
+        )}
         <progress aria-label="Companies rated" value={total === null ? undefined : checked} max={total ?? undefined} />
         <p className="hint">
           About 40 minutes. You can leave this page; the search stops only when Draupnir does.
@@ -71,9 +77,10 @@ function Results({ report }: { report: FinderReport }) {
     <section aria-label="Results">
       <h2>{number(report.matches.length, 0)} companies found</h2>
       <p className="hint">
-        On {longDate(report.finished.slice(0, 10))}, at that day&apos;s prices. Of {number(report.listed, 0)} listed companies
-        and funds, {number(report.rated, 0)} were rated in full, and {number(report.unrated, 0)} could not be, mostly foreign
-        companies that file no 10-K. The rest were ruled out first, by the figures SEC publishes: a loss in the last five years,
+        On {new Date(report.finished).toLocaleDateString("en-US", { dateStyle: "long" })}, at that day&apos;s prices. Of {number(report.listed, 0)} listed companies
+        and funds, {number(report.rated, 0)} were rated in full, and {number(report.without_10k, 0)} could not be, as they file
+        no 10-K, mostly foreign companies.{" "}
+        {report.failed > 0 && `For ${number(report.failed, 0)} more, SEC or Yahoo Finance gave no usable answer. `}The rest were ruled out first, by the figures SEC publishes: a loss in the last five years,
         too few current assets, or none on the balance sheet (banks, insurers, funds), without which there is no grade.
       </p>
       <div className="finder-filters">

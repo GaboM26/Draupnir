@@ -7,7 +7,7 @@ const PATH = "graham/finder";
 const PAUSE_MS = 5_000;
 
 /** The Graham finder's status, asked again every few seconds while a search runs. The last answer stays while the next
- * is on its way. After an error it is not asked again until `retry` or `start`. */
+ * is on its way, and beside an error. */
 export function useGrahamFinder() {
   const [status, setStatus] = useState<FinderStatus | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -35,7 +35,7 @@ export function useGrahamFinder() {
 
   const retry = useCallback(() => setAsks((n) => n + 1), []);
   useEffect(() => {
-    if (!status?.running || error) return;
+    if (!status?.running) return;
     const timer = setTimeout(retry, PAUSE_MS);
     return () => clearTimeout(timer);
   }, [status, error, retry]);

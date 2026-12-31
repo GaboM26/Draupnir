@@ -127,6 +127,8 @@ def test_a_frame_gives_each_companys_figure_and_is_empty_when_sec_has_none(monke
     assert client.frame("NetIncomeLoss", "CY2025") == {320193: 5.0}
     assert urls == ["https://data.sec.gov/api/xbrl/frames/us-gaap/NetIncomeLoss/USD/CY2025.json"]
     assert client.frame("NetIncomeLoss", "CY2027") == {}
+    client.frame("EarningsPerShareDiluted", "CY2025", unit="USD-per-shares")
+    assert urls[-1].endswith("/EarningsPerShareDiluted/USD-per-shares/CY2025.json")
 
 
 def test_background_requests_let_the_others_go_first(monkeypatch):

@@ -299,7 +299,8 @@ export interface FinderReport {
   finished: string;
   listed: number;
   rated: number;
-  unrated: number;
+  without_10k: number;
+  failed: number; // SEC or Yahoo Finance gave no answer
   matches: GrahamMatch[];
 }
 

@@ -3,10 +3,12 @@ from datetime import date
 import pytest
 import requests
 
+from draupnir import cli
 from draupnir.cli import _classify, build_parser, load_fund
 from draupnir.clients.sec import FundId
 from draupnir.models.errors import AnalysisError
 from draupnir.models.fund import NportFiling
+from draupnir.models.graham import ListingHistory
 
 
 def test_command_required():
@@ -175,3 +177,40 @@ def test_classify_turns_sec_failures_into_analysis_errors():
     for failure in (requests.ConnectionError("down"), ValueError("not JSON")):
         with pytest.raises(AnalysisError, match="SEC did not answer"):
             _classify(Sec(failure))("aapl")
+
+
+def test_the_graham_finder_rates_with_yahoos_dividends_and_lets_pages_go_first(monkeypatch):
+    from draupnir.clients import yahoo
+    from tests.services.test_graham import _company
+
+    class Sec:
+        exchange_listed = frame = None
+
+        def __init__(self, behind=None):
+            self.behind = behind
+
+        def in_background(self):
+            return self.behind
+    clients = []
+
+    def load(ticker, sec):
+        clients.append(sec)
+        return {"name": "ABC CORP", "sic": 3571, "sector": "Industrials"}, _company(range(2001, 2011))
+    monkeypatch.setattr(cli, "load_company", load)
+    monkeypatch.setattr(yahoo, "latest_price", lambda ticker: (20.0, date(2026, 12, 31)))
+    monkeypatch.setattr(yahoo, "listing_history", lambda ticker: ListingHistory(date(1980, 1, 2), dict.fromkeys(range(1981, 2012), 1.0)))
+    behind = Sec()
+    rating, sector = cli._graham_finder(Sec(behind))._rate("abc")
+    assert clients == [behind] and sector == "Industrials"
+    assert rating.grade == "Defensive"      # twenty years of dividends, of which SEC's figures have ten
+
+
+def test_a_company_without_a_trading_record_counts_as_failed(monkeypatch):
+    from draupnir.clients import yahoo
+
+    def none(ticker):
+        raise AnalysisError("Yahoo Finance has no trading history for ABC.")
+    monkeypatch.setattr(cli, "load_company", lambda ticker, sec: ({"name": "ABC", "sic": 1}, None))
+    monkeypatch.setattr(yahoo, "listing_history", none)
+    with pytest.raises(AnalysisError, match="no trading history"):
+        cli.graham_rating("abc", None)

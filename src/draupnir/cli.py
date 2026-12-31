@@ -180,9 +180,6 @@ def _web_app(services: _Services):
     from draupnir.clients import yahoo
 
     sec = services.sec
-    behind = sec.in_background()
-    finder = graham_finder.GrahamFinder(behind.exchange_listed, behind.frame,
-                                        lambda ticker: graham_rating(ticker, behind), GRAHAM_FINDER_FILE)
 
     def find(text: str):
         return search.find(text, sec.tickers(), lambda ticker: sec.listed_fund(ticker) is not None, yahoo.search)
@@ -200,7 +197,13 @@ def _web_app(services: _Services):
                                                        fund_profile=yahoo.fund_profile),
                       fund_risk=functools.partial(portfolio.fund_backtest, closes=yahoo.adjusted_closes),
                       correlation=functools.partial(market.correlation, closes=yahoo.adjusted_closes),
-                      graham_finder=finder)
+                      graham_finder=_graham_finder(sec))
+
+
+def _graham_finder(sec: SecClient) -> graham_finder.GrahamFinder:
+    behind = sec.in_background()
+    return graham_finder.GrahamFinder(behind.exchange_listed, behind.frame, lambda ticker: graham_rating(ticker, behind),
+                                      GRAHAM_FINDER_FILE)
 
 
 def _classify(sec: SecClient) -> portfolio.Classify:

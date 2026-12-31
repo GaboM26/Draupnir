@@ -535,7 +535,7 @@ def test_graham_finder_starts_a_search_and_gives_its_results(client):
             self.started = True
 
         def status(self):
-            report = FinderReport(datetime(2026, 12, 31, tzinfo=UTC), 6000, 800, 55, (match,))
+            report = FinderReport(datetime(2026, 12, 31, tzinfo=UTC), 6000, 800, 50, 5, (match,))
             return FinderStatus(self.started, 0, None, 0, "", report)
 
     assert client.get("/api/graham/finder").status_code == 404          # none on this server
@@ -543,5 +543,7 @@ def test_graham_finder_starts_a_search_and_gives_its_results(client):
     page = client.get("/api/graham/finder").get_json()
     assert page["running"] is False and page["report"]["finished"] == "2026-12-31T00:00:00+00:00"
     assert page["report"]["matches"][0]["discount"] == 0.25
-    started = client.post("/api/graham/finder")
+    assert client.post("/api/graham/finder", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert client.get("/api/graham/finder").get_json()["running"] is False
+    started = client.post("/api/graham/finder", headers={"Sec-Fetch-Site": "same-origin"})
     assert started.status_code == 202 and started.get_json()["running"] is True

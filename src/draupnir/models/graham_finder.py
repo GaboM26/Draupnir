@@ -34,7 +34,8 @@ class FinderReport:
     finished: datetime          # UTC
     listed: int                 # companies on the exchanges searched
     rated: int                  # given the full Graham rating
-    unrated: int                # candidates without one: no 10-K figures (foreign filers), or a source did not answer
+    without_10k: int            # candidates that file none with figures (foreign ones), or are funds
+    failed: int                 # candidates not rated because SEC or Yahoo Finance gave no answer, or a wrong one
     matches: tuple[GrahamMatch, ...]    # cheapest first: price criteria met, then by discount
 
 

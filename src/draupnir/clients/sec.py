@@ -28,7 +28,7 @@ NPORT_FORMS = ("NPORT-P", "NPORT-P/A")
 ATOM = "{http://www.w3.org/2005/Atom}"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 COMPANY_FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
-FRAME_URL = "https://data.sec.gov/api/xbrl/frames/us-gaap/{tag}/USD/{period}.json"
+FRAME_URL = "https://data.sec.gov/api/xbrl/frames/us-gaap/{tag}/{unit}/{period}.json"
 FILING_FILE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{accn}/{name}"   # a filing's folder: R pages, FilingSummary.xml
 MIN_INTERVAL_S = 0.11  # SEC allows at most 10 requests/second
 ATTEMPTS = 4
@@ -185,10 +185,10 @@ class SecClient:
                 listed.setdefault(int(row[cik]), row[ticker].lower())
         return listed
 
-    def frame(self, tag: str, period: str) -> dict[int, float]:
-        """CIK -> what each company reported in USD under a us-gaap tag for a period: "CY2025" (a year), "CY2025Q4I" (a
+    def frame(self, tag: str, period: str, unit: str = "USD") -> dict[int, float]:
+        """CIK -> what each company reported in `unit` (USD, or "USD-per-shares") under a us-gaap tag for a period: "CY2025" (a year), "CY2025Q4I" (a
         quarter's end). Empty when SEC has no such frame, as for a period that has just begun."""
-        response = self._get(FRAME_URL.format(tag=tag, period=period))
+        response = self._get(FRAME_URL.format(tag=tag, period=period, unit=unit))
         if response.status_code == 404:
             return {}
         response.raise_for_status()

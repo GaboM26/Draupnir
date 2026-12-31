@@ -8,7 +8,7 @@ const match = (ticker: string, grade: string, price_passes: boolean | null, disc
   price_date: "2026-12-31", value_name: "Graham Number", value: 20, price_passes, discount,
 });
 const report = {
-  finished: "2026-12-31T20:00:00+00:00", listed: 5992, rated: 800, unrated: 55,
+  finished: "2026-12-31T20:00:00+00:00", listed: 5992, rated: 800, without_10k: 50, failed: 5,
   matches: [match("cheap", "Defensive", true, 0.25), match("dear", "Defensive", false, -0.4), match("ent", "Enterprising", false, null)],
 };
 const status = (changes: object) => ({ running: false, checked: 0, total: null, found: 0, error: "", report: null, ...changes });
@@ -25,6 +25,7 @@ describe("GrahamFinder", () => {
     expect(tickers()).toEqual(["CHEAP", "DEAR", "ENT"]);
     expect(screen.getByRole("link", { name: "DEAR" }).getAttribute("href")).toBe("/stock/dear/graham");
     expect(screen.getByRole("link", { name: "ENT" }).getAttribute("href")).toBe("/stock/ent/graham?investor=enterprising");
+    expect(screen.getByText("For 5 more, SEC or Yahoo Finance gave no usable answer.", { exact: false })).toBeTruthy();
     expect(screen.getByText("25% below")).toBeTruthy();
     expect(screen.getByText("40% above")).toBeTruthy();
     fireEvent.click(screen.getByRole("checkbox"));
@@ -48,7 +49,8 @@ describe("GrahamFinder", () => {
     expect(screen.getByRole("status").textContent).toContain("ruling out");
     pages["graham/finder"] = status({ running: true, checked: 1200, total: 1500, found: 40 });
     await wait(5_000);
-    expect(screen.getByRole("status").textContent).toBe("Searching: 1,200 of 1,500 companies rated, 40 found.");
+    expect(screen.getByText("1,200 of 1,500 companies rated, 40 found.")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).not.toContain("1,200"); // not read out at every step
     pages["graham/finder"] = status({ report });
     await wait(5_000);
     expect(screen.getByRole("button", { name: "Search again" })).toBeTruthy();
@@ -64,7 +66,7 @@ describe("GrahamFinder", () => {
     expect(tickers()).toHaveLength(3);
   });
 
-  it("keeps the progress when the server cannot be reached, and asks again by hand", async () => {
+  it("keeps the progress when the server cannot be reached, and goes on asking", async () => {
     vi.useFakeTimers();
     const pages: Record<string, unknown> = { "graham/finder": status({ running: true, checked: 10, total: 900 }) };
     answers(pages);
@@ -73,10 +75,11 @@ describe("GrahamFinder", () => {
     pages["graham/finder"] = [502, null];
     await wait(5_000);
     expect(screen.getByRole("alert").textContent).toContain("502");
-    expect(screen.getByRole("status").textContent).toContain("10 of 900");
+    expect(screen.getByText("10 of 900", { exact: false })).toBeTruthy();
+    await wait(5_000);
+    expect(screen.getByRole("alert")).toBeTruthy();
     pages["graham/finder"] = status({ report });
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await wait(0);
+    await wait(5_000);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(tickers()).toHaveLength(3);
   });

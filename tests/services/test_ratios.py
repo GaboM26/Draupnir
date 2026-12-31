@@ -94,6 +94,28 @@ def test_a_business_left_out_this_year_is_not_in_the_year_to_date():
     assert _trailing_sales({**SALES_FILED, **earlier}, "20250930") == 1400 + 1460
 
 
+def test_quarters_within_five_percent_of_the_year_add_up_and_per_share_lines_are_only_summed():
+    ends = ("20250331", "20250630", "20250930", "20251231")
+    def trailing(quarter: float, unit: str) -> float | None:
+        rows = [("0", f"Q{i + 1}", end, quarter) for i, end in enumerate(ends)] + [("4", "FY", ends[-1], 100.0)]
+        frame = pd.DataFrame([{"stmt": "IS", "tag_renamed": "Line", "fy": "2025", "fq": fq, "data_date": d, "qtrs": q, "value": v,
+                               "uom": unit} for q, fq, d, v in rows]).reindex(columns=list(FINANCIAL_COLUMNS))
+        return ratios._Trailing(frame, ends[-1]).value(("Line",), "IS")
+    assert trailing(24.0, "USD") == 96.0
+    assert trailing(23.0, "USD") == 100.0
+    assert trailing(23.0, "USD/shares") == 92.0
+
+
+def test_the_year_and_the_months_come_from_one_line_when_one_gives_both():
+    # Xylem 2013: a stray "Revenues" for the half year beside its net sales
+    rows = [("Net Sales", "2012", "FY", "20121231", "4", 3791.0), ("Net Sales", "2013", "Q2", "20130630", "2", 1839.0),
+            ("Net Sales", "2013", "Q2", "20120630", "2", 1891.0), ("Net Sales", "2013", "Q2", "20130630", "0", 960.0),
+            ("Total Revenue", "2012", "FY", "20121231", "4", 2.0), ("Total Revenue", "2013", "Q2", "20130630", "2", 1.0)]
+    frame = pd.DataFrame([{"stmt": "IS", "tag_renamed": n, "fy": fy, "fq": fq, "data_date": d, "qtrs": q, "value": v, "uom": "USD"}
+                          for n, fy, fq, d, q, v in rows]).reindex(columns=list(FINANCIAL_COLUMNS))
+    assert ratios._Trailing(frame, "20130630").value(ratios.REVENUE, "IS", ranked=True) == 3791 + 1839 - 1891
+
+
 def test_a_part_under_another_name_is_not_taken_for_a_restated_year():
     rows = [("Depreciation And Amortization", "2026", "FY", "20260131", "4", 1200.0)]        # Salesforce, fiscal 2026
     whole = "Depreciation And Amortization (Without Depletion)"

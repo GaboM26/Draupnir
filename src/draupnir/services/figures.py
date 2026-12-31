@@ -12,10 +12,10 @@ from draupnir.utils.helpers import parse_data_date
 # By display name (data/tag_map.csv, else the SEC tag split into words). For each year the first
 # name in a list that has a value is used.
 
-# A bank's revenue is net of its interest expense. A utility's total comes before its contract revenue, which leaves out
+# A bank's or broker's revenue is net of its interest expense, also when it states the total before it. A utility's total comes before its contract revenue, which leaves out
 # other revenue; revenue including the taxes collected from customers (excise) counts only when it is the one stated, and
 # so does regulated revenue, all there is at some utilities (Southwest Gas).
-SALES = ("Total Revenue", "Revenues Net Of Interest Expense", "Net Sales", "Regulated And Unregulated Operating Revenue",
+SALES = ("Revenues Net Of Interest Expense", "Total Revenue", "Net Sales", "Regulated And Unregulated Operating Revenue",
          "Revenue From Contract With Customer Excluding Assessed Tax",
          "Sales Revenue Goods Net", "Sales Revenue Services Net",
          "Real Estate Revenue", "Homebuilding Revenue",

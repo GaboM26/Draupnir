@@ -13,8 +13,8 @@ export const RELEASES: Release[] = [
     notes: [
       "Some companies report sales for each product or business but no total, so theirs were missing from the Graham comparison and the key ratios. Meritage Homes (MTH) has done so since 2018. The parts are now added up from the income statement, without counting subtotals twice.",
       "Sales were also missing for companies that file them under two tags we did not read, such as TJX, Kraft Heinz, Duke Energy and NextEra. A few utilities (New Jersey Resources, IDACORP) showed only part of theirs, and now show the total.",
-      "Banks' sales are now their revenue: net interest income plus noninterest income. About 30 banks, such as M&T and Huntington, showed only their service fees, and others, such as JPMorgan and Wells Fargo, had no sales in the key ratios.",
-      "When a filing gives several figures for sales, the one on its income statement counts. EnerSys showed one product line as all its sales, and Hasbro sales between its own divisions.",
+      "Banks' sales are now their revenue: net interest income plus noninterest income. About 30 banks, such as M&T and Huntington, showed only their service fees, and others, such as JPMorgan and Wells Fargo, had no sales in the key ratios. A few banks and brokers that count revenue before interest expense, such as Raymond James, are now on the same basis as the rest.",
+      "When a filing gives several figures for sales, the one on its income statement counts. EnerSys showed one product line as all its sales, and Hasbro sales between its own divisions. Some past years of Procter & Gamble, General Mills and others also showed a part, and now show the total.",
       "Sales and earnings of the last four quarters no longer mix figures from before and after a company splits off a business, and are no longer missing when one quarter is (IDACORP, MGE Energy).",
     ],
   },

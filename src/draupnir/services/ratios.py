@@ -524,8 +524,11 @@ class _Trailing:
             return summed               # not the year before the period: three quarters at most separate them
         its_quarters = self._four_quarters(quarters, last_year)
         if summed is None or not (its_quarters is None or self._adds_up(its_quarters, lines, statement, last_year)):
-            for name in names:              # one name for both: Brown-Forman's sales are net of excise under one, gross under another
-                year = self._year(names if ranked else (name,), statement, last_year)
+            # One name for both: Brown-Forman's sales are net of excise under one, gross under another. A company's sales
+            # may still be under another name in its 10-K than in its 10-Qs.
+            same = [((name,), name) for name in names]
+            for of_year, name in same + [(names, name) for name in names if ranked]:
+                year = self._year(of_year, statement, last_year)
                 to_date = self._first(self._to_date, (name,), statement)
                 if year is not None and len(to_date) == 2 and to_date.index[-1] == self._end:
                     return float(year + to_date.iloc[1] - to_date.iloc[0])

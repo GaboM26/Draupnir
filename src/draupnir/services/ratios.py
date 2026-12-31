@@ -100,6 +100,7 @@ SHARES = figures.SHARES                                                         
 
 TTM_QUARTERS = 4
 MAX_YEAR_SPAN_DAYS = 300   # first to last end date of four consecutive quarters is ~273 days
+RESTATED = 0.05            # relative: a period further than this from its quarters' sum was restated during it
 AVERAGE_YEARS = 3
 
 
@@ -263,7 +264,7 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
     single_quarter = financials[(financials["qtrs"] == "0") & financials["value"].notna()]
     end = period_end(single_quarter, year, quarter)
     balance = _BalanceSheet(financials, end)
-    flows = _Trailing(single_quarter, end)
+    flows = _Trailing(financials, end)
     notes = []
     warrants = (graham.warrant_adjustment(ticker, financials, price, warrant_price)
                 if standard == GRAHAM and warrant_price is not None and price is not None else None)
@@ -278,7 +279,7 @@ def compute(ticker: str, fiscal_period: str, financials: pd.DataFrame, price: fl
     intangibles = (balance.value(GOODWILL) or 0.0) + (balance.value(INTANGIBLES) or 0.0)
     tangible_equity = None if equity is None else equity - intangibles
 
-    revenue = flows.value(REVENUE, "IS")
+    revenue = flows.value(REVENUE, "IS", ranked=True)
     operating_income = flows.value(OPERATING_INCOME, "IS")
     net_income = flows.value(NET_INCOME, "IS")
     eps = flows.value(EPS, "IS")
@@ -483,24 +484,91 @@ class _BalanceSheet:
 
 
 class _Trailing:
-    """Income and cash flow lines summed over the four quarters ending on the period end."""
+    """Income and cash flow lines over the year ending on the period end."""
 
-    def __init__(self, single_quarter: pd.DataFrame, end: str):
-        self._rows = single_quarter[single_quarter["data_date"] <= end]
+    def __init__(self, financials: pd.DataFrame, end: str):
+        rows = financials[financials["stmt"].isin(["IS", "CF"]) & financials["value"].notna() & (financials["data_date"] <= end)]
+        self._quarters = rows[rows["qtrs"] == "0"]
+        self._years = rows[(rows["fq"] == "FY") & (rows["qtrs"] == "4")]
+        filing = self._quarters[self._quarters["data_date"] == end]     # not the next year's, which also gives `end`
+        # The period's 10-Q gives the year to date, and the same months a year earlier (services/ingest.py).
+        # The income statement's first quarter is stored as a single quarter only.
+        self._to_date = rows[(rows["fq"] != "FY") & ((rows["qtrs"] == rows["fq"].str[-1]) | ((rows["fq"] == "Q1") & (rows["qtrs"] == "0")))
+                             & pd.MultiIndex.from_frame(rows[["fy", "fq"]]).isin(set(zip(filing["fy"], filing["fq"])))]
         self._end = end
 
-    def value(self, names: tuple[str, ...], statement: str) -> float | None:
-        """TTM sum; per quarter the first of `names` reported counts. None unless the four
-        quarters are consecutive and end on the period end."""
-        rows = self._rows[(self._rows["stmt"] == statement) & self._rows["tag_renamed"].isin(names)]
+    def value(self, names: tuple[str, ...], statement: str, ranked: bool = False) -> float | None:
+        """The sum of the last four quarters, in each the first of `names` reported; or, where they are not all on one
+        basis, what the filings state for longer periods. Quarters are when a business is left out of the figures from
+        the middle of a year on (Southwest Gas's Centuri, from the third quarter of 2025). Per-share lines are only summed.
+
+        - At a fiscal year's end whose quarters do not add up to the year: the year as filed.
+        - A quarter is missing, or the last fiscal year's do not add up to it: last year + this year to date - the same
+          months of last year.
+        - This year's do not add up to the year to date: that, and last year's quarters after the same months. Those are
+          still on the old basis; no filing restates them before the year's end.
+
+        `ranked`: a name states the whole when no earlier one is reported (sales). Otherwise an earlier one may be a
+        part (Salesforce's 10-K gives $1.2 billion of depreciation beside $3.6 billion with amortization), so a year adds
+        up when it does under any name, and last year is taken under the name of the months."""
+        quarters = self._first(self._quarters, names, statement)
+        summed = self._four_quarters(quarters, self._end)
+        year_ends = sorted(self._first(self._years, names, statement).index)
+        if self._per_share(names, statement) or not year_ends:
+            return summed
+        lines = [names] if ranked else [(name,) for name in names]
+        if year_ends[-1] == self._end:
+            return summed if self._adds_up(summed, lines, statement, self._end) else self._year(names, statement, self._end)
+        last_year = year_ends[-1]
+        if (parse_data_date(self._end) - parse_data_date(last_year)).days >= MAX_YEAR_SPAN_DAYS:
+            return summed               # not the year before the period: three quarters at most separate them
+        its_quarters = self._four_quarters(quarters, last_year)
+        if summed is None or not (its_quarters is None or self._adds_up(its_quarters, lines, statement, last_year)):
+            # One name for both: Brown-Forman's sales are net of excise under one, gross under another. A company's sales
+            # may still be under another name in its 10-K than in its 10-Qs.
+            same = [((name,), name) for name in names]
+            for of_year, name in same + [(names, name) for name in names if ranked]:
+                year = self._year(of_year, statement, last_year)
+                to_date = self._first(self._to_date, (name,), statement)
+                if year is not None and len(to_date) == 2 and to_date.index[-1] == self._end:
+                    return float(year + to_date.iloc[1] - to_date.iloc[0])
+            return summed
+        this_year = quarters[(quarters.index > last_year) & (quarters.index <= self._end)]
+        to_date = self._first(self._to_date, names, statement).get(self._end)
+        if to_date is None or abs(this_year.sum() - to_date) <= RESTATED * abs(to_date):
+            return summed
+        return float(summed - this_year.sum() + to_date)
+
+    def _year(self, names: tuple[str, ...], statement: str, end: str) -> float | None:
+        value = self._first(self._years, names, statement).get(end)
+        return None if value is None else float(value)
+
+    def _adds_up(self, four_quarters: float | None, lines: list[tuple[str, ...]], statement: str, end: str) -> bool:
+        """Whether a fiscal year's quarters come to the year as filed under any of `lines`."""
+        years = [self._year(line, statement, end) for line in lines]
+        return four_quarters is not None and any(
+            year is not None and abs(four_quarters - year) <= RESTATED * abs(year) for year in years)
+
+    @staticmethod
+    def _first(rows: pd.DataFrame, names: tuple[str, ...], statement: str) -> pd.Series:
+        """Period end -> the value of the first of `names` reported for it, in order of date."""
+        rows = rows[(rows["stmt"] == statement) & rows["tag_renamed"].isin(names)]
         rank = rows["tag_renamed"].map({name: i for i, name in enumerate(names)})
-        by_quarter = rows.assign(rank=rank).sort_values(["data_date", "rank"]).groupby("data_date")["value"].first()
-        last_four = by_quarter.iloc[-TTM_QUARTERS:]
-        if len(last_four) < TTM_QUARTERS or last_four.index[-1] != self._end:
+        return rows.assign(rank=rank).sort_values(["data_date", "rank"], kind="stable").groupby("data_date")["value"].first()
+
+    @staticmethod
+    def _four_quarters(quarters: pd.Series, end: str) -> float | None:
+        """The sum of the four quarters to `end`; None unless they are consecutive and the last ends on it."""
+        last_four = quarters[quarters.index <= end].iloc[-TTM_QUARTERS:]
+        if len(last_four) < TTM_QUARTERS or last_four.index[-1] != end:
             return None
         if (parse_data_date(last_four.index[-1]) - parse_data_date(last_four.index[0])).days > MAX_YEAR_SPAN_DAYS:
             return None
         return float(last_four.sum())
+
+    def _per_share(self, names: tuple[str, ...], statement: str) -> bool:
+        rows = self._quarters[(self._quarters["stmt"] == statement) & self._quarters["tag_renamed"].isin(names)]
+        return bool(rows["uom"].astype(str).str.endswith("/shares").any())
 
 
 def _ratio(name: str, kind: str, formula: str, top: tuple[str, float | None], bottom: tuple[str, float | None],

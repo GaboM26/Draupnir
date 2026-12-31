@@ -74,6 +74,10 @@ IS,WeightedAverageNumberOfSharesOutstandingBasic,Weighted Average Shares (Basic)
 IS,WeightedAverageNumberOfDilutedSharesOutstanding,Weighted Average Shares (Diluted),no
 IS,CommonStockDividendsPerShareDeclared,Dividends Per Share,no
 IS,RevenueFromContractWithCustomerExcludingAssessedTax,Revenue From Contract With Customer Excluding Assessed Tax,yes
+IS,RevenueFromContractWithCustomerIncludingAssessedTax,Revenue From Contract With Customer Including Assessed Tax,yes
+IS,RegulatedAndUnregulatedOperatingRevenue,Regulated And Unregulated Operating Revenue,yes
+IS,RegulatedOperatingRevenue,Regulated Operating Revenue,yes
+IS,RevenuesNetOfInterestExpense,Revenues Net Of Interest Expense,yes
 IS,SalesRevenueGoodsNet,Sales Revenue Goods Net,yes
 IS,SalesRevenueServicesNet,Sales Revenue Services Net,yes
 IS,CostOfGoodsAndServicesSold,Cost Of Goods And Services Sold,no

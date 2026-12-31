@@ -12,9 +12,15 @@ from draupnir.utils.helpers import parse_data_date
 # By display name (data/tag_map.csv, else the SEC tag split into words). For each year the first
 # name in a list that has a value is used.
 
-SALES = ("Total Revenue", "Net Sales", "Revenue From Contract With Customer Excluding Assessed Tax",
+# A bank's or broker's revenue is net of its interest expense, also when it states the total before it. A utility's total
+# comes before its contract revenue, which leaves out other revenue; revenue including the taxes collected from customers
+# (excise) counts only when it is the one stated, and so does regulated revenue, all there is at some utilities (Southwest
+# Gas).
+SALES = ("Revenues Net Of Interest Expense", "Total Revenue", "Net Sales", "Regulated And Unregulated Operating Revenue",
+         "Revenue From Contract With Customer Excluding Assessed Tax",
          "Sales Revenue Goods Net", "Sales Revenue Services Net",
-         "Real Estate Revenue", "Homebuilding Revenue")                                            # IS
+         "Real Estate Revenue", "Homebuilding Revenue",
+         "Revenue From Contract With Customer Including Assessed Tax", "Regulated Operating Revenue")  # IS
 NET_INCOME_COMMON = ("Net Income Loss Available To Common Stockholders Basic",)                    # IS
 PREFERRED_DIVIDENDS = ("Preferred Dividends", "Preferred Dividends Declared",
                        "Preferred Dividends And Other Adjustments")                               # IS

@@ -1,8 +1,9 @@
 from datetime import date
 
 import pandas as pd
+import pytest
 
-from draupnir.services import ingest
+from draupnir.services import figures, ingest
 
 
 def _row(stmt, tag, fq, qtrs, value, fy="2010", cik="1"):
@@ -51,7 +52,7 @@ def test_parse_company_keeps_current_period_values_and_derives_quarters():
             "NetCashProvidedByUsedInOperatingActivities": {"label": "Operating cash", "units": {"USD": [
                 _fact("2025-01-01", "2025-03-31", 10.0, q1, 2025, "Q1"),
                 _fact("2025-01-01", "2025-06-30", 25.0, q2, 2025, "Q2"),
-                _fact("2024-01-01", "2024-06-30", 99.0, q2, 2025, "Q2"),                 # comparative: dropped
+                _fact("2024-01-01", "2024-06-30", 99.0, q2, 2025, "Q2"),                 # comparative: kept apart
                 _fact("2025-01-01", "2025-09-30", 40.0, q3, 2025, "Q3"),
                 _fact("2025-01-01", "2025-12-31", 60.0, k, 2025, "FY", "10-K"),
                 _fact("2025-01-01", "2025-12-31", 60.0, "0001-26-000009", 2025, "FY", "8-K"),  # not 10-K/10-Q
@@ -77,6 +78,9 @@ def test_parse_company_keeps_current_period_values_and_derives_quarters():
     assert (company["form"], company["fy"], company["fp"], company["adsh"], company["period"]) == (
         "10-K", 2025, "FY", k, 20251231)
     ocf = rows[rows["tag_renamed"] == "Cash From Operating Activities"]
+    earlier = ocf[ocf["data_date"] == "20240630"]
+    assert list(zip(earlier["fq"], earlier["qtrs"], earlier["value"])) == [("Q2", "2", 99.0)]
+    ocf = ocf.drop(index=earlier.index)
     assert sorted(zip(ocf["fq"], ocf["qtrs"], ocf["value"])) == [
         ("FY", "4", 60.0), ("Q1", "0", 10.0), ("Q1", "1", 10.0), ("Q2", "0", 15.0), ("Q2", "2", 25.0),
         ("Q3", "0", 15.0), ("Q3", "3", 40.0), ("Q4", "0", 20.0), ("Q4", "4", 60.0)]
@@ -182,7 +186,7 @@ def test_a_year_split_by_a_restart_is_dated_on_its_own_end():
             _fact("2019-07-01", "2019-09-30", 12.0, q, 2019, "Q3", filed="2019-11-07")]}},
         "Assets": {"units": {"USD": [_fact(None, "2019-09-30", 900.0, q, 2019, "Q3", filed="2019-11-07")]}},
     }}}
-    entries = ingest._current_period_entries(facts, ingest.load_tag_map())
+    entries, _ = ingest._current_period_entries(facts, ingest.load_tag_map())
     assert set(entries["end"]) == {"2019-09-30"} and set(entries["val"]) == {12.0, 900.0}
 
 
@@ -275,7 +279,262 @@ def test_debt_stated_only_per_segment_is_summed_from_the_rendered_balance_sheet(
     files["R2.htm"] = BRK_BALANCE_SHEET                                                   # the usual place: one request
     asked.clear()
     ingest.parse_company({"cik": "6"}, facts, ingest.load_tag_map(), "brk.b", filing_file=filing_file)
-    assert asked[0] == "R2.htm" and "FilingSummary.xml" not in asked
+    assert asked[:2] == ["R2.htm", "R4.htm"]                    # then the income statement: this company states no sales
+
+
+def _income_statement_row(tag: str, *values: str) -> str:
+    cells = "".join(f'<td class="nump">{value}<span></span></td>' for value in values)
+    return f'<tr class="re"><td class="pl"><a onclick="Show.showAR( this, \'defref_{tag}\', window );">x</a></td>{cells}</tr>'
+
+
+def _member_row(member: str) -> str:
+    return ('<tr class="rh"><td class="pl"><a onclick="Show.showAR( this, '
+            f'\'defref_srt_ProductOrServiceAxis={member}\', window );">{member}</a></td><td class="text"></td></tr>')
+
+
+_REVENUE = "us-gaap_RevenueFromContractWithCustomerExcludingAssessedTax"
+MTH_INCOME_STATEMENT = (    # Meritage's 10-Q of October 2026: sales only per product, homebuilding being homes + land
+    '<table class="report"><tr><th class="tl" colspan="1" rowspan="2"><strong>UNAUDITED CONSOLIDATED INCOME STATEMENTS - USD ($)'
+    '<br> shares in Thousands, $ in Thousands</strong></th><th class="th" colspan="2">3 Months Ended</th>'
+    '<th class="th" colspan="2">9 Months Ended</th></tr>'
+    '<tr><th class="th">Sep. 30, 2026</th><th class="th">Sep. 30, 2025</th>'
+    '<th class="th">Sep. 30, 2026</th><th class="th">Sep. 30, 2025</th></tr>'
+    + _income_statement_row("us-gaap_SellingAndMarketingExpense", "$ (82,441)", "$ (99,722)", "$ (253,718)", "$ (303,272)")
+    + _member_row("us-gaap_RealEstateMember")
+    + _income_statement_row(_REVENUE, "$ 1,168,433", "$ 1,415,403", "$ 3,686,247", "$ 4,396,914")
+    + _member_row("us-gaap_HomeBuildingMember") + _income_statement_row(_REVENUE, "1,162,352", "1,399,335", "3,658,085", "4,357,148")
+    + _member_row("us-gaap_LandMember") + _income_statement_row(_REVENUE, "6,081", "16,068", "28,162", "39,766")
+    + _member_row("us-gaap_FinancialServiceMember") + _income_statement_row(_REVENUE, "7,497", "8,460", "21,566", "24,967")
+    + '</table>')
+
+
+def _sales_stated_per_product(page: str, sic: str = "1531") -> list[tuple[str, float]]:
+    facts = {"cik": 8, "facts": {"us-gaap": {"NetIncomeLoss": {"units": {"USD": [
+        _fact("2026-07-01", "2026-09-30", 67.8e6, "0008-26-000001", 2026, "Q3"),
+        _fact("2026-01-01", "2026-09-30", 213.7e6, "0008-26-000001", 2026, "Q3")]}}}}}
+    _, rows = ingest.parse_company({"cik": "8", "sic": sic}, facts, ingest.load_tag_map(), "mth",
+                                   filing_file=lambda accn, name: page if name == "R4.htm" else None)
+    sales = rows[rows["tag_renamed"] == "Revenue From Contract With Customer Excluding Assessed Tax"]
+    return sorted(zip(sales["qtrs"], sales["value"]))
+
+
+def test_sales_stated_only_per_product_are_summed_from_the_rendered_income_statement():
+    assert _sales_stated_per_product(MTH_INCOME_STATEMENT) == [("0", 1_175_930e3), ("3", 3_707_813e3)]
+
+
+def test_fourth_quarter_sales_come_from_the_split_year_less_the_split_nine_months():
+    nine_months = MTH_INCOME_STATEMENT
+    year = (nine_months.replace("9 Months Ended", "12 Months Ended").replace("Sep. 30, ", "Dec. 31, ")
+            .replace("3,658,085", "4,658,085").replace("3,686,247", "4,686,247"))           # homes sold: 1bn more
+    facts = {"cik": 8, "facts": {"us-gaap": {"NetIncomeLoss": {"units": {"USD": [
+        _fact("2026-01-01", "2026-09-30", 213.7e6, "0008-26-000001", 2026, "Q3"),
+        _fact("2026-01-01", "2026-12-31", 300e6, "0008-27-000001", 2026, "FY", form="10-K", filed="2027-02-10")]}}}}}
+    pages = {("0008-26-000001", "R4.htm"): nine_months, ("0008-27-000001", "R4.htm"): year}
+    _, rows = ingest.parse_company({"cik": "8", "sic": "1531"}, facts, ingest.load_tag_map(), "mth",
+                                   filing_file=lambda accn, name: pages.get((accn, name)))
+    sales = rows[rows["tag_renamed"] == "Revenue From Contract With Customer Excluding Assessed Tax"]
+    by_period = {(fq, qtrs): value for fq, qtrs, value in zip(sales["fq"], sales["qtrs"], sales["value"])}
+    assert by_period[("FY", "4")] == 4_707_813e3 and by_period[("Q4", "0")] == 1_000_000e3
+
+
+def test_split_sales_are_not_taken_for_the_total_when_they_may_be_a_part():
+    total = MTH_INCOME_STATEMENT.replace("us-gaap_SellingAndMarketingExpense", "duk_OperatingRevenue")
+    assert _sales_stated_per_product(total) == []                           # a total under a tag we do not load
+    assert _sales_stated_per_product(MTH_INCOME_STATEMENT, sic="6021") == []    # a bank's fees
+
+
+INCLUDING_TAX = "RevenueFromContractWithCustomerIncludingAssessedTax"
+
+
+def _sales(facts: dict, sic: str = "3571", filing_file=None) -> dict[tuple[str, str, str], float]:
+    """(fiscal quarter, duration, line) -> value of a company's sales lines."""
+    _, rows = ingest.parse_company({"cik": "9", "sic": sic}, {"cik": 9, "facts": {"us-gaap": {
+        tag: {"units": {"USD": values}} for tag, values in facts.items()}}}, ingest.load_tag_map(), "abc", filing_file=filing_file)
+    rows = rows[rows["tag_renamed"].isin(figures.SALES)]
+    return {(r.fq, r.qtrs, r.tag_renamed): r.value for r in rows.itertuples()}
+
+
+def _quarter(value: float) -> list[dict]:
+    return [_fact("2026-01-01", "2026-03-31", value, "0009-26-000001", 2026, "Q1")]
+
+
+def test_a_banks_sales_are_net_interest_income_plus_noninterest_income():
+    bank = {"Deposits": [], INCLUDING_TAX: _quarter(3e6), "RevenueFromContractWithCustomerExcludingAssessedTax": _quarter(3e6),
+            "Revenues": _quarter(3e6), "InterestIncomeExpenseNet": _quarter(7e6), "NoninterestIncome": _quarter(4e6)}
+    net = "Revenues Net Of Interest Expense"
+    assert _sales(bank, "6022") == {("Q1", "0", net): 11e6}      # not its service fees
+    assert _sales({**bank, "Revenues": _quarter(11.1e6)}, "6022") == {("Q1", "0", net): 11.1e6}
+    fees = {INCLUDING_TAX: _quarter(3e6)}
+    exchange = "Revenue From Contract With Customer Including Assessed Tax"
+    assert _sales(fees, "6200")["Q1", "0", exchange] == 3e6                              # takes no deposits (Cboe)
+    assert _sales({**fees, "Deposits": []}, "5651")["Q1", "0", exchange] == 3e6          # a store's customer deposits
+    assert _sales({**fees, "Deposits": []}, "6282")["Q1", "0", exchange] == 3e6          # Franklin Resources once had some
+
+
+def test_a_banks_total_counts_as_stated_unless_it_is_before_interest_expense():
+    bank = {"Deposits": [], "InterestIncomeExpenseNet": _quarter(7e6), "NoninterestIncome": _quarter(4e6),
+            "InterestAndDividendIncomeOperating": _quarter(10e6)}
+    net = "Revenues Net Of Interest Expense"
+    assert _sales({**bank, "Revenues": _quarter(10.8e6)}, "6022") == {("Q1", "0", net): 10.8e6}  # State Street
+    assert _sales({**bank, "Revenues": _quarter(14e6)}, "6022") == {("Q1", "0", net): 11e6}      # Park National: before it
+    assert _sales({**bank, "Revenues": _quarter(17e6)}, "6022") == {("Q1", "0", net): 17e6}      # other income too
+    after_loan_losses = {**bank, "RevenuesNetOfInterestExpense": _quarter(3e6)}                 # First Horizon 2020
+    assert _sales(after_loan_losses, "6022") == {("Q1", "0", net): 11e6}
+    unread = lambda accn, name: _statement(INCLUDING_TAX) if name == "R4.htm" else None
+    assert _sales(bank, "6022", unread) == {("Q1", "0", net): 11e6}                      # our sum is on no statement
+
+
+def test_revenue_net_of_interest_expense_counts_only_when_interest_was_taken_out():
+    def used(revenues: float, net: float, interest: float) -> float:
+        sales = _sales({"Revenues": _quarter(revenues), "RevenuesNetOfInterestExpense": _quarter(net),
+                        "InterestExpenseOperating": _quarter(interest)}, "6211")
+        return next(sales["Q1", "0", name] for name in figures.SALES if ("Q1", "0", name) in sales)
+    assert used(17_539e6, 15_791e6, 1_748e6) == 15_791e6    # Raymond James
+    assert used(2_180e6, 633e6, 363e6) == 2_180e6           # Atlanticus: after loan losses too
+    assert used(573e6, 10e6, 3.5e6) == 573e6                # Purple Innovation: an amount in a note
+    assert _sales({"RevenuesNetOfInterestExpense": _quarter(5e6)}, "6211") == {("Q1", "0", "Revenues Net Of Interest Expense"): 5e6}
+
+
+def test_a_broker_stays_on_the_net_basis_in_periods_without_its_interest():
+    # and the interest of the other is from a later filing (Interactive Brokers)
+    earlier = lambda value: _fact("2025-01-01", "2025-03-31", value, "0009-25-000001", 2025, "Q1", filed="2025-04-30")
+    _, rows = ingest.parse_company({"cik": "9", "sic": "6211"}, {"cik": 9, "facts": {"us-gaap": {
+        tag: {"units": {"USD": values}} for tag, values in {
+            "Revenues": [earlier(8e6), *_quarter(10e6)], "RevenuesNetOfInterestExpense": [earlier(7e6), *_quarter(9e6)],
+            "InterestExpense": [{**_quarter(1e6)[0], "accn": "0009-27-000001"}]}.items()}}}, ingest.load_tag_map(), "abc")
+    net = rows[rows["tag_renamed"] == "Revenues Net Of Interest Expense"]
+    assert set(net["value"]) == {7e6, 9e6}
+
+
+def test_equal_revenues_and_no_interest_do_not_make_a_broker():
+    quarter = lambda first, second: [_fact("2025-01-01", "2025-03-31", first, "0009-25-000001", 2025, "Q1", filed="2025-04-30"),
+                                     *_quarter(second)]
+    _, rows = ingest.parse_company({"cik": "9", "sic": "3674"}, {"cik": 9, "facts": {"us-gaap": {
+        tag: {"units": {"USD": values}} for tag, values in {
+            "Revenues": quarter(5e6, 145e6), "RevenuesNetOfInterestExpense": quarter(5e6, 0.6e6),
+            "InterestExpense": quarter(0.0, 3e6)}.items()}}}, ingest.load_tag_map(), "abc")
+    assert "Revenues Net Of Interest Expense" not in set(rows["tag_renamed"])
+
+
+def test_a_years_sales_dated_as_its_last_quarter_are_the_years():
+    # L3Harris's 10-K for 2025
+    def filed(fourth: float) -> dict:
+        return _sales({INCLUDING_TAX: [_fact("2025-01-04", "2025-10-03", 16.2e9, "0009-25-000003", 2025, "Q3", filed="2025-10-30"),
+                                       _fact("2025-10-04", "2026-01-02", fourth, "0009-26-000001", 2025, "FY", "10-K", "2026-02-12")]})
+    name = "Revenue From Contract With Customer Including Assessed Tax"
+    year = filed(21.9e9)
+    assert year["FY", "4", name] == 21.9e9 and year["Q4", "0", name] == pytest.approx(5.7e9)
+    assert ("FY", "4", name) not in filed(5.7e9)                                         # a quarter, as it says
+
+
+def test_a_fourth_quarters_income_above_the_nine_months_before_is_not_the_years():
+    # Edison's 10-K for 2020
+    _, rows = ingest.parse_company({"cik": "9", "sic": "4911"}, {"cik": 9, "facts": {"us-gaap": {"NetIncomeLoss": {"units": {"USD": [
+        _fact("2020-01-01", "2020-09-30", 213e6, "0009-20-000003", 2020, "Q3", filed="2020-10-27"),
+        _fact("2020-10-01", "2020-12-31", 526e6, "0009-21-000001", 2020, "FY", "10-K", "2021-02-25")]}}}}},
+        ingest.load_tag_map(), "eix")
+    assert 526e6 not in set(rows.loc[rows["qtrs"] == "4", "value"])
+
+
+def _statement(*tags: str) -> str:
+    lines = "".join(f'<tr><td class="pl"><a onclick="defref_us-gaap_{tag}">Net sales</a></td><td class="nump">$ 780</td></tr>' for tag in tags)
+    return ('<table><tr><th class="tl">CONSOLIDATED STATEMENTS OF INCOME - USD ($)</th><th class="th">Mar. 31, 2026</th></tr>'
+            f'{lines}</table>')
+
+
+def test_of_several_sales_tags_the_one_on_the_income_statement_counts():
+    page = _statement(INCLUDING_TAX)
+    facts = {"Revenues": _quarter(52.0), INCLUDING_TAX: _quarter(780.0)}                 # EnerSys: a product line in a note
+    asked = []
+    def filing_file(accn, name):
+        asked.append(name)
+        return page if name == "R4.htm" else None
+    name = "Revenue From Contract With Customer Including Assessed Tax"
+    assert {line for *_, line in _sales(facts, filing_file=filing_file)} == {name}
+    assert {line for *_, line in _sales(facts, filing_file=lambda accn, name: None)} == {"Total Revenue", name}   # not readable
+    assert {line for *_, line in _sales({**facts, "Revenues": _quarter(0.0)})} == {name}     # nothing to read for that
+    asked.clear()
+    _sales({"Revenues": _quarter(780.0), INCLUDING_TAX: _quarter(780.0)}, filing_file=filing_file)
+    assert "R4.htm" not in asked                                                         # they agree: nothing to settle
+    def unavailable(accn, name):
+        if name == "R4.htm":
+            raise ConnectionError("502")
+    assert {line for *_, line in _sales(facts, filing_file=unavailable)} == {"Total Revenue", name}      # still loads
+
+
+def test_the_total_of_the_sales_on_the_statement_counts_too():
+    # Charles River, third quarter of 2014
+    facts = {"Revenues": _quarter(328.0), "SalesRevenueGoodsNet": _quarter(148.0), "SalesRevenueServicesNet": _quarter(180.0)}
+    page = _statement("SalesRevenueGoodsNet", "SalesRevenueServicesNet")
+    assert _sales(facts, filing_file=lambda accn, name: page if name == "R4.htm" else None)["Q1", "0", "Total Revenue"] == 328.0
+
+
+def test_sales_filled_in_later_do_not_replace_the_filings_own_when_they_are_a_part():
+    def filled(value: float, *next_year: dict) -> float | None:
+        """The total for early 2025 when it is first given a year on, as a comparative, in a filing with `next_year` too."""
+        facts = {"Revenues": [_fact("2025-01-01", "2025-03-31", value, "0009-26-000001", 2026, "Q1", filed="2026-04-30"), *next_year],
+                 INCLUDING_TAX: [_fact("2025-01-01", "2025-03-31", 780.0, "0009-25-000001", 2025, "Q1", filed="2025-04-30"),
+                                 _fact("2026-01-01", "2026-03-31", 800.0, "0009-26-000001", 2026, "Q1", filed="2026-04-30")]}
+        def filing_file(accn, name):
+            return page if name == "R4.htm" else None
+        _, rows = ingest.parse_company({"cik": "9", "sic": "3571"}, {"cik": 9, "facts": {"us-gaap": {
+            tag: {"units": {"USD": values}} for tag, values in facts.items()}}}, ingest.load_tag_map(), "abc", filing_file=filing_file)
+        found = rows[(rows["tag_renamed"] == "Total Revenue") & (rows["fy"] == "2025") & (rows["fq"] == "Q1") & (rows["qtrs"] == "0")]
+        return None if found.empty else found["value"].iloc[0]
+    its_own = _fact("2026-01-01", "2026-03-31", 600.0, "0009-26-000001", 2026, "Q1", filed="2026-04-30")
+    page = _statement(INCLUDING_TAX)
+    assert filled(52.0) is None                                             # only as a comparative, in a note
+    assert filled(52.0, its_own) is None                                    # Procter & Gamble: not on its income statement
+    assert filled(790.0) == 790.0
+    page = _statement("Revenues", INCLUDING_TAX)
+    assert filled(590.0, its_own) == 590.0                                  # Brown-Forman: net of excise tax, beside the gross
+
+
+def test_fees_filled_in_later_do_not_replace_the_rents():
+    # UDR's 2017, as its filings for 2018 give it: fees under the contract tag, on the same statement as its total
+    fees = "RevenueFromContractWithCustomerExcludingAssessedTax"
+    def early(year: int, value: float, filed: int) -> dict:
+        return _fact(f"{year}-01-01", f"{year}-03-31", value, f"0009-{filed - 2000}-000001", filed, "Q1", filed=f"{filed}-04-30")
+    sales = _sales({"RealEstateRevenueNet": [early(2017, 240.0, 2017)], "Revenues": [early(2018, 250.0, 2018)],
+                    fees: [early(2017, 3.0, 2018), early(2018, 3.5, 2018)]},
+                   filing_file=lambda accn, name: _statement("Revenues", fees) if name == "R4.htm" else None)
+    assert 3.0 not in {value for (_, qtrs, _), value in sales.items() if qtrs == "0"} and 240.0 in sales.values()
+
+
+def test_statements_between_two_that_differ_are_read_until_each_change_is_found():
+    # Ten yearly first quarters; the income statement moves from "Revenues" to the other tag in 2020.
+    quarters = {year: f"0009-{year - 2000}-000001" for year in range(2014, 2024)}
+    def values(amount: float) -> list[dict]:
+        return [_fact(f"{y}-01-01", f"{y}-03-31", amount, accn, y, "Q1", filed=f"{y}-04-30") for y, accn in quarters.items()]
+    before = [_fact(f"{y - 1}-01-01", f"{y - 1}-03-31", 40.0, accn, y, "Q1", filed=f"{y}-04-30") for y, accn in quarters.items()]
+    facts = {"Revenues": values(52.0) + before, INCLUDING_TAX: values(780.0)}
+    read = []
+    def filing_file(accn, name):
+        if name != "R4.htm":
+            return None
+        read.append(accn)
+        return _statement("Revenues" if accn < quarters[2020] else INCLUDING_TAX)
+    _, rows = ingest.parse_company({"cik": "9", "sic": "3571"}, {"cik": 9, "facts": {"us-gaap": {
+        tag: {"units": {"USD": v}} for tag, v in facts.items()}}}, ingest.load_tag_map(), "abc", filing_file=filing_file)
+    total = rows[rows["tag_renamed"] == "Total Revenue"]
+    assert set(total.loc[total["qtrs"] == "0", "fy"]) == {str(y) for y in range(2014, 2020)}
+    assert set(total.loc[total["qtrs"] == "1", "fy"]) == {str(y) for y in range(2014, 2020)}     # the year-earlier rows too
+    assert len(read) < len(quarters)
+
+
+def test_a_filing_whose_largest_sales_would_be_left_out_is_read():
+    # Occidental: only its second quarter of 2019 gives the total on the statement, beside the contract revenue
+    quarters = {year: f"0009-{year - 2000}-000001" for year in range(2016, 2021)}
+    facts = {tag: [_fact(f"{y}-01-01", f"{y}-03-31", 900.0 if tag == "Revenues" and y == 2017 else amount, accn, y, "Q1",
+                         filed=f"{y}-04-30") for y, accn in quarters.items()]
+             for tag, amount in (("Revenues", 52.0), (INCLUDING_TAX, 780.0))}
+    def filing_file(accn, name):
+        tags = ("Revenues", INCLUDING_TAX) if accn == quarters[2017] else (INCLUDING_TAX,)
+        return _statement(*tags) if name == "R4.htm" else None
+    _, rows = ingest.parse_company({"cik": "9", "sic": "3571"}, {"cik": 9, "facts": {"us-gaap": {
+        tag: {"units": {"USD": v}} for tag, v in facts.items()}}}, ingest.load_tag_map(), "abc", filing_file=filing_file)
+    total = rows[(rows["tag_renamed"] == "Total Revenue") & (rows["qtrs"] == "0")]
+    assert list(zip(total["fy"], total["value"])) == [("2017", 900.0)]
 
 
 def test_filing_with_a_debt_line_reads_no_balance_sheet_page():
@@ -285,7 +544,7 @@ def test_filing_with_a_debt_line_reads_no_balance_sheet_page():
     asked = []
     ingest.parse_company({"cik": "7"}, facts, ingest.load_tag_map(), "one",
                          filing_file=lambda a, name: asked.append(name))
-    assert asked == ["R1.htm"]           # the cover page only
+    assert "R2.htm" not in asked
 
 
 def test_amounts_in_other_currencies_are_not_loaded():

@@ -119,7 +119,7 @@ class GrahamFinder:
         if report is not None:
             try:
                 _write(self._file, report)
-            except OSError:
+            except Exception:       # likewise
                 log.exception("the Graham search cannot be saved")
                 error = "The results could not be saved; they are gone after a restart."
         with self._lock:

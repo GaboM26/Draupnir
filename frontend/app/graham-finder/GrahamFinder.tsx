@@ -77,11 +77,11 @@ function Results({ report }: { report: FinderReport }) {
     <section aria-label="Results">
       <h2>{number(report.matches.length, 0)} companies found</h2>
       <p className="hint">
-        On {new Date(report.finished).toLocaleDateString("en-US", { dateStyle: "long" })}, at that day&apos;s prices. Of {number(report.listed, 0)} listed companies
-        and funds, {number(report.rated, 0)} were rated in full, and {number(report.without_10k, 0)} could not be, as they file
+        On {new Date(report.finished).toLocaleDateString("en-US", { dateStyle: "long" })}, at that day&apos;s
+        prices. Of {number(report.listed, 0)} listed companies and funds, {number(report.rated, 0)} were rated in full, and {number(report.without_10k, 0)} could not be, as they file
         no 10-K, mostly foreign companies.{" "}
-        {report.failed > 0 && `For ${number(report.failed, 0)} more, SEC or Yahoo Finance gave no usable answer. `}The rest were ruled out first, by the figures SEC publishes: a loss in the last five years,
-        too few current assets, or none on the balance sheet (banks, insurers, funds), without which there is no grade.
+        {report.failed > 0 && `For ${number(report.failed, 0)} more, SEC or Yahoo Finance gave no usable answer. `}
+        The rest were ruled out first, by the figures SEC publishes: a loss in the last five years, too few current assets, or none on the balance sheet (banks, insurers, funds), without which there is no grade.
       </p>
       <div className="finder-filters">
         <nav className="switch" aria-label="Grade">

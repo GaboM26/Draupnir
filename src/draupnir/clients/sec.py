@@ -186,8 +186,9 @@ class SecClient:
         return listed
 
     def frame(self, tag: str, period: str, unit: str = "USD") -> dict[int, float]:
-        """CIK -> what each company reported in `unit` (USD, or "USD-per-shares") under a us-gaap tag for a period: "CY2025" (a year), "CY2025Q4I" (a
-        quarter's end). Empty when SEC has no such frame, as for a period that has just begun."""
+        """CIK -> what each company reported in `unit` (USD, or "USD-per-shares") under a us-gaap tag for a
+        period: "CY2025" (a year), "CY2025Q4I" (a quarter's end). Empty when SEC has no such frame, as for a period
+        that has just begun."""
         response = self._get(FRAME_URL.format(tag=tag, period=period, unit=unit))
         if response.status_code == 404:
             return {}

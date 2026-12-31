@@ -132,6 +132,16 @@ def test_a_search_stops_when_the_sources_are_down(tmp_path):
     assert "SEC or Yahoo Finance did not answer" in status.error and len(asked) < 20
 
 
+@pytest.mark.parametrize("error", [OSError("disk full"), TypeError("not JSON serializable")])
+def test_a_report_that_cannot_be_saved_is_still_shown(tmp_path, monkeypatch, error):
+    def write(file, report):
+        raise error
+    monkeypatch.setattr(graham_finder, "_write", write)
+    status = _search(_finder(tmp_path, _by_name))
+    assert not status.running and status.report.rated == 3
+    assert status.error == "The results could not be saved; they are gone after a restart."
+
+
 def test_a_search_without_sec_says_so(tmp_path):
     def frame(tag, period, unit="USD"):
         raise ConnectionError("no route")

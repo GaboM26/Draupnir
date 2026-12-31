@@ -281,6 +281,37 @@ export interface GrahamPage {
   };
 }
 
+export interface GrahamMatch {
+  ticker: string;
+  company_name: string;
+  sector: string | null;
+  grade: string;
+  fiscal_year: number;
+  price: number | null;
+  price_date: string | null;
+  value_name: string;
+  value: number | null;
+  price_passes: boolean | null; // null: not known
+  discount: number | null; // price below value, as a share of the value
+}
+
+export interface FinderReport {
+  finished: string;
+  listed: number;
+  rated: number;
+  unrated: number;
+  matches: GrahamMatch[];
+}
+
+export interface FinderStatus {
+  running: boolean;
+  checked: number;
+  total: number | null; // null until the candidates are known
+  found: number;
+  error: string;
+  report: FinderReport | null; // the last finished search
+}
+
 export interface SummaryPage {
   summaries: { ticker: string; company_name: string; fiscal_year: number; figures: Figure[]; notes: string[] }[];
   related_to: Record<string, string>; // ticker -> why it is there

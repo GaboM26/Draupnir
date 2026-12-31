@@ -5,8 +5,9 @@ a Graham rating and key ratios with benchmarks. Served through a localhost web U
 
 ## Starting the stack
 
-Requires [uv](https://docs.astral.sh/uv/) (it installs Python 3.11+ for you). Nothing is stored on
-disk: each company is fetched from SEC (and prices from Yahoo) on first use and kept in memory.
+Requires [uv](https://docs.astral.sh/uv/) (it installs Python 3.11+ for you). Each company is fetched
+from SEC (and prices from Yahoo) on first use and kept in memory. Only the results of the last Graham
+finder search are stored on disk, in `~/.draupnir/`.
 
 1. **Configure.** Copy the template and fill it in:
 

@@ -49,7 +49,7 @@
   header.site { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 14px 0; border-bottom: 1px solid var(--line); }
   header.site a { color: inherit; text-decoration: none; }
   header.site .brand { font-weight: 600; font-size: 1.1rem; letter-spacing: -0.02em; color: var(--accent); }
-  header.site nav { display: flex; gap: 20px; }
+  header.site nav { display: flex; flex-wrap: wrap; gap: 4px 20px; }
   header.site nav a { color: var(--muted); }
   header.site nav a:hover, header.site nav a[aria-current] { color: var(--ink); }
   header.site .search { margin-left: auto; }
@@ -103,6 +103,8 @@
   nav.switch a[aria-current] { background: var(--line); color: var(--ink); font-weight: 500; }
   nav.switch button { padding: 5px 12px; border: none; border-radius: 6px; background: none; color: var(--muted); font-size: 0.9rem; }
   nav.switch button[aria-pressed=true] { background: var(--line); color: var(--ink); font-weight: 500; }
+  .finder-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin: 16px 0; }
+  .finder-progress progress { width: min(100%, 480px); }
   .breakdown { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 3fr); gap: 24px; align-items: start; }
   .pie-scroll { overflow-x: auto; }
   .pie { width: 100%; min-width: 580px; height: auto; font-size: 13px; overflow: visible; }

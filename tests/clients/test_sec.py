@@ -1,3 +1,5 @@
+import threading
+import time
 from datetime import date
 
 import requests
@@ -102,3 +104,65 @@ def test_unavailable_fund_list_falls_back_to_unit_trusts_and_is_retried(monkeypa
     responses[sec.FUND_TICKERS_URL] = {"fields": ["cik", "seriesId", "classId", "symbol"],
                                        "data": [[36405, "S000002839", "C000092055", "VOO"]]}
     assert client.listed_fund("voo") == FundId(36405, "S000002839")  # the failure was not cached
+
+
+def test_exchange_listed_gives_one_ticker_per_company_and_none_over_the_counter(monkeypatch):
+    client = _client(monkeypatch, {sec.EXCHANGE_TICKERS_URL: {"fields": ["cik", "name", "ticker", "exchange"], "data": [
+        [1, "Alphabet", "GOOGL", "Nasdaq"], [1, "Alphabet", "GOOG", "Nasdaq"], [2, "Foreign", "FRGNY", "OTC"],
+        [3, "Unlisted", "UNL", None]]}})
+    assert client.exchange_listed() == {1: "googl"}
+
+
+def test_a_frame_gives_each_companys_figure_and_is_empty_when_sec_has_none(monkeypatch):
+    client = sec.SecClient("Test test@example.com")
+    urls = []
+
+    def get(url):
+        urls.append(url)
+        response = requests.Response()
+        response.status_code = 404 if "CY2027" in url else 200
+        response._content = b'{"data": [{"cik": 320193, "val": 5}]}'
+        return response
+    monkeypatch.setattr(client, "_get", get)
+    assert client.frame("NetIncomeLoss", "CY2025") == {320193: 5.0}
+    assert urls == ["https://data.sec.gov/api/xbrl/frames/us-gaap/NetIncomeLoss/USD/CY2025.json"]
+    assert client.frame("NetIncomeLoss", "CY2027") == {}
+
+
+def test_background_requests_let_the_others_go_first(monkeypatch):
+    monkeypatch.setattr(sec, "MIN_INTERVAL_S", 0.02)
+    client = sec.SecClient("Test test@example.com")
+    behind = client.in_background()
+    order, lock = [], threading.Lock()
+
+    class Session:
+        def get(self, url, timeout):
+            with lock:
+                order.append((url, time.monotonic()))
+            return _Response()
+    client._session = behind._session = Session()
+    background = [threading.Thread(target=behind._get, args=("behind",)) for _ in range(30)]
+    for thread in background:
+        thread.start()
+    for _ in range(5):
+        client._get("page")
+    assert sum(url == "behind" for url, _ in order) < 15        # most still wait when the page is done
+    for thread in background:
+        thread.join(timeout=30)
+    assert len(order) == 35
+    times = [at for _, at in order]
+    assert times[-1] - times[0] >= 34 * 0.02 * 0.9              # one pace for both
+
+
+def test_a_page_waiting_holds_the_background_back():
+    pace = sec._Pace()
+    pace._waiting = 1
+    done = threading.Event()
+
+    def background():
+        pace.wait_turn(background=True)
+        done.set()
+    threading.Thread(target=background, daemon=True).start()
+    assert not done.wait(0.4)
+    pace._waiting = 0
+    assert done.wait(5)

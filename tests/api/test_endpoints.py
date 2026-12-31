@@ -2,7 +2,7 @@
 
 import io
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from enum import Enum
 
 import numpy as np
@@ -13,6 +13,7 @@ from draupnir.api import create_app, serializers
 from draupnir.models.errors import AnalysisError
 from draupnir.models.financial import FINANCIAL_COLUMNS
 from draupnir.models.graham import ListingHistory
+from draupnir.models.graham_finder import FinderReport, FinderStatus, GrahamMatch
 from draupnir.models.ratios import READY, IndustryComparison
 from draupnir.models.search import STOCK, SearchHit
 from draupnir.services import market, storage
@@ -522,3 +523,25 @@ def test_buffettology_gives_the_return_at_todays_price_for_each_exit_pe():
     assert data["quote"]["returns"][0] < 0.1 < data["quote"]["returns"][2]
     bad = client.get("/api/valuation/buffett?ticker=abc&period=2025Q4&exit_pe=-3")
     assert bad.status_code == 422 and "exit_pe must be positive" in bad.get_json()["error"]
+
+
+def test_graham_finder_starts_a_search_and_gives_its_results(client):
+    match = GrahamMatch("abc", "ABC CORP", "Industrials", "Defensive", 2025, 15.0, date(2026, 12, 31), "Graham Number", 20.0, True)
+
+    class Finder:
+        started = False
+
+        def start(self):
+            self.started = True
+
+        def status(self):
+            report = FinderReport(datetime(2026, 12, 31, tzinfo=UTC), 6000, 800, 55, (match,))
+            return FinderStatus(self.started, 0, None, 0, "", report)
+
+    assert client.get("/api/graham/finder").status_code == 404          # none on this server
+    client.application.config["DRAUPNIR_GRAHAM_FINDER"] = Finder()
+    page = client.get("/api/graham/finder").get_json()
+    assert page["running"] is False and page["report"]["finished"] == "2026-12-31T00:00:00+00:00"
+    assert page["report"]["matches"][0]["discount"] == 0.25
+    started = client.post("/api/graham/finder")
+    assert started.status_code == 202 and started.get_json()["running"] is True

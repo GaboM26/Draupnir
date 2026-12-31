@@ -11,12 +11,13 @@ import pandas as pd
 import requests
 
 from draupnir.clients.sec import SecClient, commodity_pool_code, files_nport
-from draupnir.config import Settings, load_settings
+from draupnir.config import GRAHAM_FINDER_FILE, Settings, load_settings
 from draupnir.models.errors import AnalysisError, FundTickerError
 from draupnir.models.fund import FundHoldings, NportFiling
+from draupnir.models.graham import GrahamRating
 from draupnir.models.portfolio import Classification
-from draupnir.services import (fund, graham, industry, ingest, market, nport, peers, portfolio, ratios, search,
-                             storage)
+from draupnir.services import (fund, graham, graham_finder, industry, ingest, market, nport, peers, portfolio,
+                               ratios, search, storage)
 
 log = logging.getLogger("draupnir")
 
@@ -125,6 +126,17 @@ def peer_ratios(ticker: str, sec: SecClient) -> ratios.RatioReport:
     return ratios.compute(ticker, period, financials, price, day, ratios.GRAHAM, sector=company.get("sector"))
 
 
+def graham_rating(ticker: str, sec: SecClient) -> tuple[GrahamRating, str | None]:
+    """A company's Graham rating at today's price, and its sector. AnalysisError also when Yahoo has no trading record:
+    without its dividends a company would silently miss the defensive grade."""
+    from draupnir.clients import yahoo
+
+    company, financials = load_company(ticker, sec)
+    rating = graham.rate(ticker, company["name"], company["sic"], financials, yahoo.latest_price,
+                         yahoo.listing_history(ticker), yahoo.warrant_price)
+    return rating, company.get("sector")
+
+
 @dataclass(frozen=True)
 class _Services:
     """What the web UI and the bot share: SEC, the company and fund stores, the industry medians and the Aaa yield."""
@@ -168,6 +180,9 @@ def _web_app(services: _Services):
     from draupnir.clients import yahoo
 
     sec = services.sec
+    behind = sec.in_background()
+    finder = graham_finder.GrahamFinder(behind.exchange_listed, behind.frame,
+                                        lambda ticker: graham_rating(ticker, behind), GRAHAM_FINDER_FILE)
 
     def find(text: str):
         return search.find(text, sec.tickers(), lambda ticker: sec.listed_fund(ticker) is not None, yahoo.search)
@@ -184,7 +199,8 @@ def _web_app(services: _Services):
                       fund_breakdown=functools.partial(portfolio.fund_breakdown, classify=yahoo.classification,
                                                        fund_profile=yahoo.fund_profile),
                       fund_risk=functools.partial(portfolio.fund_backtest, closes=yahoo.adjusted_closes),
-                      correlation=functools.partial(market.correlation, closes=yahoo.adjusted_closes))
+                      correlation=functools.partial(market.correlation, closes=yahoo.adjusted_closes),
+                      graham_finder=finder)
 
 
 def _classify(sec: SecClient) -> portfolio.Classify:

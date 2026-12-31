@@ -8,6 +8,14 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    date: "2026-12-31",
+    title: "Graham finder",
+    notes: [
+      "The new Graham finder page searches the companies on US exchanges for those that meet Graham's criteria for the defensive or the enterprising investor. Those whose price he would also pay come first.",
+      "A search takes about 40 minutes and runs in the background. Its results are kept until the next one, also after a restart.",
+    ],
+  },
+  {
     date: "2026-12-30",
     title: "Missing and wrong sales corrected",
     notes: [

@@ -1,9 +1,10 @@
-"""SEC EDGAR client: ticker lists (companies and funds), company submissions, companyfacts (XBRL) JSON,
-filings' files (cover pages, rendered reports, N-PORT schedules) and a fund's N-PORT filings.
+"""SEC EDGAR client: ticker lists (companies and funds), company submissions, companyfacts (XBRL) JSON, frames (one
+figure of every company), filings' files (cover pages, rendered reports, N-PORT schedules) and a fund's N-PORT filings.
 
 Requests are throttled to SEC's fair-access limit and always carry the configured User-Agent.
 """
 
+import copy
 import logging
 import threading
 import time
@@ -18,6 +19,8 @@ from draupnir.models.fund import FundId, NportFiling
 log = logging.getLogger(__name__)
 
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+EXCHANGE_TICKERS_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
+OVER_THE_COUNTER = "OTC"
 FUND_TICKERS_URL = "https://www.sec.gov/files/company_tickers_mf.json"   # mutual funds and ETFs: cik, series, class
 SERIES_FILINGS_URL = ("https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={series}&type={form}"
                       "&dateb=&owner=include&count=10&output=atom")   # count must be 10, 20, ... or 100
@@ -25,29 +28,56 @@ NPORT_FORMS = ("NPORT-P", "NPORT-P/A")
 ATOM = "{http://www.w3.org/2005/Atom}"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 COMPANY_FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
+FRAME_URL = "https://data.sec.gov/api/xbrl/frames/us-gaap/{tag}/{unit}/{period}.json"
 FILING_FILE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{accn}/{name}"   # a filing's folder: R pages, FilingSummary.xml
 MIN_INTERVAL_S = 0.11  # SEC allows at most 10 requests/second
 ATTEMPTS = 4
+
+
+class _Pace:
+    """Spaces out requests, MIN_INTERVAL_S apart over all threads. A background one goes only when no other waits."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._last = 0.0
+        self._waiting = 0       # requests that are not in the background
+
+    def wait_turn(self, background: bool) -> None:
+        if not background:
+            with self._lock:
+                self._waiting += 1
+        while True:
+            with self._lock:
+                wait = self._last + MIN_INTERVAL_S - time.monotonic()
+                if background and self._waiting:
+                    wait = max(wait, MIN_INTERVAL_S)
+                if wait <= 0:
+                    self._last = time.monotonic()
+                    self._waiting -= not background
+                    return
+            time.sleep(wait)
 
 
 class SecClient:
     def __init__(self, user_agent: str):
         self._session = requests.Session()
         self._session.headers["User-Agent"] = user_agent
-        self._lock = threading.Lock()   # the web UI serves requests on several threads
-        self._last_request = 0.0
+        self._pace = _Pace()            # the web UI serves requests on several threads
+        self._background = False
         self._listing: list[dict] | None = None   # SEC's ticker list, fetched once per process
         self._listing_lock = threading.Lock()     # threads that ask at once wait for one download
         self._funds: dict[str, FundId] | None = None   # SEC's fund ticker list, likewise
 
+    def in_background(self) -> "SecClient":
+        """This client for work nobody waits for: its requests let all others go first."""
+        client = copy.copy(self)
+        client._background = True
+        return client
+
     def _get(self, url: str) -> requests.Response:
         """GET with throttling; retries connection errors and 5xx/429 up to ATTEMPTS times."""
         for attempt in range(1, ATTEMPTS + 1):
-            with self._lock:
-                wait = self._last_request + MIN_INTERVAL_S - time.monotonic()
-                if wait > 0:
-                    time.sleep(wait)
-                self._last_request = time.monotonic()
+            self._pace.wait_turn(self._background)
             try:
                 response = self._session.get(url, timeout=60)
             except requests.RequestException as exc:
@@ -144,6 +174,26 @@ class SecClient:
         """Every ticker SEC lists: {"ticker", "name"}, sorted by name."""
         return sorted(({"ticker": e["ticker"].lower(), "name": e["title"]} for e in self._ticker_list()),
                       key=lambda e: e["name"].upper())
+
+    def exchange_listed(self) -> dict[int, str]:
+        """CIK -> ticker (lower case, the first SEC lists) of every company and fund on an exchange, not over the counter."""
+        listing = self._json(EXCHANGE_TICKERS_URL)
+        cik, ticker, exchange = (listing["fields"].index(name) for name in ("cik", "ticker", "exchange"))
+        listed: dict[int, str] = {}
+        for row in listing["data"]:
+            if row[exchange] and row[exchange] != OVER_THE_COUNTER:
+                listed.setdefault(int(row[cik]), row[ticker].lower())
+        return listed
+
+    def frame(self, tag: str, period: str, unit: str = "USD") -> dict[int, float]:
+        """CIK -> what each company reported in `unit` (USD, or "USD-per-shares") under a us-gaap tag for a
+        period: "CY2025" (a year), "CY2025Q4I" (a quarter's end). Empty when SEC has no such frame, as for a period
+        that has just begun."""
+        response = self._get(FRAME_URL.format(tag=tag, period=period, unit=unit))
+        if response.status_code == 404:
+            return {}
+        response.raise_for_status()
+        return {int(row["cik"]): float(row["val"]) for row in response.json()["data"]}
 
     def submissions(self, cik: int) -> dict:
         """Company profile (name, SIC, addresses, fiscal year end) and filing index."""

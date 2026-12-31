@@ -11,6 +11,7 @@ from draupnir.models.graham import ListingHistory
 from draupnir.models.portfolio import Backtest, FundBreakdown, Portfolio, PortfolioReport
 from draupnir.models.search import SearchHit
 from draupnir.services.graham import AaaYieldLookup, WarrantLookup
+from draupnir.services.graham_finder import GrahamFinder
 from draupnir.services.peers import IndustryMedians
 from draupnir.services.storage import CompanyStore, Store
 from draupnir.services.lookups import CapmLookup, ConsensusLookup, PriceLookup, QuoteLookup
@@ -54,7 +55,7 @@ def create_app(companies: CompanyStore, price: PriceLookup, quote: QuoteLookup, 
                fund_profile: FundProfileLookup | None = None,
                portfolio: PortfolioAnalysis | None = None, search: Search | None = None,
                fund_breakdown: FundBreakdownLookup | None = None, fund_risk: FundRisk | None = None,
-               correlation: CorrelationLookup | None = None) -> Flask:
+               correlation: CorrelationLookup | None = None, graham_finder: GrahamFinder | None = None) -> Flask:
     """`companies` holds company data in memory and fetches it from SEC on demand; `price` (close on
     a date), `quote` (latest price) and `listing` (trading record) come from Yahoo; `tickers` lists
     SEC's tickers; `industry` gives the ratios page its industry medians (none when not given);
@@ -67,7 +68,8 @@ def create_app(companies: CompanyStore, price: PriceLookup, quote: QuoteLookup, 
     `portfolio` analyzes an uploaded positions export (no portfolio page when not given);
     `search` finds stocks and ETFs by ticker or name (no search when not given);
     `fund_breakdown` and `fund_risk` give the fund pages of those names (each says so when not given);
-    `correlation` compares two securities' returns (says so when not given)."""
+    `correlation` compares two securities' returns (says so when not given);
+    `graham_finder` searches every listed company for Graham's grades (says so when not given)."""
     app = Flask(__name__)
     app.config["DRAUPNIR_COMPANIES"] = companies
     app.config["DRAUPNIR_PRICE"] = price
@@ -87,6 +89,7 @@ def create_app(companies: CompanyStore, price: PriceLookup, quote: QuoteLookup, 
     app.config["DRAUPNIR_FUND_BREAKDOWN"] = fund_breakdown
     app.config["DRAUPNIR_FUND_RISK"] = fund_risk
     app.config["DRAUPNIR_CORRELATION"] = correlation
+    app.config["DRAUPNIR_GRAHAM_FINDER"] = graham_finder
     app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
 
     from draupnir.api.endpoints import api

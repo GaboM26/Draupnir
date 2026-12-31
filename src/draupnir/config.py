@@ -2,6 +2,9 @@
 
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
+
+GRAHAM_FINDER_FILE = Path.home() / ".draupnir" / "graham-finder.json"      # the last search's results
 
 
 @dataclass(frozen=True)

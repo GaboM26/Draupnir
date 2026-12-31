@@ -17,6 +17,7 @@ from draupnir.models.valuation import verdict
 from draupnir.services import bonds, financial_summary as summary_service, financials as financials_service
 from draupnir.services import fund as fund_service, graham as graham_service
 from draupnir.services import portfolio as portfolio_service, ratios as ratios_service, storage
+from draupnir.services.graham_finder import GrahamFinder
 from draupnir.services.returns import assumed_growth, price_assumes, return_with_sale
 from draupnir.services.valuation import ValuationModel
 
@@ -155,6 +156,13 @@ def graham(ticker: str, basis: str) -> dict:
                                  config["DRAUPNIR_QUOTE"], listing, config["DRAUPNIR_WARRANT_PRICE"],
                                  config["DRAUPNIR_AAA_YIELD"], basis)
     return {"company": data.company, "rating": rating, "listing_note": listing_note}
+
+
+def graham_finder() -> GrahamFinder:
+    finder = current_app.config["DRAUPNIR_GRAHAM_FINDER"]
+    if finder is None:
+        raise AnalysisError("The Graham finder is not available on this server.")
+    return finder
 
 
 def ratios(ticker: str, standard: str) -> dict:

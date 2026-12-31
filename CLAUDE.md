@@ -43,7 +43,8 @@ cd frontend && npm test && npm run lint && npx tsc --noEmit && npm run build   #
 - `clients/` does all network I/O. `services/` gets data and callables as arguments; `services/ingest.py` and
   `services/valuation/` stay pure (never import `clients`, `storage` or `api`). `models/` imports nothing from the project.
 - Helpers shared by features live in small modules of their own (`figures`, `eps`, `growth`, `returns`, `lookups`).
-- Nothing is stored on disk: companies are fetched on demand and kept in memory.
+- Companies are fetched on demand and kept in memory. The only thing stored on disk is the last Graham finder search
+  (`config.GRAHAM_FINDER_FILE`).
 - `data/` holds the tables the code reads: `tag_map.csv` (which SEC tags are loaded; others are "not reported") and
   `industry_pe.csv` (highest sale P/E per industry; the first matching row wins).
 - New valuation model: subclass `ValuationModel`, register it in `MODELS` (`services/valuation/__init__.py`), then add

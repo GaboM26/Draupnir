@@ -5,7 +5,7 @@ from collections.abc import Callable
 
 import pandas as pd
 
-from draupnir.models.errors import AnalysisError
+from draupnir.models.errors import AnalysisError, NoAnnualFiguresError
 from draupnir.utils.helpers import parse_data_date
 
 # --- Which statement lines are used ---------------------------------------------------------------
@@ -111,7 +111,7 @@ class AnnualFigures:
         self._rows = pd.concat([flows, balances])
         self._rows = self._rows.assign(fy=self._rows["fy"].astype(int))
         if self._rows.empty:
-            raise AnalysisError("No annual (10-K) figures loaded for this company.")
+            raise NoAnnualFiguresError()
         self.years = set(self._rows["fy"])
         self.latest_year = max(self.years)
 

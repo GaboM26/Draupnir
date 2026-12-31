@@ -1,4 +1,4 @@
-"""Company and fund data held in memory. Nothing is written to disk.
+"""Company and fund data held in memory, never written to disk.
 
 A company (or a fund's holdings) is fetched (from SEC, through the `fetch` callable the CLI wires in)
 the first time it is asked for, kept while it is fresh, and fetched again once it is older than

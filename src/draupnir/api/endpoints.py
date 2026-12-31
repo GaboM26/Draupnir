@@ -145,6 +145,23 @@ def graham_rating():
     return serializers.to_json(pages.graham(_required_ticker(), request.args.get("margin", graham.PAST_10)))
 
 
+@api.get("/graham/finder")
+def graham_finder():
+    """How far the search for companies Graham would grade is, and the last finished one's results."""
+    return serializers.to_json(pages.graham_finder().status())
+
+
+@api.post("/graham/finder")
+def start_graham_finder():
+    """Start a search (about 40 minutes; nothing when one is running); answers as the GET.
+    Not for another website open in the browser."""
+    if request.headers.get("Sec-Fetch-Site") == "cross-site":
+        abort(403, "Start a search from Draupnir's own page.")
+    finder = pages.graham_finder()
+    finder.start()
+    return serializers.to_json(finder.status()), 202
+
+
 @api.get("/ratios")
 def key_ratios():
     """?ticker=&standard= (modern, the default, or graham). Industry medians are a request of their own: /industry."""

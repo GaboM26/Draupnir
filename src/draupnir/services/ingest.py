@@ -50,9 +50,11 @@ DEPOSITS_TAG = "Deposits"
 BANK_SALES_TAG = "RevenuesNetOfInterestExpense"
 BANK_SALES_PARTS = ("InterestIncomeExpenseNet", "NoninterestIncome")
 GROSS_INTEREST_TAG = "InterestAndDividendIncomeOperating"
+INTEREST_EXPENSE_PREFIX = "InterestExpense"     # how the tags of interest expense, whole or in part, begin
 _SAME_SALES = 0.005             # relative: two tags this close state the same sales, rounded
 _BANK_TOTAL_BELOW = 0.1         # relative: a bank's stated total may be this far below its two parts (State Street has a third)
-_SAME_GROSS = 0.05              # relative: a "Revenues" this close to a bank's income before interest expense is that
+_SAME_GROSS = 0.05              # relative: a total this close to a bank's income before interest expense is that
+_SAME_INTEREST = 0.05           # relative: revenue is stated net of interest expense when it is this close to what was taken out
 SHARES_TAG_SEC = "Entity Common Stock Shares Outstanding"
 SHARES_NAME = "Shares Outstanding"
 NON_ADDITIVE_IS_TAGS = (  # Q4 values of these are never derived by subtracting Q3
@@ -97,6 +99,7 @@ def parse_company(submissions: dict, facts: dict, tag_map: pd.DataFrame, ticker:
     sector = industry.classification(submissions).sector
     if sector == industry.FINANCIALS:
         facts = _with_bank_sales(facts)
+    facts = _without_other_net_sales(facts)
     entries, year_earlier = (_without_zero_sales(found, tag_map) for found in _current_period_entries(facts, tag_map))
     if filing_file:
         entries, year_earlier = _without_side_sales(entries, year_earlier, tag_map, filing_file)
@@ -128,15 +131,12 @@ def _with_bank_sales(facts: dict) -> dict:
     """`facts` with a bank's revenue net of interest expense, all under one tag: as the filing states it, else net interest
     income + noninterest income. A bank is a financial company that takes deposits and splits off its noninterest income;
     others are returned as they are (Franklin Resources once held deposits). Its contract revenue is left out, being
-    service fees only, and so is a "Revenues" that is a part of that sum, or the total before interest expense."""
+    service fees only, and so is a stated total that is a part of that sum, or before interest expense."""
     gaap = facts.get("facts", {}).get("us-gaap", {})
     interest_tag, other_tag = BANK_SALES_PARTS
     if DEPOSITS_TAG not in gaap or other_tag not in gaap:
         return facts
-    def usd(tag: str) -> dict[tuple, dict]:
-        values = gaap.get(tag, {}).get("units", {}).get("USD", [])
-        return {(v.get("accn"), v.get("start"), v["end"]): v for v in values}
-    interest, gross_interest, other = usd(interest_tag), usd(GROSS_INTEREST_TAG), usd(other_tag)
+    interest, gross_interest, other = (_usd_values(gaap, tag) for tag in (interest_tag, GROSS_INTEREST_TAG, other_tag))
     sums = {period: {**interest[period], "val": interest[period]["val"] + other[period]["val"]}
             for period in interest.keys() & other.keys()}
     def is_total(period: tuple, value: float) -> bool:
@@ -148,12 +148,42 @@ def _with_bank_sales(facts: dict) -> dict:
             if abs(value - gross) <= min(_SAME_GROSS * abs(gross), abs(value - net)):
                 return False
         return value >= net - _BANK_TOTAL_BELOW * abs(net)
-    revenues = {period: v for period, v in usd("Revenues").items() if is_total(period, v["val"])}
-    totals = {**sums, **revenues, **usd(BANK_SALES_TAG)}
+    totals = dict(sums)
+    for tag in ("Revenues", BANK_SALES_TAG):
+        totals.update({period: v for period, v in _usd_values(gaap, tag).items() if is_total(period, v["val"])})
     gaap = {tag: fact for tag, fact in gaap.items() if tag not in (*CONTRACT_SALES_TAGS, "Revenues")}
     if totals:
         gaap[BANK_SALES_TAG] = {"label": None, "units": {"USD": list(totals.values())}}
     return {**facts, "facts": {**facts["facts"], "us-gaap": gaap}}
+
+
+def _without_other_net_sales(facts: dict) -> dict:
+    """`facts` without a "net of interest expense" that is something else, where the filing also states "Revenues": what is
+    left after loan losses (Atlanticus) or the cost of goods (StoneX), or an amount in a note (Purple Innovation). It is
+    what it says for a company whose two figures are apart by its interest expense in some period (Raymond James); not
+    in each, as the interest is not always under a tag of its own."""
+    gaap = facts.get("facts", {}).get("us-gaap", {})
+    revenues, net = _usd_values(gaap, "Revenues"), _usd_values(gaap, BANK_SALES_TAG)
+    taken_out = {period: revenues[period]["val"] - net[period]["val"] for period in revenues.keys() & net.keys()}
+    interest: dict[tuple, set[float]] = {}          # by dates: another filing may be the one that gives it (Interactive Brokers)
+    for tag in gaap:
+        if tag.startswith(INTEREST_EXPENSE_PREFIX):
+            for (_, *dates), value in _usd_values(gaap, tag).items():
+                interest.setdefault(tuple(dates), set()).add(value["val"])
+    if any(0 < amount and abs(amount - paid) <= _SAME_INTEREST * amount for (_, *dates), amount in taken_out.items()
+           for paid in interest.get(tuple(dates), ())):
+        return facts
+    if not taken_out:
+        return facts
+    others = [value for period, value in net.items() if period not in taken_out]
+    gaap = {**gaap, BANK_SALES_TAG: {**gaap[BANK_SALES_TAG], "units": {"USD": others}}}
+    return {**facts, "facts": {**facts["facts"], "us-gaap": gaap}}
+
+
+def _usd_values(gaap: dict, tag: str) -> dict[tuple, dict]:
+    """(filing, start, end) -> a tag's value in dollars."""
+    values = gaap.get(tag, {}).get("units", {}).get("USD", [])
+    return {(v.get("accn"), v.get("start"), v["end"]): v for v in values}
 
 
 def _current_period_entries(facts: dict, tag_map: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:

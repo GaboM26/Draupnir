@@ -378,8 +378,42 @@ def test_a_banks_total_counts_as_stated_unless_it_is_before_interest_expense():
     assert _sales({**bank, "Revenues": _quarter(10.8e6)}, "6022") == {("Q1", "0", net): 10.8e6}  # State Street
     assert _sales({**bank, "Revenues": _quarter(14e6)}, "6022") == {("Q1", "0", net): 11e6}      # Park National: before it
     assert _sales({**bank, "Revenues": _quarter(17e6)}, "6022") == {("Q1", "0", net): 17e6}      # other income too
+    after_loan_losses = {**bank, "RevenuesNetOfInterestExpense": _quarter(3e6)}                 # First Horizon 2020
+    assert _sales(after_loan_losses, "6022") == {("Q1", "0", net): 11e6}
     unread = lambda accn, name: _statement(INCLUDING_TAX) if name == "R4.htm" else None
     assert _sales(bank, "6022", unread) == {("Q1", "0", net): 11e6}                      # our sum is on no statement
+
+
+def test_revenue_net_of_interest_expense_counts_only_when_interest_was_taken_out():
+    def used(revenues: float, net: float, interest: float) -> float:
+        sales = _sales({"Revenues": _quarter(revenues), "RevenuesNetOfInterestExpense": _quarter(net),
+                        "InterestExpenseOperating": _quarter(interest)}, "6211")
+        return next(sales["Q1", "0", name] for name in figures.SALES if ("Q1", "0", name) in sales)
+    assert used(17_539e6, 15_791e6, 1_748e6) == 15_791e6    # Raymond James
+    assert used(2_180e6, 633e6, 363e6) == 2_180e6           # Atlanticus: after loan losses too
+    assert used(573e6, 10e6, 3.5e6) == 573e6                # Purple Innovation: an amount in a note
+    assert _sales({"RevenuesNetOfInterestExpense": _quarter(5e6)}, "6211") == {("Q1", "0", "Revenues Net Of Interest Expense"): 5e6}
+
+
+def test_a_broker_stays_on_the_net_basis_in_periods_without_its_interest():
+    # and the interest of the other is from a later filing (Interactive Brokers)
+    earlier = lambda value: _fact("2025-01-01", "2025-03-31", value, "0009-25-000001", 2025, "Q1", filed="2025-04-30")
+    _, rows = ingest.parse_company({"cik": "9", "sic": "6211"}, {"cik": 9, "facts": {"us-gaap": {
+        tag: {"units": {"USD": values}} for tag, values in {
+            "Revenues": [earlier(8e6), *_quarter(10e6)], "RevenuesNetOfInterestExpense": [earlier(7e6), *_quarter(9e6)],
+            "InterestExpense": [{**_quarter(1e6)[0], "accn": "0009-27-000001"}]}.items()}}}, ingest.load_tag_map(), "abc")
+    net = rows[rows["tag_renamed"] == "Revenues Net Of Interest Expense"]
+    assert set(net["value"]) == {7e6, 9e6}
+
+
+def test_equal_revenues_and_no_interest_do_not_make_a_broker():
+    quarter = lambda first, second: [_fact("2025-01-01", "2025-03-31", first, "0009-25-000001", 2025, "Q1", filed="2025-04-30"),
+                                     *_quarter(second)]
+    _, rows = ingest.parse_company({"cik": "9", "sic": "3674"}, {"cik": 9, "facts": {"us-gaap": {
+        tag: {"units": {"USD": values}} for tag, values in {
+            "Revenues": quarter(5e6, 145e6), "RevenuesNetOfInterestExpense": quarter(5e6, 0.6e6),
+            "InterestExpense": quarter(0.0, 3e6)}.items()}}}, ingest.load_tag_map(), "abc")
+    assert "Revenues Net Of Interest Expense" not in set(rows["tag_renamed"])
 
 
 def test_a_years_sales_dated_as_its_last_quarter_are_the_years():
